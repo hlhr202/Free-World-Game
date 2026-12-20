@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import * as tsl from 'three/tsl';
 import type { AssetRegistry } from '../../core/asset-registry';
 import type { ResolvedQualityPolicy } from '../quality';
+import { CASCADE_SHADOW_LAYER_BASE, MAX_SHADOW_CASCADES } from '../shadow-layers';
 import type { CloudShadowNodeInput } from './grass-material';
 import {
   buildTreeMaterial,
@@ -28,9 +29,10 @@ export function selectTreeLodCpu(
   return proj * err[1] < (curr >= 1 ? sp : mg) ? 1 : 0;
 }
 const [BUCKET_COUNT, DRAWS_PER_VARIANT, TREE_WORKGROUP_SIZE] = [24, 7, 64] as const;
-const TOTAL_BUCKETS = BUCKET_COUNT + TREE_VARIANT_COUNT * 2;
+const TOTAL_BUCKETS = BUCKET_COUNT + MAX_SHADOW_CASCADES * TREE_VARIANT_COUNT;
 const TOTAL_DRAWS = TREE_VARIANT_COUNT * DRAWS_PER_VARIANT;
-const SHADOW_DRAWS = TREE_VARIANT_COUNT * 4;
+// Shadow proxies: one (trunk, foliage) draw pair per variant per CSM cascade, each on its own layer
+const SHADOW_DRAWS = MAX_SHADOW_CASCADES * TREE_VARIANT_COUNT * 2;
 const ALL_INDIRECT_DRAWS = TOTAL_DRAWS + SHADOW_DRAWS;
 const BASE =
   '/assets/environment/trees/families/evergreen_broadleaf_v1/b388bf77c0d7f53d936f421c292b1bc741e01ba2069482073b43df70cacb090b';
@@ -108,14 +110,11 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
       });
     });
   };
-  const pushShadow = (v: NU, tier: NU, tid: NU): void => {
-    const bBase = U(BUCKET_COUNT)
-      .add(tier.mul(U(TREE_VARIANT_COUNT)))
+  const pushShadow = (c: number, v: NU, tid: NU): void => {
+    const bBase = U(BUCKET_COUNT + c * TREE_VARIANT_COUNT)
       .add(v)
       .mul(U(TREE_RESIDENT_CAP));
-    const td = U(TOTAL_DRAWS)
-      .add(tier.mul(U(TREE_VARIANT_COUNT * 2)))
-      .add(v.mul(U(2)));
+    const td = U(TOTAL_DRAWS + c * TREE_VARIANT_COUNT * 2).add(v.mul(U(2)));
     const s = tsl.atomicAdd(u.indAtom.element(td.mul(5).add(1)), U(1));
     If(s.lessThan(U(TREE_RESIDENT_CAP)), () => {
       u.slotBuf.element(bBase.add(s)).assign(V2(F(tid), F(31.0)));
@@ -141,23 +140,22 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
       const visMain = inFrustum(center, rad);
 
       If(densOk, () => {
-        // Layer-1 CSM shadow proxy: test tree + sun-extruded 48m/96m shadow segment against view frustum & CSM range
+        // Per-cascade CSM shadow proxies: tree sphere vs each cascade's (previous-frame, guard-expanded)
+        // light-space ortho rect, so near cascades no longer redraw every tree out to the CSM range.
         const sun = u.sunDir!;
         If(sun.w.greaterThan(0.01), () => {
-          const sGuard = scale.mul(18.0).add(16.0);
-          const pMid = center.sub(sun.xyz.mul(48.0));
-          const pTip = center.sub(sun.xyz.mul(96.0));
-          const maxShadowD = u.err.x;
-          const nearEnough = camDist.lessThanEqual(maxShadowD.add(96.0)).and(
-            camDist
-              .lessThanEqual(maxShadowD)
-              .or(tsl.length(pMid.sub(u.cam.xyz)).lessThanEqual(maxShadowD))
-              .or(tsl.length(pTip.sub(u.cam.xyz)).lessThanEqual(maxShadowD)),
-          );
-          const shadowVis = visMain.or(inFrustum(pMid, sGuard)).or(inFrustum(pTip, sGuard));
-          If(nearEnough.and(shadowVis), () => {
-            pushShadow(variant, sel(camDist.lessThan(F(76.0)), U(0), U(1)), i);
-          });
+          for (let c = 0; c < MAX_SHADOW_CASCADES; c++) {
+            const sc = u.shadowCasc![c]!;
+            const lx = dot(sc.rowX.xyz, center).add(sc.rowX.w);
+            const ly = dot(sc.rowY.xyz, center).add(sc.rowY.w);
+            const inRect = lx
+              .add(rad)
+              .greaterThanEqual(sc.rect.x)
+              .and(lx.sub(rad).lessThanEqual(sc.rect.y))
+              .and(ly.add(rad).greaterThanEqual(sc.rect.z))
+              .and(ly.sub(rad).lessThanEqual(sc.rect.w));
+            If(inRect.and(F(c).lessThan(u.shadowCtl!.y)), () => pushShadow(c, variant, i));
+          }
         });
 
         // Layer-0 main camera visual LODs: culled strictly to camera view frustum
@@ -224,6 +222,10 @@ export class ForestSystem {
   private lastDensityScale = 1.0;
   private lastTargetPx = 0.5;
   private hasPrevTime = false;
+  private hasPrevCam = false;
+  private readonly prevCamPos = new THREE.Vector3();
+  private readonly prevCamDir = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
   private disposed = false;
 
   constructor() {
@@ -244,6 +246,12 @@ export class ForestSystem {
       dt: tsl.uniform(0.5),
       err: tsl.uniform(new THREE.Vector4(...TREE_LOD_ERRORS_M)),
       planes: Array.from({ length: 6 }, () => tsl.uniform(new THREE.Vector4(0, 1, 0, 1000))),
+      shadowCasc: Array.from({ length: MAX_SHADOW_CASCADES }, () => ({
+        rowX: tsl.uniform(new THREE.Vector4(1, 0, 0, 0)),
+        rowY: tsl.uniform(new THREE.Vector4(0, 1, 0, 0)),
+        rect: tsl.uniform(new THREE.Vector4(1, -1, 1, -1)),
+      })),
+      shadowCtl: tsl.uniform(new THREE.Vector4(0, 0, 0, 0)),
       treeBuf: tsl.storage<'vec4'>(this.treeDataAttr, 'vec4', this.treeDataAttr.count),
       lodBuf: tsl.storage<'vec4'>(this.treeLodStateAttr, 'vec4', this.treeLodStateAttr.count),
       slotBuf: tsl.storage<'vec2'>(this.bucketSlotsAttr, 'vec2', this.bucketSlotsAttr.count),
@@ -286,33 +294,36 @@ export class ForestSystem {
       if (this.disposed) return;
       prepWrap(iA, THREE.ClampToEdgeWrapping);
       prepWrap(iN, THREE.ClampToEdgeWrapping);
+      const prims = [0, 1, 2].map((lod) => extractPrims(glbs[lod]!.scene));
       for (let lod = 0; lod < 3; lod++) {
-        const p = extractPrims(glbs[lod]!.scene);
+        const p = prims[lod]!;
         const b = v * TREE_LOD_COUNT + lod;
         const d = v * DRAWS_PER_VARIANT + lod * 2;
         if (p.trunk) this.addMesh(`tree_v${v}_l${lod}_t`, p.trunk, b, d, 'trunk', bA, bN, false, 0);
         if (p.foliage)
           this.addMesh(`tree_v${v}_l${lod}_f`, p.foliage, b, d + 1, 'foliage', lA, lN, false, 0);
-        if (lod === 1 || lod === 2) {
-          // Layer-1 CSM shadow proxies: LOD1 (<76m) preserves dense per-leaf canopy self-shadowing; LOD2 (76..320m) minimizes far shadow tris
-          const shdTier = lod - 1;
-          const sb = BUCKET_COUNT + shdTier * TREE_VARIANT_COUNT + v;
-          const sd = TOTAL_DRAWS + shdTier * TREE_VARIANT_COUNT * 2 + v * 2;
-          if (p.trunk)
-            this.addMesh(`tree_shd${lod}_v${v}_t`, p.trunk, sb, sd, 'trunk', bA, bN, true, 1);
-          if (p.foliage)
-            this.addMesh(
-              `tree_shd${lod}_v${v}_f`,
-              p.foliage,
-              sb,
-              sd + 1,
-              'foliage',
-              lA,
-              lN,
-              true,
-              1,
-            );
-        }
+      }
+      // Per-cascade CSM shadow proxies: LOD1 for the two near cascades (dense canopy self-shadowing),
+      // LOD2 for the far ones. Cascade c renders only layer CASCADE_SHADOW_LAYER_BASE + c.
+      for (let c = 0; c < MAX_SHADOW_CASCADES; c++) {
+        const p = prims[c < 2 ? 1 : 2]!;
+        const sb = BUCKET_COUNT + c * TREE_VARIANT_COUNT + v;
+        const sd = TOTAL_DRAWS + (c * TREE_VARIANT_COUNT + v) * 2;
+        const layer = CASCADE_SHADOW_LAYER_BASE + c;
+        if (p.trunk)
+          this.addMesh(`tree_shd_c${c}_v${v}_t`, p.trunk, sb, sd, 'trunk', bA, bN, true, layer);
+        if (p.foliage)
+          this.addMesh(
+            `tree_shd_c${c}_v${v}_f`,
+            p.foliage,
+            sb,
+            sd + 1,
+            'foliage',
+            lA,
+            lN,
+            true,
+            layer,
+          );
       }
       const impGeo = extractPrims(glbs[3]!.scene).first;
       if (impGeo) {
@@ -332,7 +343,7 @@ export class ForestSystem {
     alb: THREE.Texture,
     nr: THREE.Texture,
     castShadow: boolean,
-    layer: 0 | 1,
+    layer: number,
   ): void {
     const geo = srcGeo.clone();
     const idxCount = geo.index ? geo.index.count : geo.getAttribute('position').count;
@@ -376,6 +387,7 @@ export class ForestSystem {
     viewportHeightPx = 1080,
     sunDirection?: THREE.Vector3,
     sunVisibility = 1,
+    shadowCameras: readonly THREE.Camera[] = [],
   ): void {
     if (this.disposed) return;
     this.group.visible = policy.trees.enabled && this.loaded && this.treeCount > 0;
@@ -397,7 +409,7 @@ export class ForestSystem {
       Math.max(960, viewportHeightPx / (2 * Math.tan(fovRad * 0.5))),
     ];
     this.bag.cam.value.set(cp.x, cp.y, cp.z, f);
-    this.bag.err.value.x = policy.shadows.maxDistanceM + 64;
+    this.syncShadowCascades(camera, shadowCameras);
     this.bag.lod.value.set(
       this.lastTargetPx,
       0.55 * bias,
@@ -417,6 +429,31 @@ export class ForestSystem {
     }
     renderer.compute(this.resetCompute);
     renderer.compute(this.cullCompute);
+  }
+
+  /**
+   * Cascade cameras are repositioned by CSMShadowNode during render, so the cull sees last frame's
+   * matrices. Expand each rect by camera translation + rotation sweep (slice centre ~ rect size away).
+   */
+  private syncShadowCascades(camera: THREE.Camera, shadowCameras: readonly THREE.Camera[]): void {
+    camera.getWorldDirection(this.tmpDir);
+    const moved = this.hasPrevCam ? this.prevCamPos.distanceTo(camera.position) : 0;
+    const turned = this.hasPrevCam ? this.prevCamDir.angleTo(this.tmpDir) : 0;
+    this.prevCamPos.copy(camera.position);
+    this.prevCamDir.copy(this.tmpDir);
+    this.hasPrevCam = true;
+    const count = Math.min(MAX_SHADOW_CASCADES, shadowCameras.length);
+    this.bag.shadowCtl!.value.y = count;
+    for (let c = 0; c < count; c++) {
+      const cam = shadowCameras[c] as THREE.OrthographicCamera;
+      const sc = this.bag.shadowCasc![c]!;
+      const e = cam.matrixWorldInverse.elements;
+      sc.rowX.value.set(e[0]!, e[4]!, e[8]!, e[12]!);
+      sc.rowY.value.set(e[1]!, e[5]!, e[9]!, e[13]!);
+      const half = Math.max(cam.right - cam.left, cam.top - cam.bottom) * 0.5;
+      const g = 2 + moved + half * (0.05 + 2 * Math.min(turned, 0.5));
+      sc.rect.value.set(cam.left - g, cam.right + g, cam.bottom - g, cam.top + g);
+    }
   }
 
   getDiagnostics(): ForestSystemDiagnostics {

@@ -76,6 +76,7 @@ export class DebugGizmos {
 
   private smoothedFps = 60;
   private smoothedFrameMs = 16.67;
+  private extraLines: readonly string[] = [];
   private disposed = false;
 
   constructor(options: DebugGizmosOptions) {
@@ -243,7 +244,13 @@ export class DebugGizmos {
       `FPS: ${this.smoothedFps.toFixed(1)} | Frame: ${this.smoothedFrameMs.toFixed(2)} ms | Tier: ${diag.qualityTier}`,
       `Draw Calls: ${diag.drawCalls}${triLine} | CDLOD Patches: ${diag.activePatches}`,
       `Grass: ${diag.grassCount} | Trees: ${diag.treeCount}`,
+      ...this.extraLines,
     ].join('\n');
+  }
+
+  /** Static diagnostic lines (GPU adapter, render resolution) appended below the perf counters. */
+  setExtraLines(lines: readonly string[]): void {
+    this.extraLines = lines;
   }
 
   updatePhysicsWireframes(): void {

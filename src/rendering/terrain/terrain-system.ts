@@ -27,6 +27,7 @@ import type { AssetRegistry } from '../../core/asset-registry';
 import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '../../data/terrain';
 import type { TerrainMaterial as TerrainMaterialConfig } from '../../schemas/terrain';
 import type { ResolvedQualityPolicy } from '../quality';
+import type { CdlodShadowCasterBounds } from './cdlod-shadow-casters';
 import {
   buildAllStitchedPatchGeometries,
   buildCdlodHierarchy,
@@ -95,6 +96,7 @@ export class TerrainSystem {
   private vegMacroTexture: DataTexture | null = null;
   private lastSelection: CdlodSelectionResult | null = null;
   private csmFadeEnabled = true;
+  private shadowCasterBounds: CdlodShadowCasterBounds | null = null;
   private disposed = false;
 
   constructor(options?: { materialConfig?: TerrainMaterialConfig; poolSize?: number }) {
@@ -317,6 +319,14 @@ export class TerrainSystem {
     this.materialHandle.uniforms.farShadowParams.y = endM;
     const vis = Math.max(0, Math.min(1, sunHorizonVisibility));
     this.materialHandle.uniforms.farShadowParams.w = vis;
+    // Off-screen patches only matter if their sun-ward shadow sweep can reach the view within CSM range
+    const sunUp = vis > 0.01 && sunDirection.y > 0;
+    const rangeM = endM + 128;
+    this.shadowCasterBounds = {
+      sunDir: [sunDirection.x, sunDirection.y, sunDirection.z],
+      rangeM,
+      sweepM: sunUp ? rangeM : 0,
+    };
     if (renderer) this.horizonCompute.update(renderer, sunDirection, vis);
   }
 
@@ -330,11 +340,12 @@ export class TerrainSystem {
     qualityPolicy: ResolvedQualityPolicy,
     viewportHeightPx?: number,
   ): CdlodSelectionResult {
-    this.csmFadeEnabled = qualityPolicy.shadows.cascades >= 4;
+    this.csmFadeEnabled = qualityPolicy.shadows.cascades >= 3;
     this.materialHandle.uniforms.cameraPos.copy(camera.position);
     this.materialHandle.applyQualityPolicy(qualityPolicy);
 
     const selection = this.selector.select(camera, qualityPolicy, {
+      shadowCasterBounds: this.shadowCasterBounds,
       viewportHeightPx:
         viewportHeightPx ?? (typeof window !== 'undefined' ? window.innerHeight : 1080),
     });

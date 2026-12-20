@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { cycleQualityTier, QUALITY_TIERS, resolveQualityPolicy, type QualityTier } from './quality';
+import {
+  applyQualityOverrides,
+  cycleQualityTier,
+  parseQualityOverrides,
+  QUALITY_TIERS,
+  resolveQualityPolicy,
+  type QualityTier,
+} from './quality';
 
 describe('resolveQualityPolicy', () => {
   it('resolves all three quality tiers with matching tier labels', () => {
@@ -27,11 +34,11 @@ describe('resolveQualityPolicy', () => {
     expect(low.post.antiAliasing).toBe('fxaa');
   });
 
-  it('configures balanced tier with 4 CSM cascades, GTAO, roughness-capped SSR, TRAA, and 512² cloud shadows', () => {
+  it('configures balanced tier with 3 CSM cascades, GTAO, roughness-capped SSR, TRAA, and 512² cloud shadows', () => {
     const balanced = resolveQualityPolicy('balanced');
     expect(balanced.cdlod.ordinarySsePx).toBe(2);
     expect(balanced.cdlod.skylineSsePx).toBe(1);
-    expect(balanced.shadows.cascades).toBe(4);
+    expect(balanced.shadows.cascades).toBe(3);
     expect(balanced.shadows.maxDistanceM).toBe(180);
     expect(balanced.ibl.enabled).toBe(true);
     expect(balanced.ibl.skyEnvSize).toBe(128);
@@ -46,9 +53,11 @@ describe('resolveQualityPolicy', () => {
       updateIntervalFrames: 4,
     });
     expect(balanced.grass.densityScale).toBe(1.0);
-    expect(balanced.grass.cullDistanceM).toBe(144);
+    expect(balanced.grass.cullDistanceM).toBe(112);
     expect(balanced.trees.densityScale).toBe(1.0);
     expect(balanced.post.antiAliasing).toBe('traa');
+    expect(balanced.post.maxPixelRatio).toBe(1.0);
+    expect(balanced.post.aerialMoonScattering).toBe(false);
   });
 
   it('configures high tier with temporal half-res SSGI, roughness-gated 0.5x stochastic SSR, 256 IBL, and amortized 512² cloud shadows', () => {
@@ -86,5 +95,16 @@ describe('resolveQualityPolicy', () => {
     seq.push(cycleQualityTier(seq[1]!));
     seq.push(cycleQualityTier(seq[2]!));
     expect(seq).toEqual(['low', 'balanced', 'high', 'low']);
+  });
+
+  it('parses ?quality= and ?dpr= runtime overrides and ignores junk', () => {
+    expect(parseQualityOverrides('?quality=low&dpr=1')).toEqual({ tier: 'low', maxPixelRatio: 1 });
+    expect(parseQualityOverrides('?quality=ultra&dpr=abc')).toEqual({});
+    expect(parseQualityOverrides('?dpr=9').maxPixelRatio).toBe(3);
+    const base = resolveQualityPolicy('high');
+    expect(applyQualityOverrides(base, {})).toBe(base);
+    const capped = applyQualityOverrides(base, { maxPixelRatio: 0.75 });
+    expect(capped.post.maxPixelRatio).toBe(0.75);
+    expect(base.post.maxPixelRatio).toBe(1.5);
   });
 });

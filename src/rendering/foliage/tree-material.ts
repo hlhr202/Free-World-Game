@@ -22,6 +22,10 @@ export interface ForestUniformBag {
   dt: UniformF;
   err: UniformV4;
   planes: readonly UniformV4[];
+  /** Per-cascade light-view rows (x, y) and expanded ortho rect (left, right, bottom, top). */
+  shadowCasc?: ReadonlyArray<{ rowX: UniformV4; rowY: UniformV4; rect: UniformV4 }>;
+  /** x: unused, y: active cascade count. */
+  shadowCtl?: UniformV4;
   treeBuf: StorageV4;
   lodBuf: StorageV4;
   slotBuf: StorageV2;
@@ -134,7 +138,9 @@ export function buildTreeMaterial(
   const vWB = varying(V3(0, 1, 0), `vTB_${role}`);
   const vShell = varying(F(1.0), `vTShell_${role}`);
   const vOct = varying(V2(0.5, 0.5), `vTOct_${role}`);
-  const bBase = U(bIdx * residentCap);
+  // Bucket base is a uniform (not a baked constant) so every material of a role emits identical WGSL and
+  // shares one shader module/pipeline - avoids ~100 distinct DXC compiles at load on Windows/D3D12.
+  const bBase = tsl.uniform(bIdx * residentCap, 'uint');
 
   const calcWindX = (tNode: UniformF, seed: THREE.Node<'float'>, lp: N3, wa: N4) => {
     const wp = frc(seed.mul(0.00317)).mul(Math.PI * 2);

@@ -13,6 +13,7 @@ import { metalness, mrt, normalView, output, pass, roughness, vec2, velocity } f
 import type PassNode from 'three/src/nodes/display/PassNode.js';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
 import type { AtmosphereSystem } from './atmosphere/atmosphere-system';
+import { summarizeAdapterInfo, type GpuAdapterSummary } from './gpu-diagnostics';
 import type { ResolvedQualityPolicy } from './quality';
 
 const REFERENCE_DAY_EV100 = 13.5;
@@ -42,11 +43,14 @@ export class WebGPUCapabilityError extends Error {
 
 export interface WebGPUCapabilityReport {
   adapterInfo: string;
+  /** Structured adapter identity; refreshed from the renderer's real GPUDevice after init. */
+  adapter: GpuAdapterSummary;
   maxStorageBuffersPerShaderStage: number;
   maxComputeWorkgroupsPerDimension: number;
 }
 
 interface WebGPUAdapterLike {
+  readonly isFallbackAdapter?: boolean;
   readonly limits: {
     readonly maxStorageBuffersPerShaderStage: number;
     readonly maxComputeWorkgroupsPerDimension: number;
@@ -55,6 +59,8 @@ interface WebGPUAdapterLike {
     readonly vendor?: string;
     readonly architecture?: string;
     readonly description?: string;
+    readonly device?: string;
+    readonly isFallbackAdapter?: boolean;
   };
 }
 
@@ -107,6 +113,7 @@ export async function assertWebGPUComputeSupport(): Promise<WebGPUCapabilityRepo
 
   return {
     adapterInfo,
+    adapter: summarizeAdapterInfo(infoObj, Boolean(adapter.isFallbackAdapter)),
     maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage,
     maxComputeWorkgroupsPerDimension: limits.maxComputeWorkgroupsPerDimension,
   };
@@ -233,6 +240,16 @@ export class WebGPURenderPipeline {
         'WEBGL_FALLBACK_ACTIVE',
         'WebGPU with Compute/StorageBuffer support is required — WebGL fallback cannot run compute passes.',
         'Browser initialized WebGLBackend instead of WebGPUBackend.',
+      );
+    }
+
+    // Prefer the identity of the device three.js actually created (it requests its own adapter).
+    const deviceInfo = (renderer.backend as { device?: { adapterInfo?: Record<string, unknown> } })
+      .device?.adapterInfo;
+    if (deviceInfo && (deviceInfo.vendor || deviceInfo.architecture || deviceInfo.description)) {
+      capabilityReport.adapter = summarizeAdapterInfo(
+        deviceInfo as Parameters<typeof summarizeAdapterInfo>[0],
+        capabilityReport.adapter.isFallbackAdapter,
       );
     }
 

@@ -58,8 +58,34 @@ export interface ResolvedQualityPolicy {
     antiAliasing: 'fxaa' | 'traa';
     bloom: boolean;
     aerialPerspective: boolean;
+    /** Moon in-scattering doubles the full-res aerial perspective LUT work; only worth it on high. */
+    aerialMoonScattering: boolean;
     maxPixelRatio: number;
   };
+}
+
+export interface QualityRuntimeOverrides {
+  tier?: QualityTier;
+  maxPixelRatio?: number;
+}
+
+/** Parses `?quality=low|balanced|high` and `?dpr=<0.5..3>` so remote testers can A/B without a build. */
+export function parseQualityOverrides(search: string): QualityRuntimeOverrides {
+  const params = new URLSearchParams(search);
+  const out: QualityRuntimeOverrides = {};
+  const q = params.get('quality');
+  if (q && (QUALITY_TIERS as readonly string[]).includes(q)) out.tier = q as QualityTier;
+  const dpr = Number.parseFloat(params.get('dpr') ?? '');
+  if (Number.isFinite(dpr) && dpr > 0) out.maxPixelRatio = Math.min(3, Math.max(0.5, dpr));
+  return out;
+}
+
+export function applyQualityOverrides(
+  policy: ResolvedQualityPolicy,
+  overrides: QualityRuntimeOverrides,
+): ResolvedQualityPolicy {
+  if (overrides.maxPixelRatio === undefined) return policy;
+  return { ...policy, post: { ...policy.post, maxPixelRatio: overrides.maxPixelRatio } };
 }
 
 const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
@@ -119,6 +145,7 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       antiAliasing: 'fxaa',
       bloom: true,
       aerialPerspective: true,
+      aerialMoonScattering: false,
       maxPixelRatio: 1.0,
     },
   },
@@ -130,7 +157,7 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       geomorphing: true,
     },
     shadows: {
-      cascades: 4,
+      cascades: 3,
       mapSize: 2048,
       maxDistanceM: 180,
       pcss: true,
@@ -167,7 +194,8 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
     grass: {
       enabled: true,
       densityScale: 1.0,
-      cullDistanceM: 144,
+      // LOD2 ring (54m..cull) is sub-pixel blades + full MRT writes; 112m trims ~36% of its area.
+      cullDistanceM: 112,
     },
     trees: {
       enabled: true,
@@ -178,7 +206,9 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       antiAliasing: 'traa',
       bloom: true,
       aerialPerspective: true,
-      maxPixelRatio: 1.5,
+      aerialMoonScattering: false,
+      // Native-resolution on HiDPI (Windows 150% scaling = 4K render at 1.5); TRAA keeps edges clean.
+      maxPixelRatio: 1.0,
     },
   },
   high: {
@@ -237,6 +267,7 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       antiAliasing: 'traa',
       bloom: true,
       aerialPerspective: true,
+      aerialMoonScattering: true,
       maxPixelRatio: 1.5,
     },
   },

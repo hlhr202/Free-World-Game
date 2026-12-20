@@ -179,6 +179,35 @@ describe('CDLOD quadtree selector & geomorphing', () => {
     }
   });
 
+  it('culls off-screen patches that cannot cast sun shadows into the view', () => {
+    const selector = new CdlodQuadtreeSelector(buildCdlodHierarchy(buildSteepTestHeightfield()));
+    const camera = new PerspectiveCamera(55, 16 / 9, 0.2, 6000);
+    camera.position.set(12, 32, -95);
+    camera.lookAt(12, 24, 150);
+    camera.updateMatrixWorld();
+    const policy = resolveQualityPolicy('balanced');
+    const run = (sunDir?: [number, number, number], sweepM = 384) => {
+      selector.resetHysteresis();
+      return selector.select(camera, policy, {
+        viewportHeightPx: 1080,
+        shadowCasterBounds: sunDir ? { sunDir, rangeM: 384, sweepM } : null,
+      }).diagnostics;
+    };
+    const all = run();
+    const s = Math.SQRT1_2;
+    const sunAhead = run([0, s, s]); // shadows fall back towards/behind the camera
+    const sunBehind = run([0, s, -s]); // patches behind the camera shade the view
+    const sunDown = run([0, s, s], 0);
+    expect(sunAhead.patchCount).toBeLessThan(all.patchCount);
+    expect(sunBehind.patchCount).toBeGreaterThan(sunAhead.patchCount);
+    expect(sunBehind.patchCount).toBeLessThanOrEqual(all.patchCount);
+    expect(sunDown.patchCount).toBeLessThanOrEqual(sunAhead.patchCount);
+    for (const d of [sunAhead, sunBehind, sunDown]) {
+      expect(d.coverageHoles).toBe(0);
+      expect(d.maxNeighborDelta).toBeLessThanOrEqual(1);
+    }
+  });
+
   it('produces monotonic geomorphing factor and non-overlapping LOD morph intervals', () => {
     for (let lod = 0; lod < 3; lod++) {
       const [start, end] = computeMorphRange(lod);

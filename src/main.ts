@@ -26,10 +26,13 @@ import {
   type SparseFoliageDiagnostics,
 } from './rendering/foliage/sparse-foliage';
 import { PostProcessingSystem } from './rendering/post-processing';
-import { cycleQualityTier, resolveQualityPolicy, type QualityTier } from './rendering/quality';
+import * as Q from './rendering/quality';
+import type { QualityTier } from './rendering/quality';
 import { WebGPURenderPipeline } from './rendering/render-pipeline';
 import { TerrainSystem } from './rendering/terrain/terrain-system';
+import { GpuAdvisory } from './ui/gpu-advisory';
 import { BootLoadingScreen, orchestrateWorldBoot } from './ui/loading-screen';
+import { mountTouchControls } from './ui/touch-controls';
 
 interface M2RuntimeSnapshot {
   qualityTier: QualityTier;
@@ -70,16 +73,14 @@ const CLOUD_PRESET_CYCLE = ['fair', 'overcast', 'clear', 'best'] as const;
 async function bootstrap(): Promise<void> {
   const appEl = document.getElementById('app');
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
-  if (!appEl || !canvas) {
-    throw new Error('Missing #app or #game-canvas container in index.html');
-  }
+  if (!appEl || !canvas) throw new Error('Missing #app or #game-canvas container in index.html');
   const bootLoader = new BootLoadingScreen();
+  if (import.meta.env.DEV) await hydrateAuthoredDomains(documentStore);
 
-  if (import.meta.env.DEV) {
-    await hydrateAuthoredDomains(documentStore);
-  }
-
-  let qualityTier: QualityTier = 'balanced';
+  const overrides = Q.parseQualityOverrides(window.location.search);
+  const resolveQualityPolicy = (t: QualityTier) =>
+    Q.applyQualityOverrides(Q.resolveQualityPolicy(t), overrides);
+  let qualityTier: QualityTier = overrides.tier ?? 'balanced';
   let policy = resolveQualityPolicy(qualityTier);
 
   const storeState = documentStore.getState();
@@ -151,6 +152,8 @@ async function bootstrap(): Promise<void> {
     assets,
   });
   grassSystem.setContactProvider(gameplaySession.player);
+  const gpuAdvisory = new GpuAdvisory(appEl, pipeline, gameplaySession.debugGizmos);
+  const touchControls = mountTouchControls(appEl, input, gameplaySession.hud);
 
   scene.add(terrainSystem.group, grassSystem.group, forestSystem.group, sparseFoliageSystem.group);
 
@@ -340,7 +343,7 @@ async function bootstrap(): Promise<void> {
       smoothedFps = smoothedFps * 0.9 + (1 / rawDt) * 0.1;
     }
 
-    if (input.wasPressed('F9')) applyQualityTier(cycleQualityTier(qualityTier));
+    if (input.wasPressed('F9')) applyQualityTier(Q.cycleQualityTier(qualityTier));
     if (input.wasPressed('KeyN')) {
       todCycleIndex = (todCycleIndex + 1) % TOD_ANCHOR_CYCLE.length;
       atmosphere.transitionToAnchor(TOD_ANCHOR_CYCLE[todCycleIndex] ?? 'day', 1.5);
@@ -376,6 +379,7 @@ async function bootstrap(): Promise<void> {
 
     const editorOpen = editorHandle?.isOpen() ?? false;
     const playMode = !editorOpen || editorHandle?.getMode() === 'play';
+    touchControls.update(gameplaySnap.player, qualityTier, playMode);
     const [px, py, pz] = gameplaySnap.playerPosition;
     const camToPlayerSq =
       (camera.position.x - px) ** 2 + (camera.position.y - py) ** 2 + (camera.position.z - pz) ** 2;
@@ -400,6 +404,7 @@ async function bootstrap(): Promise<void> {
       window.innerHeight,
       celestial.sunDirection,
       celestial.sunHorizonVisibility,
+      atmosphere.getCascadeShadowCameras(),
     );
     sparseFoliageSystem.update(policy, elapsed, camera, pipeline.renderer, foliageFocus);
     postProcessing.update(celestial);
@@ -445,6 +450,7 @@ async function bootstrap(): Promise<void> {
     runTickHooks('late', dt, elapsed);
     pipeline.render(dt, elapsed);
     bootLoader.notifyFrameRendered();
+    gpuAdvisory.update(Math.min(1, rawDt), smoothedFps, qualityTier, bootLoader.isCompleted());
     screenshotCapturer.flush(canvas);
     input.endFrame();
 
@@ -467,6 +473,8 @@ async function bootstrap(): Promise<void> {
     editorHandle?.destroy();
     clearTickHooks();
     gameplaySession.dispose();
+    touchControls.dispose();
+    gpuAdvisory.dispose();
     resetWorld();
     postProcessing.dispose();
     sparseFoliageSystem.dispose();

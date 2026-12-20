@@ -70,6 +70,13 @@
   html,
   body {
     @apply m-0 h-full w-full overflow-hidden bg-background text-foreground antialiased;
+    overscroll-behavior: none;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  @media (pointer: coarse) {
+    [data-testid='boot-f3-studio-tip'] {
+      display: none;
+    }
   }
 }

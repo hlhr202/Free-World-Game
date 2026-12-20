@@ -27,6 +27,7 @@ import {
 import { DEFAULT_ENVIRONMENT_CATALOG } from '../../data/environment';
 import type { EnvironmentCatalog, SkyProfile, TimeOfDayProfile } from '../../schemas/environment';
 import type { ResolvedQualityPolicy } from '../quality';
+import { cascadeShadowLayerMask } from '../shadow-layers';
 import {
   SunCloudColorNode,
   createVogelDiskPcssFilterNode,
@@ -58,7 +59,10 @@ const CELESTIAL_LIGHT_DISTANCE_M = 24.0;
 class WorldLockedCsmShadowNode extends CSMShadowNode {
   override updateFrustums(): void {
     super.updateFrustums();
-    for (const l of this.lights) l.shadow?.camera.layers.enable(1);
+    // Cascade i sees layer 0 + its own per-cascade shadow-proxy layer (see shadow-layers.ts)
+    this.lights.forEach((l, i) => {
+      if (l.shadow) l.shadow.camera.layers.mask = cascadeShadowLayerMask(i);
+    });
     if (!this.fade || !this.camera) return;
     const last = this.frustums.length - 1;
     for (let i = 0; i < last; i++) {
@@ -200,7 +204,6 @@ export class AtmosphereSystem {
     );
 
     Object.assign(this.sunLight, { name: 'PrimarySunLight', castShadow: true });
-    this.sunLight.shadow.camera.layers.enable(1);
     Object.assign(this.sunLight.shadow, {
       bias: SHADOW_DEPTH_BIAS,
       normalBias: SHADOW_NORMAL_BIAS,
@@ -241,6 +244,11 @@ export class AtmosphereSystem {
   getHorizonOcclusion = (): HorizonOcclusionResult => this.lastHorizonOcclusion;
   getCelestialState = (): CelestialLightingState => this.lastCelestialState;
   getAppliedShadowDistanceM = (): number => this.appliedShadowDistanceM;
+  /** Per-cascade shadow cameras (valid matrices after the first rendered frame); empty before CSM init. */
+  getCascadeShadowCameras = (): readonly Camera[] =>
+    ((this.csmShadowNode?.lights ?? []) as unknown as CsmLightShadowHolder[])
+      .map((l) => l.shadow?.camera)
+      .filter((c): c is DirectionalLightShadow['camera'] => Boolean(c));
   setTimeOfDayProfile = (p: TimeOfDayProfile, immediate = false): void =>
     this.timeOfDay.setProfile(p, immediate);
   setNormalizedTime = (t: number): void => this.timeOfDay.scrub(t);
@@ -270,13 +278,14 @@ export class AtmosphereSystem {
 
   setCloudShadowNode(fn: CloudShadowNodeFn | null): void {
     this.sunCloudColorNode.setCloudShadowFn(fn);
+    this.invalidateSceneMaterials();
+  }
+
+  private invalidateSceneMaterials(): void {
     this.scene.traverse((obj) => {
       const mat = (obj as { material?: unknown }).material;
-      const mats = Array.isArray(mat) ? mat : [mat];
-      for (const m of mats) {
-        if (m && typeof m === 'object' && 'needsUpdate' in m) {
-          (m as { needsUpdate: boolean }).needsUpdate = true;
-        }
+      for (const m of Array.isArray(mat) ? mat : [mat]) {
+        if (m && typeof m === 'object' && 'needsUpdate' in m) m.needsUpdate = true;
       }
     });
   }
@@ -342,8 +351,8 @@ export class AtmosphereSystem {
     node.lighting = options.lighting ?? false;
     node.transmittance = options.transmittance ?? true;
     node.inscattering = options.inscattering ?? true;
-    // Keep moonScattering permanently enabled so day<->night transitions never trigger WGSL pipeline recompilation
-    node.moonScattering = options.moonScattering ?? true;
+    // Moon in-scattering doubles the full-res AP LUT work; gated per tier (a tier switch already rebuilds the post graph)
+    node.moonScattering = options.moonScattering ?? this.quality.post.aerialMoonScattering;
     if (options.includeSky === false) {
       node.skyNode?.dispose();
       // Pass a fresh passthrough vec3 node (not null!) so TSL If(..., () => x.rgb.assign(skyNode)) never emits an empty StackNode that crashes getConstNode(null)
@@ -389,14 +398,13 @@ export class AtmosphereSystem {
   }
 
   private rebuildCsmShadowNode(): void {
-    this.csmShadowNode?.dispose();
+    const prev = this.csmShadowNode;
     this.pcssInstalledForCascades = false;
     this.appliedShadowDistanceM = quantizeShadowDistanceM(this.quality.shadows.maxDistanceM, null);
     this.sunLight.shadow.mapSize.set(this.quality.shadows.mapSize, this.quality.shadows.mapSize);
     this.sunLight.shadow.radius = this.quality.shadows.pcss ? 2.5 : 1.0;
     this.sunLight.shadow.camera.near = SHADOW_CAMERA_NEAR_M;
     this.sunLight.shadow.camera.far = SHADOW_CAMERA_FAR_M;
-    this.sunLight.shadow.camera.layers.enable(1);
 
     const csm = new WorldLockedCsmShadowNode(this.sunLight, {
       cascades: this.quality.shadows.cascades,
@@ -404,12 +412,25 @@ export class AtmosphereSystem {
       mode: 'practical',
       lightMargin: SHADOW_LIGHT_MARGIN_M,
     });
-    csm.fade = this.quality.shadows.cascades >= 4;
+    csm.fade = this.quality.shadows.cascades >= 3;
     (this.sunLight.shadow as WebGPUDirectionalShadow).shadowNode = csm;
     this.csmShadowNode = csm;
+    if (prev) this.retireCsmShadowNode(prev);
     if (this.quality.shadows.pcss && !this.pcssFilterNode) {
       this.pcssFilterNode = createVogelDiskPcssFilterNode();
     }
+  }
+
+  // AnalyticLightNode caches the shadow node from first compile, so swapping `shadow.shadowNode` alone
+  // leaves materials on the old CSM. The light 'dispose' event drops that cache; recompile picks up the new one.
+  private retireCsmShadowNode(prev: CSMShadowNode): void {
+    (this.sunLight as unknown as { dispatchEvent: (e: { type: string }) => void }).dispatchEvent({
+      type: 'dispose',
+    });
+    prev.dispose();
+    const old = (prev as unknown as { _shadowNodes?: Array<{ dispose(): void }> })._shadowNodes;
+    for (const n of old ?? []) n.dispose();
+    this.invalidateSceneMaterials();
   }
 
   private ensureCascadePcssInstalled(): void {

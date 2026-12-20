@@ -429,11 +429,13 @@ export function tickPlayerFsm(
     state.vx = 0;
     state.vz = 0;
   } else {
-    const moveSpeed = state.upperAction === 'Aiming' ? loco.speed * 0.72 : loco.speed;
+    const inputMag = Math.min(1, Math.hypot(input.moveForward, input.moveRight));
+    const moveSpeed = (state.upperAction === 'Aiming' ? loco.speed * 0.72 : loco.speed) * inputMag;
     state.vx = moveDir.x * moveSpeed;
     state.vz = moveDir.z * moveSpeed;
     if (state.grounded) {
-      state.locomotion = moveDir.x * moveDir.x + moveDir.z * moveDir.z > 1e-6 ? 'Move' : 'Idle';
+      state.locomotion =
+        inputMag > 1e-3 && moveDir.x * moveDir.x + moveDir.z * moveDir.z > 1e-6 ? 'Move' : 'Idle';
     } else {
       state.locomotion = 'Airborne';
     }

@@ -226,6 +226,10 @@ export class BootLoadingScreen {
     }
   }
 
+  isCompleted(): boolean {
+    return this.completed;
+  }
+
   abortForFatalError(): void {
     this.clearTimers();
     this.completed = true;

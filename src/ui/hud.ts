@@ -70,6 +70,13 @@ const SLOT_BASE_CLS =
   'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors';
 const SLOT_ACTIVE_CLS = `${SLOT_BASE_CLS} border-neutral-300/70 bg-primary text-primary-foreground shadow-xs`;
 const SLOT_INACTIVE_CLS = `${SLOT_BASE_CLS} border-border bg-secondary/75 text-muted-foreground`;
+const TOUCH_VITALS_CLS = [
+  'top-2.5',
+  'left-[max(12px,env(safe-area-inset-left))]',
+  'w-40',
+  'p-2',
+  'gap-1.5',
+];
 
 function el<K extends 'div' | 'button' | 'span' | 'kbd'>(
   tag: K,
@@ -117,9 +124,12 @@ export class GameHud {
   >();
 
   private readonly tmpVec = new Vector3();
+  private readonly vitalsBox: HTMLDivElement;
+  private readonly bottomCenterStack: HTMLDivElement;
   private onResetClick: (() => void) | null;
   private toastTimeoutId: number | null = null;
   private lastToastText: string | null = null;
+  private touchLayout = false;
   private disposed = false;
 
   constructor(options: HudOptions) {
@@ -177,6 +187,7 @@ export class GameHud {
       'div',
       `${shadcnSurface.hudPanel} absolute bottom-4 left-5 flex w-60 flex-col gap-2.5 p-3`,
     );
+    this.vitalsBox = vitalsBox;
     const hpRow = this.createBarRow('HP', 'bg-red-500');
     this.hpFill = hpRow.fill;
     this.hpText = hpRow.valueText;
@@ -213,6 +224,7 @@ export class GameHud {
       'div',
       'absolute bottom-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5',
     );
+    this.bottomCenterStack = bottomCenterStack;
     const hotbar = el('div', `${shadcnSurface.hudPanel} flex items-center gap-1.5 p-1.5`);
     hotbar.dataset.testid = 'hud-hotbar';
     for (const item of WEAPON_SLOTS) {
@@ -250,6 +262,40 @@ export class GameHud {
     options.container.append(this.root);
   }
 
+  /**
+   * Touch (landscape mobile) layout: vitals move to the top-left corner so the left thumb owns the
+   * joystick area, the keyboard hotbar / F3 hint hide (the touch panel has its own weapon strip), and
+   * the ammo box moves above the right-hand action cluster.
+   */
+  setTouchLayout(enabled: boolean): void {
+    this.touchLayout = enabled;
+    const swap = (node: HTMLElement, desktop: string[], touch: string[]) => {
+      node.classList.remove(...(enabled ? desktop : touch));
+      node.classList.add(...(enabled ? touch : desktop));
+    };
+    swap(this.vitalsBox, ['bottom-4', 'left-5', 'w-60', 'p-3', 'gap-2.5'], TOUCH_VITALS_CLS);
+    swap(
+      this.ammoBox,
+      ['right-5', 'bottom-4', 'min-w-[160px]', 'p-3'],
+      [
+        'top-14',
+        'right-[max(12px,env(safe-area-inset-right))]',
+        'min-w-[136px]',
+        'px-2.5',
+        'py-1.5',
+      ],
+    );
+    swap(
+      this.objectiveBanner,
+      ['top-6', 'px-5', 'py-2', 'text-lg'],
+      ['top-2.5', 'px-3.5', 'py-1', 'text-sm'],
+    );
+    swap(this.toastEl, ['top-[74px]'], ['top-11']);
+    swap(this.chargeWrap, ['bottom-24'], ['bottom-8']);
+    this.bottomCenterStack.classList.toggle('hidden', enabled);
+    this.resetButton.textContent = enabled ? '重新开始' : '重新开始 (F8)';
+  }
+
   showToast(message: string, durationMs = 2400): void {
     if (this.disposed || !message) return;
     this.toastEl.textContent = message;
@@ -285,7 +331,8 @@ export class GameHud {
         this.reloadPrompt.textContent = '装填中...';
         this.reloadFill.style.width = `${Math.max(0, Math.min(100, snap.reloadProgress * 100)).toFixed(1)}%`;
       } else {
-        this.reloadPrompt.textContent = snap.ammo < snap.magazine ? '按 R 装填' : '';
+        this.reloadPrompt.textContent =
+          snap.ammo < snap.magazine ? (this.touchLayout ? '点击装填' : '按 R 装填') : '';
         this.reloadFill.style.width =
           snap.magazine > 0 ? `${(snap.ammo / snap.magazine) * 100}%` : '0%';
       }
@@ -319,7 +366,9 @@ export class GameHud {
         snap.objectivePhase === 'Completed'
           ? 'text-2xl font-bold tracking-tight text-foreground'
           : 'text-2xl font-bold tracking-tight text-red-400';
-      this.centerPrompt.textContent = ENCOUNTER_RESET_PROMPT_TEXT;
+      this.centerPrompt.textContent = this.touchLayout
+        ? '点击下方按钮重置遭遇战'
+        : ENCOUNTER_RESET_PROMPT_TEXT;
     }
 
     const resetting = snap.resetHoldProgress > 0;

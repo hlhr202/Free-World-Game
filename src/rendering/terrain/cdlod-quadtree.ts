@@ -9,6 +9,7 @@ import {
   type Camera,
 } from 'three/webgpu';
 import type { ResolvedQualityPolicy } from '../quality';
+import { isCdlodNodeShadowRelevant, type CdlodShadowCasterBounds } from './cdlod-shadow-casters';
 
 export const CDLOD_FRUSTUM_GUARD_BAND_M_V1 = 16;
 export const CDLOD_PATCH_QUADS_PER_AXIS = 32;
@@ -389,7 +390,11 @@ export class CdlodQuadtreeSelector {
   select(
     cameraOrInput: Camera | CdlodCameraInput,
     policyInput: ResolvedQualityPolicy | CdlodSelectionPolicy,
-    options?: { includeCoarseShadowCasters?: boolean; viewportHeightPx?: number },
+    options?: {
+      includeCoarseShadowCasters?: boolean;
+      viewportHeightPx?: number;
+      shadowCasterBounds?: CdlodShadowCasterBounds | null;
+    },
   ): CdlodSelectionResult {
     const view =
       'frustumPlanes' in cameraOrInput
@@ -405,6 +410,9 @@ export class CdlodQuadtreeSelector {
       ? CDLOD_MERGE_MULTIPLIER
       : (policyInput.mergeMultiplier ?? CDLOD_MERGE_MULTIPLIER);
     const includeShadow = options?.includeCoarseShadowCasters ?? true;
+    const scb = options?.shadowCasterBounds ?? null;
+    const keepOffscreen = (n: CdlodNode) =>
+      includeShadow && (!scb || isCdlodNodeShadowRelevant(n, view, scb));
     const nextSplit = new Set<number>();
     const selectedIds: number[] = [];
     let culledNodes = 0;
@@ -415,7 +423,7 @@ export class CdlodQuadtreeSelector {
       const node = this.hierarchy.nodes[nodeId];
       if (!node) return;
       const inFrustum = isNodeInsideFrustum(node, view);
-      if (!inFrustum && !includeShadow) {
+      if (!inFrustum && !keepOffscreen(node)) {
         culledNodes++;
         return;
       }
@@ -454,7 +462,7 @@ export class CdlodQuadtreeSelector {
     const countHoles = (id: number): number => {
       if (selectedSet.has(id)) return 0;
       const n = this.hierarchy.nodes[id]!;
-      if (!includeShadow && !isNodeInsideFrustum(n, view)) return 0;
+      if (!isNodeInsideFrustum(n, view) && !keepOffscreen(n)) return 0;
       return n.children ? n.children.reduce((acc, c) => acc + countHoles(c), 0) : 1;
     };
     const coverageHoles = this.hierarchy.roots.reduce((sum, id) => sum + countHoles(id), 0);

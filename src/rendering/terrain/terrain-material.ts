@@ -64,6 +64,7 @@ export interface TerrainMaterialHandle {
 }
 
 const { Fn, If, clamp, dot, float, int, max, mix, select, texture, vec2, vec3, vec4 } = tsl;
+const LAYER_SKIP_W = 0.03;
 
 export function createTerrainMaterial(
   initialConfig: TerrainMaterialConfig = DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default!,
@@ -210,6 +211,16 @@ export function createTerrainMaterial(
       const tap = (l: NI) =>
         triplanarHex(texNode, l, uFrequencyPolicy.x, wPos, wDx, wDy, tri, geomN, decodeN);
       const fb = decodeN ? vec4(geomN, macro.a) : vec4(macro.rgb, 1.0);
+      // Skip layers whose (8-bit, bilinear) weight is a sliver: 0.001 never skipped anything, so every
+      // pixel paid all 3 hex/triplanar layers. Kept weights ramp from 0 at the skip threshold (no seam).
+      const gSum = grassSum;
+      const keepW = (w: NF) =>
+        select(
+          w.greaterThan(LAYER_SKIP_W),
+          w.mul(tsl.smoothstep(LAYER_SKIP_W, LAYER_SKIP_W * 2, w)),
+          float(0.0),
+        );
+      const [w0, w1, w2] = [keepW(gSum), keepW(sem.g), keepW(sem.b)];
       const [c0, c1, c2] = [fb.toVar(), fb.toVar(), fb.toVar()];
       If(uFrequencyPolicy.w.lessThan(singleThresh), () => {
         const sel = tap(domLayer);
@@ -217,13 +228,13 @@ export function createTerrainMaterial(
         c1.assign(sel);
         c2.assign(sel);
       }).Else(() => {
-        If(grassSum.greaterThan(0.001), () => {
+        If(gSum.greaterThan(LAYER_SKIP_W), () => {
           c0.assign(tap(int(0)));
         });
-        If(sem.g.greaterThan(0.001), () => {
+        If(sem.g.greaterThan(LAYER_SKIP_W), () => {
           c1.assign(tap(int(1)));
         });
-        If(sem.b.greaterThan(0.001), () => {
+        If(sem.b.greaterThan(LAYER_SKIP_W), () => {
           c2.assign(tap(int(2)));
         });
       });
@@ -237,7 +248,7 @@ export function createTerrainMaterial(
       const d1 = pH(c1, 0.38).sub(creviceNoise.mul(0.12));
       const d2 = pH(c2, 0.42).sub(creviceNoise.mul(0.32));
       const modW = (w: NF, d: NF) => max(w.add(w.mul(float(1.0).sub(w)).mul(d.mul(1.35))), 0.0);
-      const [bw0, bw1, bw2] = [modW(grassSum, d0), modW(sem.g, d1), modW(sem.b, d2)];
+      const [bw0, bw1, bw2] = [modW(w0, d0), modW(w1, d1), modW(w2, d2)];
       const sumBw = bw0.add(bw1).add(bw2);
       const [sw0, sw1, sw2] = [
         select(sumBw.greaterThan(0.0001), bw0.div(sumBw), grassSum),

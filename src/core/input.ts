@@ -34,6 +34,8 @@ export class InputManager {
   private pointerDeltaY = 0;
   private wheelDeltaY = 0;
   private pointerLocked = false;
+  private virtualForward = 0;
+  private virtualRight = 0;
 
   private backspaceHoldSeconds = 0;
   private backspaceResetConsumed = false;
@@ -74,7 +76,32 @@ export class InputManager {
   getMoveAxes(): { forward: number; right: number } {
     const forward = (this.isDown('KeyW') ? 1 : 0) - (this.isDown('KeyS') ? 1 : 0);
     const right = (this.isDown('KeyD') ? 1 : 0) - (this.isDown('KeyA') ? 1 : 0);
+    if (forward === 0 && right === 0) {
+      return { forward: this.virtualForward, right: this.virtualRight };
+    }
     return { forward, right };
+  }
+
+  /** Virtual stick axes in [-1, 1] (touch joystick). Keyboard input takes precedence when active. */
+  setVirtualMoveAxes(forward: number, right: number): void {
+    this.virtualForward = Math.max(-1, Math.min(1, forward));
+    this.virtualRight = Math.max(-1, Math.min(1, right));
+  }
+
+  /** Presses a key/button code from a virtual control so gameplay sees it exactly like a real key. */
+  pressVirtual(code: string): void {
+    if (!this.downCodes.has(code)) this.pressedCodes.add(code);
+    this.downCodes.add(code);
+  }
+
+  releaseVirtual(code: string): void {
+    if (this.downCodes.delete(code)) this.releasedCodes.add(code);
+  }
+
+  /** Adds a camera look delta in mouse-pixel units (touch drag). */
+  addLookDelta(dx: number, dy: number): void {
+    this.pointerDeltaX += dx;
+    this.pointerDeltaY += dy;
   }
 
   consumeWeaponSlot(): number | null {
@@ -170,6 +197,8 @@ export class InputManager {
     this.downCodes.clear();
     this.pressedCodes.clear();
     this.releasedCodes.clear();
+    this.virtualForward = 0;
+    this.virtualRight = 0;
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -246,5 +275,7 @@ export class InputManager {
     this.releasedCodes.clear();
     this.backspaceHoldSeconds = 0;
     this.backspaceResetConsumed = false;
+    this.virtualForward = 0;
+    this.virtualRight = 0;
   };
 }
