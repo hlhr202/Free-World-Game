@@ -34,7 +34,7 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
-    sourcemap: true,
+    sourcemap: false,
   },
   test: {
     include: ['src/**/*.test.ts'],

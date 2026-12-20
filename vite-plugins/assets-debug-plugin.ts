@@ -268,6 +268,43 @@ export function freeWorldAssetsAndDebugPlugin(): Plugin {
         await fsp.mkdir(path.dirname(dest), { recursive: true });
         await fsp.copyFile(item.src, dest);
       }
+      const headersContent = [
+        '/*.ktx2',
+        '  Content-Type: image/ktx2',
+        '  Cache-Control: public, max-age=86400',
+        '',
+        '/*.glb',
+        '  Content-Type: model/gltf-binary',
+        '  Cache-Control: public, max-age=86400',
+        '',
+        '/*.gltf',
+        '  Content-Type: model/gltf+json',
+        '  Cache-Control: public, max-age=86400',
+        '',
+        '/*.wasm',
+        '  Content-Type: application/wasm',
+        '  Cache-Control: public, max-age=86400',
+        '',
+        '/assets/index-*.js',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/index-*.css',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/editor-shell-*.js',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/terrain.worker-*.js',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/basis_transcoder-*',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/*.json',
+        '  Cache-Control: no-cache',
+        '',
+      ].join('\n');
+      await fsp.writeFile(path.join(outDir, '_headers'), headersContent, 'utf8');
     },
   };
 }
