@@ -1,0 +1,36 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "woodland_low_shrub_v1",
+  "family_type": "Shrub",
+  "source_origin": {
+    "Generated": {
+      "generator": "gpt-image-2",
+      "prompt_sha256": "179be6b2f6beae060dee73d33b72ebf0c62689f8769cbd5faa0ba0f773353e4e",
+      "output_sha256": "a8e812ae6531966cc1acd8c77c4e9f2bc474d413b085b4bbc605ec7571792d3d"
+    }
+  },
+  "candidates": [
+    {
+      "id": "shrub_complete_organs_v1",
+      "path": "assets/environment/vegetation/source-candidates/generated/raw-organs/woodland_low_shrub_organs_v1.png"
+    }
+  ],
+  "physical_size_m": [0.9, 0.72],
+  "atlas_columns": 1,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.45,
+  "normal_strength": 1.15,
+  "roughness": 0.79,
+  "palette_srgb": [
+    [17, 41, 14],
+    [28, 61, 20],
+    [43, 82, 28],
+    [65, 103, 39],
+    [86, 116, 49],
+    [65, 48, 38],
+    [91, 69, 52]
+  ],
+  "palette_max_distance": 600,
+  "aggressive_magenta_despill": true
+}

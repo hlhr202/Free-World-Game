@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "species_id": "evergreen_broadleaf_v1",
+  "classification": "SourceOnly",
+  "selector": "AI Agent",
+  "selected_at": "2026-07-30T17:24:00Z",
+  "raw_direct_bake_allowed": false,
+  "selected_candidates_may_only_feed": "deterministic processed source package",
+  "candidate_inventory": [
+    {
+      "asset_id": "openai/evergreen_broadleaf_v1/bark_candidate_a",
+      "role": "bark",
+      "path": "assets/environment/trees/source-candidates/evergreen_broadleaf_v1/raw/bark_candidate_a.png",
+      "sha256": "4d657a3ccba6227ae51c30fbb8b37cab8c721dd96811354f05fa209ea1c03ce5"
+    },
+    {
+      "asset_id": "openai/evergreen_broadleaf_v1/bark_candidate_b",
+      "role": "bark",
+      "path": "assets/environment/trees/source-candidates/evergreen_broadleaf_v1/raw/bark_candidate_b.png",
+      "sha256": "7957f73b317c08125f832749f3331400b77177dfec04474abc3acf8024fa3dfe"
+    },
+    {
+      "asset_id": "openai/evergreen_broadleaf_v1/leaf_candidate_a",
+      "role": "leaf",
+      "path": "assets/environment/trees/source-candidates/evergreen_broadleaf_v1/raw/leaf_candidate_a.png",
+      "sha256": "481af6db6cbf7d5cab3fe595e4a98a181d541a857e2e91317e137763f858508d"
+    },
+    {
+      "asset_id": "openai/evergreen_broadleaf_v1/leaf_candidate_b",
+      "role": "leaf",
+      "path": "assets/environment/trees/source-candidates/evergreen_broadleaf_v1/raw/leaf_candidate_b.png",
+      "sha256": "32f74766e462ed6ffbffb4ab71385b3e2d4fbd089b54e0b09fb00179ef2bb2a5"
+    },
+    {
+      "asset_id": "openai/evergreen_broadleaf_v1/reference_candidate_a",
+      "role": "reference",
+      "path": "assets/environment/trees/source-candidates/evergreen_broadleaf_v1/raw/reference_candidate_a.png",
+      "sha256": "e01861c69fd7d674e74a4b523a9a507d0ef849c7e8fc53646ee89dfcb94a224a"
+    },
+    {
+      "asset_id": "openai/evergreen_broadleaf_v1/reference_candidate_b",
+      "role": "reference",
+      "path": "assets/environment/trees/source-candidates/evergreen_broadleaf_v1/raw/reference_candidate_b.png",
+      "sha256": "16d6eae5343d4ec1e4afd3ddcad672aa82c41bda08b03339e7710f5ab65aee8e"
+    }
+  ],
+  "selected": {
+    "bark": "openai/evergreen_broadleaf_v1/bark_candidate_a",
+    "leaf": "openai/evergreen_broadleaf_v1/leaf_candidate_a",
+    "reference": "openai/evergreen_broadleaf_v1/reference_candidate_b"
+  },
+  "selection_rationale": {
+    "bark": "Candidate A has the most even diffuse exposure, restrained chroma, shallow fine-to-medium plates, and no dominant landmark, reducing de-lighting and seamless-repeat risk.",
+    "leaf": "Candidate A provides the broadest usable morphology mix across isolated leaves, sprigs, and compact clusters while retaining clean chroma separation and one coherent species identity.",
+    "reference": "Candidate B best exposes a natural asymmetric crown, canopy gaps, root flare, primary branch hierarchy, bark, and leaf morphology needed to art-direct all six variants."
+  },
+  "not_selected": {
+    "openai/evergreen_broadleaf_v1/bark_candidate_b": "Valid alternate, but deeper occlusion and larger plates increase de-lighting and tiling risk.",
+    "openai/evergreen_broadleaf_v1/leaf_candidate_b": "Valid alternate, but its morphology is glossier and more uniform, with less useful leaf and cluster variation.",
+    "openai/evergreen_broadleaf_v1/reference_candidate_a": "Valid alternate, but the crown is more symmetrical and reveals less branch hierarchy than candidate B."
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "meadow_seed_grass_v1",
+  "family_type": "GroundCover",
+  "source_origin": {
+    "Generated": {
+      "generator": "gpt-image-2",
+      "prompt_sha256": "cc45d2ecee54d5ed94e828e2aff10843ba91bfd1acca43dcb716c0f695be55d0",
+      "output_sha256": "f3f4128b787b0f76ae6acebfac34ef017e593b5188ca5ceba7755b8ba33d91ec"
+    }
+  },
+  "candidates": [
+    {
+      "id": "seed_grass_components_a",
+      "path": "assets/environment/vegetation/source-candidates/generated/raw-components/meadow_seed_grass_components_a.png"
+    }
+  ],
+  "physical_size_m": [0.28, 0.65],
+  "atlas_columns": 1,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.45,
+  "normal_strength": 1.0,
+  "roughness": 0.8,
+  "palette_srgb": [
+    [24, 61, 15],
+    [40, 92, 23],
+    [64, 119, 36],
+    [102, 124, 52],
+    [153, 137, 78],
+    [110, 84, 47]
+  ],
+  "palette_max_distance": 480
+}

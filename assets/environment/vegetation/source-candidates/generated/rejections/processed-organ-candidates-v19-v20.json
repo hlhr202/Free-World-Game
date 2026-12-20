@@ -1,0 +1,14 @@
+{
+  "schema": "vegetation-source-candidate-rejection-v1",
+  "decision": "Reject",
+  "families": {
+    "meadow_short_grass_v1": "bb1e36800dac7ca6ee6751b4a456db575555a7cad55af1c0659b2bd600d81f87",
+    "meadow_seed_grass_v1": "8e9f0da24d59de175294d926582397a1d9737810b592ef334d64baa2cef2399d",
+    "meadow_flower_accent_v1": "34669837712e3fc481aa7c713d1581a001feb16737a340500ed4f1835500fca4",
+    "forest_fern_broadleaf_v1": "63e6cac4402a6f5282460c9a67d2491380529edd87ada95b9284d706fa4e3520",
+    "woodland_low_shrub_v1": "258d8f46a20f83eaef5209f7a2d06497b6013b5d695536bc93ade01e3b6f1a2a"
+  },
+  "candidate_pairs": ["candidate-v19", "candidate-v20"],
+  "reason": "The deterministic alpha distance field removes most key spill and preserves broad flower materials, but a 12-pixel protection band leaves residual key-magenta in the densely overlapped centre of grass tuft sectors at the runtime cutoff.",
+  "effect": "These byte-identical packages remain non-promotable comparison evidence. The successor widens the distance-field band while retaining the condition that only magenta-excess pixels are changed."
+}

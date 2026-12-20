@@ -1,0 +1,65 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "meadow_short_grass_v1",
+  "family_type": "GroundCover",
+  "source_origin": {
+    "External": {
+      "provider": "test-bevy project-authored runtime grass",
+      "source_uri": "assets/textures/grass/cards_alpha.png",
+      "license": "Project-Authored",
+      "source_sha256": "31ba8eb39190e9e451fe84658b9976fecdb663daeef011da826ec13ec428acc7"
+    }
+  },
+  "candidates": [
+    {
+      "id": "runtime_grass_blade_v1_00",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-00.png"
+    },
+    {
+      "id": "runtime_grass_blade_v1_01",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-01.png"
+    },
+    {
+      "id": "runtime_grass_blade_v1_02",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-02.png"
+    },
+    {
+      "id": "runtime_grass_blade_v1_03",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-03.png"
+    },
+    {
+      "id": "runtime_grass_blade_v1_04",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-04.png"
+    },
+    {
+      "id": "runtime_grass_blade_v1_05",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-05.png"
+    },
+    {
+      "id": "runtime_grass_blade_v1_06",
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-06.png"
+    }
+  ],
+  "physical_size_m": [0.015, 0.2],
+  "atlas_columns": 7,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.36,
+  "normal_strength": 1.0,
+  "roughness": 0.92,
+  "palette_srgb": [
+    [48, 78, 18],
+    [67, 103, 27],
+    [91, 129, 42],
+    [126, 153, 64],
+    [157, 174, 82]
+  ],
+  "palette_max_distance": 240,
+  "alpha_mode": "PresegmentedAlpha",
+  "forbidden_visible_key_colors_srgb": [
+    [255, 0, 255],
+    [0, 0, 255]
+  ],
+  "forbidden_key_max_distance": 32,
+  "aggressive_magenta_despill": false
+}

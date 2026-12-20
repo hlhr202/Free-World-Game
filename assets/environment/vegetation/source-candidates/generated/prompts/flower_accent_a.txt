@@ -1,0 +1,11 @@
+Use case: stylized-concept
+Asset type: raw source candidate for a realistic AAA temperate ground-vegetation atlas
+Primary request: create one isolated very sparse wildflower accent cluster approximately 20 cm wide and 38 cm tall, with six slender green stems, small basal leaves, and exactly three tiny restrained flowers: two desaturated white flowers and one muted pale yellow flower
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background for deterministic background removal
+Subject: botanically plausible temperate meadow accent, airy silhouette, stems growing from one root origin, no grass or soil chunk
+Style/medium: highly detailed photoreal PBR-neutral studio source, game production cutout, no baked directional lighting
+Composition/framing: straight-on orthographic-like front view, entire cluster visible, centered, generous uniform padding, no perspective distortion
+Lighting/mood: neutral broad frontal illumination, flat exposure, no cast shadow, contact shadow, rim light, glow, or gradient
+Color palette: subdued temperate green, desaturated off-white and muted pale yellow; never use magenta in the subject
+Materials/textures: crisp stem, leaf and petal edges with alpha-ready negative space, no blur
+Constraints: background exactly uniform #ff00ff with no floor, texture, reflection, shadow, gradient, or lighting variation; subject fully separated; no text, logo, watermark, extra flowers, bouquet density, rocks, dirt, duplicate mirrored stems, clipped petals, depth-of-field, saturated garden colors, fantasy glow, or tropical species

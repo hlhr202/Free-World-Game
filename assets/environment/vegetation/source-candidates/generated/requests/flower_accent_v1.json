@@ -1,0 +1,35 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "meadow_flower_accent_v1",
+  "family_type": "GroundCover",
+  "source_origin": {
+    "Generated": {
+      "generator": "gpt-image-2",
+      "prompt_sha256": "4b88cf84dde1a716015b4f8a8d92645aca61a23033d024b2b77906c0ca32564c",
+      "output_sha256": "a6b7672c3cb30741df7e99cf58ae03e8d94a15f2fc8d42a3787be37414d281a5"
+    }
+  },
+  "candidates": [
+    {
+      "id": "flower_accent_a",
+      "path": "assets/environment/vegetation/source-candidates/generated/raw/flower_accent_a.png"
+    }
+  ],
+  "physical_size_m": [0.2, 0.38],
+  "atlas_columns": 1,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.45,
+  "normal_strength": 0.9,
+  "roughness": 0.72,
+  "palette_srgb": [
+    [25, 61, 18],
+    [46, 91, 29],
+    [73, 115, 46],
+    [205, 199, 160],
+    [230, 225, 201],
+    [191, 174, 76],
+    [112, 82, 47]
+  ],
+  "palette_max_distance": 420
+}

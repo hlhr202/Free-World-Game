@@ -1,0 +1,17 @@
+{
+  "kind": "HybridAlpha",
+  "request": {
+    "family_id": "meadow_short_grass_v1",
+    "family_type": "GroundCover",
+    "representation_kind": "RuntimeBladeCarpetPatchV1",
+    "source_package_sha256": "eb192f69527f6b6cbcc130eebe62d9d6a3e32b3bf5cb6bb70a8e05f20870c2ee",
+    "component_atlas_albedo_path": "textures/atlas_albedo.ktx2",
+    "component_atlas_normal_roughness_path": "textures/atlas_normal_roughness.ktx2",
+    "physical_size_m": [0.34, 0.2],
+    "silhouette_variant_count": 6,
+    "alpha_coverage": 0.26424706,
+    "alpha_cutoff": 0.36,
+    "rejected_whole_plant_alpha_surface_area_m2": 0.8
+  },
+  "source_package_path": "target/vegetation-bake/source-packages/meadow_short_grass_v1/candidate-v100-runtime-carpet-source-v6"
+}

@@ -1,0 +1,39 @@
+{
+  "kind": "CompleteOrganAlpha",
+  "request": {
+    "family_id": "meadow_seed_grass_v1",
+    "family_type": "GroundCover",
+    "representation_kind": "BasalTuftCulmsAndPanicles",
+    "source_package_sha256": "0eeadae0f556615c497e1c3e373d757bd0ad16fe11ac4895b5b38af8df2d1d10",
+    "organ_atlas_albedo_path": "textures/atlas_albedo.ktx2",
+    "organ_atlas_normal_roughness_path": "textures/atlas_normal_roughness.ktx2",
+    "organ_atlas_columns": 2,
+    "organ_atlas_rows": 1,
+    "organ_cells": [
+      { "cell_index": 0, "organ_kind": "BasalTuftSector", "attachment_v": 0.02 },
+      { "cell_index": 1, "organ_kind": "Panicle", "attachment_v": 0.02 }
+    ],
+    "coverage_equivalent_count": 1,
+    "physical_size_m": [0.34, 0.65],
+    "silhouette_variant_count": 6,
+    "alpha_coverage": 0.1585385,
+    "alpha_cutoff": 0.45,
+    "rejected_whole_plant_alpha_surface_area_m2": 0.8,
+    "static_bend_retention_percent": 45,
+    "tip_dominant_wind": true
+  },
+  "source_package_path": "target/vegetation-bake/source-packages/meadow_seed_grass_v1/candidate-v33-scanned-olive-straw-v1",
+  "source_model": {
+    "source_gltf_path": "assets/environment/vegetation/source-candidates/external/polyhaven/grass_medium_01/1k/grass_medium_01_1k.gltf",
+    "source_binary_path": "assets/environment/vegetation/source-candidates/external/polyhaven/grass_medium_01/1k/grass_medium_01.bin",
+    "donor_mesh_indices": [3, 4, 5],
+    "donors_per_prototype": 1,
+    "source_atlas_cell_index": 0,
+    "topology_mode": "CompleteConnectedComponents",
+    "near_segments_per_blade": 3,
+    "mid_segments_per_blade": 2,
+    "static_bend_retention_percent": 45,
+    "near_triangles_per_organ": 192,
+    "mid_triangles_per_organ": 96
+  }
+}

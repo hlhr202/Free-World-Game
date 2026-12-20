@@ -1,0 +1,11 @@
+Use case: stylized-concept
+Asset type: raw source candidate for a realistic AAA temperate ground-vegetation atlas
+Primary request: create one isolated irregular clump of medium meadow seed grass, approximately 28 cm wide and 65 cm tall in real-world proportion, with 22 to 36 narrow blades and 7 to 11 fine restrained seed heads at varied heights
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background for deterministic background removal
+Subject: non-tropical temperate medium grass, naturally asymmetrical, roots gathered at one origin, no soil chunk
+Style/medium: highly detailed photoreal PBR-neutral studio source, game production cutout, no baked directional lighting
+Composition/framing: straight-on orthographic-like front view, entire clump visible, centered, generous uniform padding, no perspective distortion
+Lighting/mood: neutral broad frontal illumination, flat exposure, no cast shadow, contact shadow, rim light, or gradient
+Color palette: subdued middle greens, muted straw only on some seed heads; never use magenta in the subject
+Materials/textures: crisp blade and seed edges, subtle variation, no blur
+Constraints: background exactly uniform #ff00ff with no floor, texture, reflection, shadow, gradient, or lighting variation; subject fully separated; no text, logo, watermark, flowers, rocks, dirt, duplicate mirrored halves, clipped blades, depth-of-field, fantasy glow, or wheat-crop appearance

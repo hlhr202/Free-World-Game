@@ -1,0 +1,13 @@
+{
+  "schema": "vegetation-processed-source-rejection-v1",
+  "reviewer": "codex-auto-mip-inspection",
+  "decision": "Reject",
+  "reason": "The v2 matte removed visible background alpha, but transparent texels beyond edge dilation retained off-magenta RGB and the source mip reducer averaged unassociated RGB. This could contaminate low mips. No v2 package may be approved or used by a bake.",
+  "packages": {
+    "meadow_short_grass_v1": "e1f8c2cde31c45c9fa59157ae18216f923dee376ef98bffd808e41eca1ea343f",
+    "meadow_seed_grass_v1": "5cc8d26b8f8c4498b9ceff39114291743c3a978fbc5c966d6de5e719ed161c7a",
+    "forest_fern_broadleaf_v1": "aee9274cbf6ff6f93b952b4651762887d02d3b68180c84af0963678ca66481f2",
+    "meadow_flower_accent_v1": "a72742382c5ddc55e1e48ead4839fd07f2195ec92d2b057f246c888fa908636c",
+    "woodland_low_shrub_v1": "53d0c27cbebf6c210af68aec3283deac5cc8bddc6c9cd95c3aabb8fe880f6436"
+  }
+}

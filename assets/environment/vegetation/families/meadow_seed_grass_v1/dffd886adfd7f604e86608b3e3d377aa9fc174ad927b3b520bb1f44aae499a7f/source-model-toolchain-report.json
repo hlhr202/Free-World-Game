@@ -1,0 +1,175 @@
+{
+  "algorithm": "complete-connected-source-components-v1",
+  "donors_per_prototype": 1,
+  "meshoptimizer": "meshopt-rs-0.6.2/meshoptimizer-0.25",
+  "mid_complete_component_count": 0,
+  "mid_segments_per_blade": 0,
+  "mid_triangles_per_organ": 96,
+  "near_complete_component_count": 0,
+  "near_segments_per_blade": 0,
+  "near_triangles_per_organ": 192,
+  "prototypes": [
+    {
+      "donor_mesh_indices": [3],
+      "donor_node_names": ["grass_medium_01_tall_b_LOD0"],
+      "mid": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "d4fb966ff0bcc5fee03f9d1e2b4403982eab7fcf5ae59321753097f7bf6a7373",
+        "simplification_error": 0.6967741847038269,
+        "triangle_count": 94,
+        "vertex_count": 110
+      },
+      "mid_donor_mesh_indices": [3],
+      "near": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "3fbaa6452c18df5af8c3fc51983bbd1f7ef44fa7f669ebd99df85beab5bf45ff",
+        "simplification_error": 0.40322577953338623,
+        "triangle_count": 185,
+        "vertex_count": 213
+      },
+      "prototype_id": "variant_01"
+    },
+    {
+      "donor_mesh_indices": [4],
+      "donor_node_names": ["grass_medium_01_tall_a_LOD0"],
+      "mid": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "f7144e8b1ebb8f14c5b4e81f5c128f79931df2c3ca507aa4d994a94fa148eb53",
+        "simplification_error": 0.6689655184745789,
+        "triangle_count": 96,
+        "vertex_count": 110
+      },
+      "mid_donor_mesh_indices": [4],
+      "near": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "e027643efd4533cd5a3e03ae16ca740bec5da7d60df4b102650f3c00c4301181",
+        "simplification_error": 0.3413792848587036,
+        "triangle_count": 191,
+        "vertex_count": 218
+      },
+      "prototype_id": "variant_02"
+    },
+    {
+      "donor_mesh_indices": [5],
+      "donor_node_names": ["grass_medium_01_tall_c_LOD0"],
+      "mid": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "ea12e17984cb7d94aadb09b257dcf7ab5fcaa6e7ed4555c8dfcd240d69aedc9e",
+        "simplification_error": 0.7235293984413147,
+        "triangle_count": 94,
+        "vertex_count": 112
+      },
+      "mid_donor_mesh_indices": [5],
+      "near": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "525dadf17b30e1267211294e88ed9ceeb6b97d248d503752c7d1b3e0ad9a528e",
+        "simplification_error": 0.45588237047195435,
+        "triangle_count": 185,
+        "vertex_count": 219
+      },
+      "prototype_id": "variant_03"
+    },
+    {
+      "donor_mesh_indices": [3],
+      "donor_node_names": ["grass_medium_01_tall_b_LOD0"],
+      "mid": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "75957df9bba19cbc6d37a785b5d032ce8c9bfbe38c84286f1eb84bfe567af163",
+        "simplification_error": 0.6967741847038269,
+        "triangle_count": 94,
+        "vertex_count": 110
+      },
+      "mid_donor_mesh_indices": [3],
+      "near": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "344bd26aaf705ecccced3f30e7d9e3a50bbfd3b639a6cc6e0035fabfdd35c943",
+        "simplification_error": 0.40322577953338623,
+        "triangle_count": 185,
+        "vertex_count": 213
+      },
+      "prototype_id": "variant_04"
+    },
+    {
+      "donor_mesh_indices": [4],
+      "donor_node_names": ["grass_medium_01_tall_a_LOD0"],
+      "mid": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "178348cf4f647f249f1f0a494a61f91e18bebba8d414f92e6f7dd58e5ee0e5e4",
+        "simplification_error": 0.6689655184745789,
+        "triangle_count": 96,
+        "vertex_count": 110
+      },
+      "mid_donor_mesh_indices": [4],
+      "near": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "10a440c15be837e526f4fefb224059d1bdbfe2e09b076357c8b7942483e8cf16",
+        "simplification_error": 0.3413792848587036,
+        "triangle_count": 191,
+        "vertex_count": 218
+      },
+      "prototype_id": "variant_05"
+    },
+    {
+      "donor_mesh_indices": [5],
+      "donor_node_names": ["grass_medium_01_tall_c_LOD0"],
+      "mid": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "79b952f59cc0f6896a630a6d207330a88a48213fc4ff164382867335f636368b",
+        "simplification_error": 0.7235293984413147,
+        "triangle_count": 94,
+        "vertex_count": 112
+      },
+      "mid_donor_mesh_indices": [5],
+      "near": {
+        "complete_component_count": 1,
+        "rejected_broad_component_count": 0,
+        "rejected_floating_component_count": 0,
+        "sha256": "d74fe7e7dae4a0854e04d578c710057eb89a5c76f9efea12111a11b0edda4a85",
+        "simplification_error": 0.45588237047195435,
+        "triangle_count": 185,
+        "vertex_count": 219
+      },
+      "prototype_id": "variant_06"
+    }
+  ],
+  "schema": "complete-organ-source-model-toolchain-report-v1",
+  "source_atlas_cell_index": 0,
+  "source_binary_path": "assets/environment/vegetation/source-candidates/external/polyhaven/grass_medium_01/1k/grass_medium_01.bin",
+  "source_binary_sha256": "f4587cabdb96a2e96d8be644923dc954a248edfaaa717a0ff224cacb898bee1f",
+  "source_gltf_path": "assets/environment/vegetation/source-candidates/external/polyhaven/grass_medium_01/1k/grass_medium_01_1k.gltf",
+  "source_gltf_sha256": "3e5e2a314c94e16de54fd7c28e41709731fbd2b1613ab539f1544f622ddb6a85",
+  "source_uv_transform": {
+    "atlas_dimensions": [2112, 1056],
+    "geometry_uv_pixel_max": [1031, 1031],
+    "geometry_uv_pixel_min": [0, 0],
+    "offset": [0.005684509873390198, 0.011374413967132568],
+    "scale": [0.4883941113948822, 0.9772511720657349],
+    "source_dimensions": [1032, 1032],
+    "source_pixel_max": [1027, 1027],
+    "source_pixel_min": [4, 4]
+  },
+  "static_bend_retention": 1.0,
+  "topology_mode": "CompleteConnectedComponents"
+}

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>高地荒原</title>
+    <link rel="stylesheet" href="/src/styles/globals.css" />
+  </head>
+  <body class="dark bg-background text-foreground">
+    <div
+      id="boot-loader"
+      role="status"
+      aria-live="polite"
+      data-phase="booting"
+      class="fixed inset-0 z-[9000] flex flex-col items-center justify-center bg-background p-6 text-foreground opacity-100 transition-opacity duration-400 ease-out"
+    >
+      <div
+        data-slot="card"
+        class="w-full max-w-[380px] rounded-xl border border-border bg-card p-6 text-card-foreground shadow-2xl"
+      >
+        <div class="mb-3 flex items-baseline justify-between gap-4">
+          <h1 class="text-base font-semibold tracking-tight text-foreground">高地荒原</h1>
+          <span
+            id="boot-pct"
+            class="font-mono text-xs font-medium text-muted-foreground tabular-nums"
+          >
+            6%
+          </span>
+        </div>
+
+        <div
+          data-slot="progress"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          class="relative mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+        >
+          <div
+            id="boot-bar-fill"
+            style="width: 6%"
+            class="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
+          ></div>
+        </div>
+
+        <div id="boot-stage-text" class="text-xs text-muted-foreground">正在准备世界...</div>
+
+        <div
+          data-testid="boot-f3-studio-tip"
+          class="mt-5 flex items-center justify-center gap-1.5 border-t border-border pt-3.5 text-xs text-muted-foreground"
+        >
+          <span>按</span>
+          <kbd
+            class="inline-flex h-5 items-center rounded border border-border bg-muted px-1.5 font-mono text-[10.5px] font-medium text-foreground"
+          >
+            F3
+          </kbd>
+          <span>呼出编辑 Studio UI</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="app" class="relative h-screen w-screen overflow-hidden">
+      <canvas id="game-canvas" class="block h-full w-full outline-none"></canvas>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

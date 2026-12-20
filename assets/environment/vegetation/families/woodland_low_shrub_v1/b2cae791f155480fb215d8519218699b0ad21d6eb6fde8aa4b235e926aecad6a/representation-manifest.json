@@ -1,0 +1,883 @@
+{
+  "family_id": "woodland_low_shrub_v1",
+  "family_type": "Shrub",
+  "representation_kind": "BranchesAndLeafyBranchlets",
+  "source_package_sha256": "f0a32b91a3c6ce7bb393698b41b376208db89690cd5f0aefa446b35e365c4558",
+  "organ_atlas_albedo_path": "textures/atlas_albedo.ktx2",
+  "organ_atlas_normal_roughness_path": "textures/atlas_normal_roughness.ktx2",
+  "required_complete_organ_kinds": ["LeafyBranchlet"],
+  "minimum_near_complete_organ_count": 12,
+  "minimum_crown_occupancy_ratio": 0.58,
+  "reference_anchor": "generated/raw+approved-reference-board",
+  "coverage_equivalent_count": 1,
+  "effective_cohort_instances": 393216,
+  "prototypes": [
+    {
+      "id": "variant_01",
+      "representation_kind": "BranchesAndLeafyBranchlets",
+      "silhouette_rotation_radians": 0.0,
+      "scale": [0.93, 1.04],
+      "baked_size_m": [0.837, 0.7488],
+      "organ_atlas_columns": 4,
+      "organ_atlas_rows": 4,
+      "organ_cells": [
+        {
+          "cell_index": 0,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.02
+        },
+        {
+          "cell_index": 1,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 2,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 3,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 4,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 5,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 6,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 7,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 8,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 9,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 10,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 11,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 12,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        }
+      ],
+      "coverage_equivalent_count": 1,
+      "static_bend_retention_percent": 36,
+      "tip_dominant_wind": true,
+      "near": {
+        "class": "Near",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 4,
+        "vertex_count": 280,
+        "triangle_count": 360,
+        "buffer_bytes": 16720,
+        "aabb_min": [-0.44775635, 0.0, -0.52057576],
+        "aabb_max": [0.49296698, 0.6064544, 0.4554841],
+        "geometric_error_m": 0.0,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0000001,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.95114446,
+        "alpha_surface_area_proxy_m2": 2.3175027,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "mid": {
+        "class": "Mid",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 2,
+        "vertex_count": 170,
+        "triangle_count": 160,
+        "buffer_bytes": 9800,
+        "aabb_min": [-0.44775635, 0.0, -0.52057576],
+        "aabb_max": [0.49296698, 0.6064544, 0.4554841],
+        "geometric_error_m": 0.058590002,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0000001,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.95114446,
+        "alpha_surface_area_proxy_m2": 2.3175027,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "near_mid_footprint_delta_ratio": 0.0
+    },
+    {
+      "id": "variant_02",
+      "representation_kind": "BranchesAndLeafyBranchlets",
+      "silhouette_rotation_radians": 1.0519198,
+      "scale": [0.9533333, 1.0266666],
+      "baked_size_m": [0.858, 0.7392],
+      "organ_atlas_columns": 4,
+      "organ_atlas_rows": 4,
+      "organ_cells": [
+        {
+          "cell_index": 0,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.02
+        },
+        {
+          "cell_index": 1,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 2,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 3,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 4,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 5,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 6,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 7,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 8,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 9,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 10,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 11,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 12,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        }
+      ],
+      "coverage_equivalent_count": 1,
+      "static_bend_retention_percent": 36,
+      "tip_dominant_wind": true,
+      "near": {
+        "class": "Near",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 4,
+        "vertex_count": 280,
+        "triangle_count": 360,
+        "buffer_bytes": 16720,
+        "aabb_min": [-0.48332208, 0.0, -0.4878785],
+        "aabb_max": [0.47762632, 0.5986793, 0.5040206],
+        "geometric_error_m": 0.0,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.9564826,
+        "alpha_surface_area_proxy_m2": 2.345191,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "mid": {
+        "class": "Mid",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 2,
+        "vertex_count": 170,
+        "triangle_count": 160,
+        "buffer_bytes": 9800,
+        "aabb_min": [-0.48332208, 0.0, -0.4878785],
+        "aabb_max": [0.47762632, 0.5986793, 0.5040206],
+        "geometric_error_m": 0.06006,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.9564826,
+        "alpha_surface_area_proxy_m2": 2.345191,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "near_mid_footprint_delta_ratio": 0.0
+    },
+    {
+      "id": "variant_03",
+      "representation_kind": "BranchesAndLeafyBranchlets",
+      "silhouette_rotation_radians": 2.113284,
+      "scale": [0.9766667, 1.0133333],
+      "baked_size_m": [0.879, 0.7296],
+      "organ_atlas_columns": 4,
+      "organ_atlas_rows": 4,
+      "organ_cells": [
+        {
+          "cell_index": 0,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.02
+        },
+        {
+          "cell_index": 1,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 2,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 3,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 4,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 5,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 6,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 7,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 8,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 9,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 10,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 11,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 12,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        }
+      ],
+      "coverage_equivalent_count": 1,
+      "static_bend_retention_percent": 36,
+      "tip_dominant_wind": true,
+      "near": {
+        "class": "Near",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 4,
+        "vertex_count": 280,
+        "triangle_count": 360,
+        "buffer_bytes": 16720,
+        "aabb_min": [-0.42770755, 0.0, -0.52841],
+        "aabb_max": [0.45971736, 0.59090424, 0.56019914],
+        "geometric_error_m": 0.0,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.8151915,
+        "alpha_surface_area_proxy_m2": 2.3713887,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "mid": {
+        "class": "Mid",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 2,
+        "vertex_count": 170,
+        "triangle_count": 160,
+        "buffer_bytes": 9800,
+        "aabb_min": [-0.42770755, 0.0, -0.52841],
+        "aabb_max": [0.45971736, 0.59090424, 0.56019914],
+        "geometric_error_m": 0.06153,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.8151915,
+        "alpha_surface_area_proxy_m2": 2.3713887,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "near_mid_footprint_delta_ratio": 0.0
+    },
+    {
+      "id": "variant_04",
+      "representation_kind": "BranchesAndLeafyBranchlets",
+      "silhouette_rotation_radians": 3.1840928,
+      "scale": [1.0, 0.99999994],
+      "baked_size_m": [0.9, 0.71999997],
+      "organ_atlas_columns": 4,
+      "organ_atlas_rows": 4,
+      "organ_cells": [
+        {
+          "cell_index": 0,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.02
+        },
+        {
+          "cell_index": 1,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 2,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 3,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 4,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 5,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 6,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 7,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 8,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 9,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 10,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 11,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 12,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        }
+      ],
+      "coverage_equivalent_count": 1,
+      "static_bend_retention_percent": 36,
+      "tip_dominant_wind": true,
+      "near": {
+        "class": "Near",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 4,
+        "vertex_count": 280,
+        "triangle_count": 360,
+        "buffer_bytes": 16720,
+        "aabb_min": [-0.56033224, 0.0, -0.43822807],
+        "aabb_max": [0.48150232, 0.58312917, 0.5141298],
+        "geometric_error_m": 0.0,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.9141162,
+        "alpha_surface_area_proxy_m2": 2.3960948,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "mid": {
+        "class": "Mid",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 2,
+        "vertex_count": 170,
+        "triangle_count": 160,
+        "buffer_bytes": 9800,
+        "aabb_min": [-0.56033224, 0.0, -0.43822807],
+        "aabb_max": [0.48150232, 0.58312917, 0.5141298],
+        "geometric_error_m": 0.063,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.9141162,
+        "alpha_surface_area_proxy_m2": 2.3960948,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "near_mid_footprint_delta_ratio": 0.0
+    },
+    {
+      "id": "variant_05",
+      "representation_kind": "BranchesAndLeafyBranchlets",
+      "silhouette_rotation_radians": 4.264346,
+      "scale": [1.0233333, 0.9866666],
+      "baked_size_m": [0.92099994, 0.7104],
+      "organ_atlas_columns": 4,
+      "organ_atlas_rows": 4,
+      "organ_cells": [
+        {
+          "cell_index": 0,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.02
+        },
+        {
+          "cell_index": 1,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 2,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 3,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 4,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 5,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 6,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 7,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 8,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 9,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 10,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 11,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 12,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        }
+      ],
+      "coverage_equivalent_count": 1,
+      "static_bend_retention_percent": 36,
+      "tip_dominant_wind": true,
+      "near": {
+        "class": "Near",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 4,
+        "vertex_count": 280,
+        "triangle_count": 360,
+        "buffer_bytes": 16720,
+        "aabb_min": [-0.49132895, 0.0, -0.5089623],
+        "aabb_max": [0.45953134, 0.57535416, 0.4445885],
+        "geometric_error_m": 0.0,
+        "root_gap_m": 0.0,
+        "normal_length_min": 0.99999994,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.8276198,
+        "alpha_surface_area_proxy_m2": 2.4193103,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "mid": {
+        "class": "Mid",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 2,
+        "vertex_count": 170,
+        "triangle_count": 160,
+        "buffer_bytes": 9800,
+        "aabb_min": [-0.49132895, 0.0, -0.5089623],
+        "aabb_max": [0.45953134, 0.57535416, 0.4445885],
+        "geometric_error_m": 0.06446999,
+        "root_gap_m": 0.0,
+        "normal_length_min": 0.99999994,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.8276198,
+        "alpha_surface_area_proxy_m2": 2.4193103,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "near_mid_footprint_delta_ratio": 0.0
+    },
+    {
+      "id": "variant_06",
+      "representation_kind": "BranchesAndLeafyBranchlets",
+      "silhouette_rotation_radians": 5.354043,
+      "scale": [1.0466666, 0.9733333],
+      "baked_size_m": [0.9419999, 0.7008],
+      "organ_atlas_columns": 4,
+      "organ_atlas_rows": 4,
+      "organ_cells": [
+        {
+          "cell_index": 0,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.02
+        },
+        {
+          "cell_index": 1,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 2,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 3,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 4,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 5,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 6,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 7,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 8,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 9,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 10,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 11,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        },
+        {
+          "cell_index": 12,
+          "organ_kind": "LeafyBranchlet",
+          "attachment_v": 0.04
+        }
+      ],
+      "coverage_equivalent_count": 1,
+      "static_bend_retention_percent": 36,
+      "tip_dominant_wind": true,
+      "near": {
+        "class": "Near",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 4,
+        "vertex_count": 280,
+        "triangle_count": 360,
+        "buffer_bytes": 16720,
+        "aabb_min": [-0.5165509, 0.0, -0.4953316],
+        "aabb_max": [0.50776637, 0.56757903, 0.47080836],
+        "geometric_error_m": 0.0,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.83423364,
+        "alpha_surface_area_proxy_m2": 2.4410348,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "mid": {
+        "class": "Mid",
+        "whole_plant_card_count": 0,
+        "complete_organ_count": 20,
+        "true_single_leaf_count": 0,
+        "fragmented_compound_organ_count": 0,
+        "disconnected_organ_count": 0,
+        "max_attachment_error_m": 0.0,
+        "crown_occupancy_ratio": 0.7,
+        "organ_scale_variation_ratio": 0.3023256,
+        "organ_pitch_span_radians": 0.7998,
+        "rotation_only_duplicate_count": 0,
+        "structural_primitive_count": 10,
+        "vertical_segment_count": 2,
+        "vertex_count": 170,
+        "triangle_count": 160,
+        "buffer_bytes": 9800,
+        "aabb_min": [-0.5165509, 0.0, -0.4953316],
+        "aabb_max": [0.50776637, 0.56757903, 0.47080836],
+        "geometric_error_m": 0.06593999,
+        "root_gap_m": 0.0,
+        "normal_length_min": 1.0,
+        "normal_length_max": 1.0,
+        "wind_root_weight_max": 0.0,
+        "wind_tip_weight_min": 0.95,
+        "lower_half_wind_weight_max": 0.0,
+        "static_tip_offset_max_m": 0.0,
+        "azimuth_occupancy_min_max_ratio": 0.83423364,
+        "alpha_surface_area_proxy_m2": 2.4410348,
+        "wind_attribute": "_GROUND_WIND"
+      },
+      "near_mid_footprint_delta_ratio": 0.0
+    }
+  ],
+  "far": {
+    "class": "FarCoverage",
+    "consumes_same_ecology_distribution": true,
+    "terrain_only_cutoff_px": 1.5,
+    "alpha_coverage": 0.071983315
+  },
+  "near_to_mid_screen_px": 72.0,
+  "mid_to_far_screen_px": 18.0,
+  "rejected_whole_plant_alpha_surface_area_m2": 2.592,
+  "budget": {
+    "total_vertices": 2700,
+    "total_triangles": 3120,
+    "total_buffer_bytes": 159120
+  },
+  "representation_sha256": "fd250dafaefb19198294aa2b9060c95a706167e160c9c0c2c92e85b4edb1c98f"
+}

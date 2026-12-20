@@ -1,0 +1,1326 @@
+{
+  "contract_version": "derived-tree-family-manifest-v1",
+  "authority": "DerivedRuntimeNonAuthoring",
+  "species_id": "evergreen_broadleaf_v1",
+  "provenance": {
+    "source_revision": 1,
+    "normalized_recipe_sha256": "2c24511cda849b02ae7d0f2a68027a3c3dfaa50326849cd1420cb55ae790bde0",
+    "source_input_sha256": {
+      "channel/bark_albedo": "4e61c2bc6bcd57d150d1d1e7b6882bbeef375999e1a0ee9182f05752e2dfe1f8",
+      "channel/bark_normal_roughness": "ece2ee07927170a0936826fab2b21eccfa535f07492c5655a136ac95deb94af6",
+      "channel/leaf_albedo": "7628a0161001456c03f1e0bc5628553a1cb7b649e4635f13ddb8f2d2af2461d6",
+      "channel/leaf_normal_roughness": "c5a8275badafc2cc26cc3dbece204dbad9ecb1269947a939ec8194c1d611114c",
+      "source_metadata": "e934bed0392a79149404e1cdb824305d73a0583f040de699cd3c66ad71b29863",
+      "source_package": "ef6f30342da7de3aed2eda759c2dca24a7228980e38007979085994472e1f4f1"
+    },
+    "source_approval_sha256": "7c6b4b87bded212c37cffd5bbedb8129fb7cfc71836c6480646cf408bc6d81cb",
+    "toolchain": {
+      "lock_schema": "tree-bake-toolchain-lock-v1",
+      "lock_sha256": "6467fcc45a03db8a3991668e09e3eb7fa9883c0848b6c40d59e9d31c0c848980",
+      "canonical_platform": "Mac16,5/aarch64/macOS-26.5.2/Metal-4",
+      "rustc_version": "1.96.0",
+      "bevy_version": "0.19.0",
+      "meshopt_version": "0.6.2/meshoptimizer-0.25",
+      "meshopt_source_sha256": "e01e77ead21976b3a9f01ec1724f766923da74f0726364e2b0f425658935d71a",
+      "toktx_version": "4.4.2",
+      "toktx_executable_sha256": "708e94078c8b8a8096f3573e2899bf08fbcf702d92bbbac47bd2098a1aaa6eb6",
+      "validator_version": "2.0.0-dev.3.10",
+      "validator_package_sha256": "4e03dbdc3bc0d1342afd5d2d7ae341a7e3474502ccb872b02dbbaddaee0fdec6",
+      "baker_executable_sha256": "501b8044e46cf5bdc3e51ee1a43d038170942f910f17de7d8eb99798c2cc6f39"
+    },
+    "builder_revision": "tree-baker-v1.phase-8-impostor-dense-pbr",
+    "bake_fingerprint": "12548e6a91447be2c97560d880c592c337a9d16bf819c92c6827690f8ac2cb61"
+  },
+  "runtime_scale": {
+    "radial_xz": [0.9, 1.1],
+    "height_y": [0.92, 1.08],
+    "require_equal_xz": true
+  },
+  "attribute_contract": {
+    "position": "POSITION",
+    "normal": "NORMAL",
+    "tangent": "TANGENT",
+    "uv0": "TEXCOORD_0",
+    "color": "COLOR_0",
+    "wind": "_TREE_WIND",
+    "wind_component_count": 4,
+    "leaf_atlas_channel": "COLOR_0.r"
+  },
+  "variants": [
+    {
+      "id": "variant_01",
+      "seed": 1099511627791,
+      "lods": [
+        {
+          "level": "Lod0",
+          "glb": {
+            "path": "variants/variant_01/lod0.glb",
+            "byte_length": 1579556,
+            "sha256": "73affb872c5b31bc618048e8d84dbc047705ea60f045235ef4f3aaa902331d74"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod0",
+          "mesh_label": "tree_lod0_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod0_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 3058,
+              "triangle_count": 5660,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod0_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 14700,
+              "triangle_count": 7350,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0,
+          "aabb": {
+            "minimum": [-5.113739, -0.012535472, -5.4266787],
+            "maximum": [6.1666346, 13.403417, 6.1448717]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod1",
+          "glb": {
+            "path": "variants/variant_01/lod1.glb",
+            "byte_length": 722624,
+            "sha256": "ed291f69e6dc1fb5592a6ff4d2b1e998ad6e09209c2598d499c5e5c838cb9dde"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod1",
+          "mesh_label": "tree_lod1_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod1_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 973,
+              "triangle_count": 1786,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod1_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 7216,
+              "triangle_count": 3608,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.009458052,
+          "aabb": {
+            "minimum": [-5.113739, -0.012535472, -5.4266787],
+            "maximum": [6.1666346, 13.403417, 6.1448717]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod2",
+          "glb": {
+            "path": "variants/variant_01/lod2.glb",
+            "byte_length": 196984,
+            "sha256": "9b611e05d7749143e84a410d4d087fb26f7db7647012c74eda7deb5c9cde906f"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod2",
+          "mesh_label": "tree_lod2_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod2_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 246,
+              "triangle_count": 440,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod2_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 1968,
+              "triangle_count": 984,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.016743245,
+          "aabb": {
+            "minimum": [-5.113739, -0.012535472, -5.4266787],
+            "maximum": [6.1666346, 13.403417, 6.1448717]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        }
+      ],
+      "impostor": {
+        "representation": "Octahedral8x8",
+        "glb": {
+          "path": "variants/variant_01/impostor.glb",
+          "byte_length": 1844,
+          "sha256": "d918ad24ed5add5fcec82d7b4f72df7e291baaac26c7ab8d2414a67a53bca09d"
+        },
+        "scene_label": "tree_scene",
+        "node_label": "tree_impostor",
+        "mesh_label": "tree_impostor_mesh",
+        "primitive_label": "tree_impostor_billboard",
+        "material_binding_id": "variant_01_impostor_material",
+        "vertex_count": 4,
+        "triangle_count": 2,
+        "aabb": {
+          "minimum": [-11.131708, -4.4362674, 0.0],
+          "maximum": [11.131708, 17.827148, 0.0]
+        },
+        "billboard_size_m": [22.263416, 22.263416],
+        "grid": [8, 8],
+        "view_count": 64,
+        "source_lod": "Lod2",
+        "wind_neutral_pose": true
+      },
+      "collision_proxy": {
+        "radius_m": 0.55622023,
+        "height_m": 6.3578143,
+        "center_y_m": 3.1789072
+      }
+    },
+    {
+      "id": "variant_02",
+      "seed": 1099511627803,
+      "lods": [
+        {
+          "level": "Lod0",
+          "glb": {
+            "path": "variants/variant_02/lod0.glb",
+            "byte_length": 1381752,
+            "sha256": "709757e07ad7834d7d8e0a527ad59f22d1fc27dd242bb578a25d6339f4a86686"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod0",
+          "mesh_label": "tree_lod0_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod0_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 2575,
+              "triangle_count": 4838,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod0_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 12964,
+              "triangle_count": 6482,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0,
+          "aabb": {
+            "minimum": [-4.1349015, -0.02332681, -5.3392496],
+            "maximum": [5.4920683, 17.914991, 5.323245]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod1",
+          "glb": {
+            "path": "variants/variant_02/lod1.glb",
+            "byte_length": 640668,
+            "sha256": "29d35106e178937a176c7ca36a550773c7a978ebb56d52a2081ce868a8a2c007"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod1",
+          "mesh_label": "tree_lod1_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod1_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 1018,
+              "triangle_count": 1880,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod1_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 6208,
+              "triangle_count": 3104,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.008843432,
+          "aabb": {
+            "minimum": [-4.1349015, -0.02332681, -5.3392496],
+            "maximum": [5.4920683, 17.914991, 5.323245]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod2",
+          "glb": {
+            "path": "variants/variant_02/lod2.glb",
+            "byte_length": 192180,
+            "sha256": "d9fb55ecf56dd08609a96da2699dd91f1b023523f9d95728d752e4a430b1b6e7"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod2",
+          "mesh_label": "tree_lod2_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod2_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 266,
+              "triangle_count": 480,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod2_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 1888,
+              "triangle_count": 944,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0148044275,
+          "aabb": {
+            "minimum": [-4.1349015, -0.02332681, -5.3392496],
+            "maximum": [5.4920683, 17.914991, 5.323245]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        }
+      ],
+      "impostor": {
+        "representation": "Octahedral8x8",
+        "glb": {
+          "path": "variants/variant_02/impostor.glb",
+          "byte_length": 1848,
+          "sha256": "d64ecc8f39ffc57d2ff593dbb5a3d2819f54e2687f7d93d2a21141e593d591a7"
+        },
+        "scene_label": "tree_scene",
+        "node_label": "tree_impostor",
+        "mesh_label": "tree_impostor_mesh",
+        "primitive_label": "tree_impostor_billboard",
+        "material_binding_id": "variant_02_impostor_material",
+        "vertex_count": 4,
+        "triangle_count": 2,
+        "aabb": {
+          "minimum": [-12.180209, -3.234377, 0.0],
+          "maximum": [12.180209, 21.126041, 0.0]
+        },
+        "billboard_size_m": [24.360418, 24.360418],
+        "grid": [8, 8],
+        "view_count": 64,
+        "source_lod": "Lod2",
+        "wind_neutral_pose": true
+      },
+      "collision_proxy": {
+        "radius_m": 0.7271029,
+        "height_m": 8.858205,
+        "center_y_m": 4.4291024
+      }
+    },
+    {
+      "id": "variant_03",
+      "seed": 1099511627831,
+      "lods": [
+        {
+          "level": "Lod0",
+          "glb": {
+            "path": "variants/variant_03/lod0.glb",
+            "byte_length": 1719744,
+            "sha256": "3590783bae4fce215eb0ad5a7aefdb99d038c8192e3ee90b439b50d41037b493"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod0",
+          "mesh_label": "tree_lod0_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod0_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 4204,
+              "triangle_count": 7724,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod0_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 14976,
+              "triangle_count": 7488,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0,
+          "aabb": {
+            "minimum": [-4.9102397, -0.015309577, -7.7320323],
+            "maximum": [7.165022, 17.39585, 7.044771]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod1",
+          "glb": {
+            "path": "variants/variant_03/lod1.glb",
+            "byte_length": 749856,
+            "sha256": "f1e677cf4a329161dc7f9e350f3ab95c7b95484de39fe5ef95154359ff7daabe"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod1",
+          "mesh_label": "tree_lod1_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod1_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 1092,
+              "triangle_count": 2000,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod1_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 7392,
+              "triangle_count": 3696,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.011964972,
+          "aabb": {
+            "minimum": [-4.9102397, -0.015309577, -7.7320323],
+            "maximum": [7.165022, 17.39585, 7.044771]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod2",
+          "glb": {
+            "path": "variants/variant_03/lod2.glb",
+            "byte_length": 195056,
+            "sha256": "500dacb0f308b56e5d7481457693fdca693546cef86713dc4f9cd6e4b2d0626f"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod2",
+          "mesh_label": "tree_lod2_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod2_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 254,
+              "triangle_count": 456,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod2_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 1936,
+              "triangle_count": 968,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.015639378,
+          "aabb": {
+            "minimum": [-4.9102397, -0.015309577, -7.7320323],
+            "maximum": [7.165022, 17.39585, 7.044771]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        }
+      ],
+      "impostor": {
+        "representation": "Octahedral8x8",
+        "glb": {
+          "path": "variants/variant_03/impostor.glb",
+          "byte_length": 1844,
+          "sha256": "5176cbf426a079e52cc889685dd2c16dc98505a0b490645df17d2414776443d8"
+        },
+        "scene_label": "tree_scene",
+        "node_label": "tree_impostor",
+        "mesh_label": "tree_impostor_mesh",
+        "primitive_label": "tree_impostor_billboard",
+        "material_binding_id": "variant_03_impostor_material",
+        "vertex_count": 4,
+        "triangle_count": 2,
+        "aabb": {
+          "minimum": [-13.691186, -5.0009165, 0.0],
+          "maximum": [13.691186, 22.381454, 0.0]
+        },
+        "billboard_size_m": [27.382372, 27.382372],
+        "grid": [8, 8],
+        "view_count": 64,
+        "source_lod": "Lod2",
+        "wind_neutral_pose": true
+      },
+      "collision_proxy": {
+        "radius_m": 0.5638813,
+        "height_m": 8.635132,
+        "center_y_m": 4.317566
+      }
+    },
+    {
+      "id": "variant_04",
+      "seed": 1099511627867,
+      "lods": [
+        {
+          "level": "Lod0",
+          "glb": {
+            "path": "variants/variant_04/lod0.glb",
+            "byte_length": 1641476,
+            "sha256": "2ecc2a53e321faadc09b1b13906a1131176a850286018867202a94938a4c57db"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod0",
+          "mesh_label": "tree_lod0_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod0_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 3823,
+              "triangle_count": 7010,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod0_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 14520,
+              "triangle_count": 7260,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0,
+          "aabb": {
+            "minimum": [-6.224104, -0.011035385, -5.665833],
+            "maximum": [6.4188085, 15.255062, 6.1550794]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod1",
+          "glb": {
+            "path": "variants/variant_04/lod1.glb",
+            "byte_length": 765052,
+            "sha256": "e3dd8a106bcc5c3b43975d2bd569e156557840dc6d785cf03c91ff700570235d"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod1",
+          "mesh_label": "tree_lod1_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod1_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 1026,
+              "triangle_count": 1872,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod1_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 7648,
+              "triangle_count": 3824,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.009075902,
+          "aabb": {
+            "minimum": [-6.224104, -0.011035385, -5.665833],
+            "maximum": [6.4188085, 15.255062, 6.1550794]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod2",
+          "glb": {
+            "path": "variants/variant_04/lod2.glb",
+            "byte_length": 199700,
+            "sha256": "4ec62dc28953ad39fa4b0d83fb0323fd7e5d564f710cb0f1b9d4aeb952f0b16d"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod2",
+          "mesh_label": "tree_lod2_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod2_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 232,
+              "triangle_count": 416,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod2_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 2016,
+              "triangle_count": 1008,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.020554356,
+          "aabb": {
+            "minimum": [-6.224104, -0.011035385, -5.665833],
+            "maximum": [6.4188085, 15.255062, 6.1550794]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        }
+      ],
+      "impostor": {
+        "representation": "Octahedral8x8",
+        "glb": {
+          "path": "variants/variant_04/impostor.glb",
+          "byte_length": 1848,
+          "sha256": "952eee1ade54b69a612a72b1384aec7d0a2d437df1882917a349ab39c5d14a85"
+        },
+        "scene_label": "tree_scene",
+        "node_label": "tree_impostor",
+        "mesh_label": "tree_impostor_mesh",
+        "primitive_label": "tree_impostor_billboard",
+        "material_binding_id": "variant_04_impostor_material",
+        "vertex_count": 4,
+        "triangle_count": 2,
+        "aabb": {
+          "minimum": [-12.231763, -4.6097493, 0.0],
+          "maximum": [12.231763, 19.853777, 0.0]
+        },
+        "billboard_size_m": [24.463526, 24.463526],
+        "grid": [8, 8],
+        "view_count": 64,
+        "source_lod": "Lod2",
+        "wind_neutral_pose": true
+      },
+      "collision_proxy": {
+        "radius_m": 0.80257726,
+        "height_m": 7.1399255,
+        "center_y_m": 3.5699627
+      }
+    },
+    {
+      "id": "variant_05",
+      "seed": 1099511627899,
+      "lods": [
+        {
+          "level": "Lod0",
+          "glb": {
+            "path": "variants/variant_05/lod0.glb",
+            "byte_length": 1627568,
+            "sha256": "fbca65d38aee398e5b838127dc20ab6753ba661d82e09839b459374a8396d05f"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod0",
+          "mesh_label": "tree_lod0_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod0_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 3176,
+              "triangle_count": 5864,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod0_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 15120,
+              "triangle_count": 7560,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0,
+          "aabb": {
+            "minimum": [-5.4412193, -0.008547699, -5.8528013],
+            "maximum": [4.592019, 13.905845, 4.536483]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod1",
+          "glb": {
+            "path": "variants/variant_05/lod1.glb",
+            "byte_length": 736700,
+            "sha256": "3cd7616277afb4470c2daaaf63dfacf714513113f1926184dddabfeccad7af5e"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod1",
+          "mesh_label": "tree_lod1_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod1_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 1018,
+              "triangle_count": 1856,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod1_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 7328,
+              "triangle_count": 3664,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.006693638,
+          "aabb": {
+            "minimum": [-5.4412193, -0.008547699, -5.8528013],
+            "maximum": [4.592019, 13.905845, 4.536483]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod2",
+          "glb": {
+            "path": "variants/variant_05/lod2.glb",
+            "byte_length": 201624,
+            "sha256": "6182b85154c279525209e24991f831fe546c2bfe7e7b2db93ef3017b06ffd769"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod2",
+          "mesh_label": "tree_lod2_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod2_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 224,
+              "triangle_count": 400,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod2_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 2048,
+              "triangle_count": 1024,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.014977161,
+          "aabb": {
+            "minimum": [-5.4412193, -0.008547699, -5.8528013],
+            "maximum": [4.592019, 13.905845, 4.536483]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        }
+      ],
+      "impostor": {
+        "representation": "Octahedral8x8",
+        "glb": {
+          "path": "variants/variant_05/impostor.glb",
+          "byte_length": 1848,
+          "sha256": "0302ea00f214d6fbb20880cc90758acf2bbe1aed49e8185ee7725cdae7839d2a"
+        },
+        "scene_label": "tree_scene",
+        "node_label": "tree_impostor",
+        "mesh_label": "tree_impostor_mesh",
+        "primitive_label": "tree_impostor_billboard",
+        "material_binding_id": "variant_05_impostor_material",
+        "vertex_count": 4,
+        "triangle_count": 2,
+        "aabb": {
+          "minimum": [-10.629287, -3.6806383, 0.0],
+          "maximum": [10.629287, 17.577934, 0.0]
+        },
+        "billboard_size_m": [21.258574, 21.258574],
+        "grid": [8, 8],
+        "view_count": 64,
+        "source_lod": "Lod2",
+        "wind_neutral_pose": true
+      },
+      "collision_proxy": {
+        "radius_m": 0.7727235,
+        "height_m": 6.9263616,
+        "center_y_m": 3.4631808
+      }
+    },
+    {
+      "id": "variant_06",
+      "seed": 1099511627933,
+      "lods": [
+        {
+          "level": "Lod0",
+          "glb": {
+            "path": "variants/variant_06/lod0.glb",
+            "byte_length": 1894208,
+            "sha256": "d8e4d8be4dace12dc3329a333756f1d2bc661f5d330f5150891876ffbb7153f6"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod0",
+          "mesh_label": "tree_lod0_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod0_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 4845,
+              "triangle_count": 8874,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod0_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 16248,
+              "triangle_count": 8124,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.0,
+          "aabb": {
+            "minimum": [-4.047277, -0.010713787, -4.8944135],
+            "maximum": [5.128393, 14.844525, 4.951801]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod1",
+          "glb": {
+            "path": "variants/variant_06/lod1.glb",
+            "byte_length": 725056,
+            "sha256": "fdbe2f4f13473e549ec4b4b658bd302cb568459540a4a33bd80a0d1a90303c77"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod1",
+          "mesh_label": "tree_lod1_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod1_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 1214,
+              "triangle_count": 2216,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod1_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 6960,
+              "triangle_count": 3480,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.008741271,
+          "aabb": {
+            "minimum": [-4.047277, -0.010713787, -4.8944135],
+            "maximum": [5.128393, 14.844525, 4.951801]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        },
+        {
+          "level": "Lod2",
+          "glb": {
+            "path": "variants/variant_06/lod2.glb",
+            "byte_length": 190580,
+            "sha256": "6b235cb4070abfb1b2f0733b398a948c84326977424ca90f0f7fa71a6b0ac5c1"
+          },
+          "scene_label": "tree_scene",
+          "node_label": "tree_lod2",
+          "mesh_label": "tree_lod2_mesh",
+          "primitives": [
+            {
+              "label": "tree_lod2_trunk",
+              "role": "TrunkOpaque",
+              "material_binding_id": "bark_material",
+              "vertex_count": 278,
+              "triangle_count": 496,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            },
+            {
+              "label": "tree_lod2_foliage",
+              "role": "FoliageAlphaMask",
+              "material_binding_id": "leaf_material",
+              "vertex_count": 1856,
+              "triangle_count": 928,
+              "attributes": ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "COLOR_0", "_TREE_WIND"]
+            }
+          ],
+          "geometry_error_m": 0.017247403,
+          "aabb": {
+            "minimum": [-4.047277, -0.010713787, -4.8944135],
+            "maximum": [5.128393, 14.844525, 4.951801]
+          },
+          "uv_bounds": {
+            "minimum": [0.0, 0.0],
+            "maximum": [1.0, 1.0]
+          }
+        }
+      ],
+      "impostor": {
+        "representation": "Octahedral8x8",
+        "glb": {
+          "path": "variants/variant_06/impostor.glb",
+          "byte_length": 1848,
+          "sha256": "66994f8e363b49db8281a186109855f676dae53e950eb3e1c4e7f36f34cb09aa"
+        },
+        "scene_label": "tree_scene",
+        "node_label": "tree_impostor",
+        "mesh_label": "tree_impostor_mesh",
+        "primitive_label": "tree_impostor_billboard",
+        "material_binding_id": "variant_06_impostor_material",
+        "vertex_count": 4,
+        "triangle_count": 2,
+        "aabb": {
+          "minimum": [-10.624074, -3.207168, 0.0],
+          "maximum": [10.624074, 18.04098, 0.0]
+        },
+        "billboard_size_m": [21.248148, 21.248148],
+        "grid": [8, 8],
+        "view_count": 64,
+        "source_lod": "Lod2",
+        "wind_neutral_pose": true
+      },
+      "collision_proxy": {
+        "radius_m": 0.62149036,
+        "height_m": 7.6651483,
+        "center_y_m": 3.8325741
+      }
+    }
+  ],
+  "textures": [
+    {
+      "id": "bark_albedo",
+      "owner_variant_id": null,
+      "role": "BarkAlbedo",
+      "artifact": {
+        "path": "textures/bark_albedo.ktx2",
+        "byte_length": 1260627,
+        "sha256": "f5dd2d12e31bfa5fc0afb1dd3200c6d6bf4f2c5924cae55cacf63e8b0b04d086"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 11,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": null
+    },
+    {
+      "id": "bark_normal_roughness",
+      "owner_variant_id": null,
+      "role": "BarkNormalRoughness",
+      "artifact": {
+        "path": "textures/bark_normal_roughness.ktx2",
+        "byte_length": 955747,
+        "sha256": "fd4b1c08b75543d2ce3dccb41580e010575cb4197629a076ec6d833af878e10a"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 11,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "leaf_albedo",
+      "owner_variant_id": null,
+      "role": "LeafAlbedo",
+      "artifact": {
+        "path": "textures/leaf_albedo.ktx2",
+        "byte_length": 438963,
+        "sha256": "78a38f2f8024f69bebba8a4e176f04826b2dfbf56d8fe65c8c2f18b0740a8de4"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 11,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.25418568,
+      "normal_convention": null
+    },
+    {
+      "id": "leaf_normal_roughness",
+      "owner_variant_id": null,
+      "role": "LeafNormalRoughness",
+      "artifact": {
+        "path": "textures/leaf_normal_roughness.ktx2",
+        "byte_length": 251154,
+        "sha256": "937035ed0dbd471dfab33a574fe954e7a0ac5778a7d42a425f1b8c936b15fdda"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 11,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "variant_01_impostor_albedo",
+      "owner_variant_id": "variant_01",
+      "role": "ImpostorAlbedo",
+      "artifact": {
+        "path": "textures/impostors/variant_01/impostor_albedo.ktx2",
+        "byte_length": 237310,
+        "sha256": "33149bfbd7d5f923b83eecc0c4eceaef36f99541324df4ed978c21abaa4cb5d8"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.120594025,
+      "normal_convention": null
+    },
+    {
+      "id": "variant_01_impostor_normal_roughness",
+      "owner_variant_id": "variant_01",
+      "role": "ImpostorNormalRoughness",
+      "artifact": {
+        "path": "textures/impostors/variant_01/impostor_normal_roughness.ktx2",
+        "byte_length": 237242,
+        "sha256": "817164e133a148869385088a3c82edfef1158680af025c9dedb5f3885ed698e8"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "variant_02_impostor_albedo",
+      "owner_variant_id": "variant_02",
+      "role": "ImpostorAlbedo",
+      "artifact": {
+        "path": "textures/impostors/variant_02/impostor_albedo.ktx2",
+        "byte_length": 221758,
+        "sha256": "b44b63d826b491042cdb74afc74da5e6ccb5eb81e9e81d0a66c90103a9419a8b"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.10556507,
+      "normal_convention": null
+    },
+    {
+      "id": "variant_02_impostor_normal_roughness",
+      "owner_variant_id": "variant_02",
+      "role": "ImpostorNormalRoughness",
+      "artifact": {
+        "path": "textures/impostors/variant_02/impostor_normal_roughness.ktx2",
+        "byte_length": 216993,
+        "sha256": "4b8fdbef26d0b719c1a28787fd768938325e29070b5a4ec222d918fcf0c5299d"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "variant_03_impostor_albedo",
+      "owner_variant_id": "variant_03",
+      "role": "ImpostorAlbedo",
+      "artifact": {
+        "path": "textures/impostors/variant_03/impostor_albedo.ktx2",
+        "byte_length": 224593,
+        "sha256": "2b19b352ff96d6ce188456e1efe80f6fdf42e2966fedaab501b28892a96b9bcc"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.10213566,
+      "normal_convention": null
+    },
+    {
+      "id": "variant_03_impostor_normal_roughness",
+      "owner_variant_id": "variant_03",
+      "role": "ImpostorNormalRoughness",
+      "artifact": {
+        "path": "textures/impostors/variant_03/impostor_normal_roughness.ktx2",
+        "byte_length": 222093,
+        "sha256": "6c4b8a3d81bef9801522507fff988731791b6b3b645bf2cd67d4402f3f032f16"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "variant_04_impostor_albedo",
+      "owner_variant_id": "variant_04",
+      "role": "ImpostorAlbedo",
+      "artifact": {
+        "path": "textures/impostors/variant_04/impostor_albedo.ktx2",
+        "byte_length": 252603,
+        "sha256": "66eb45342d26e98dc3dc2fd727655c4b0fe44062767c71b1b068a626bf6c8876"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.12333393,
+      "normal_convention": null
+    },
+    {
+      "id": "variant_04_impostor_normal_roughness",
+      "owner_variant_id": "variant_04",
+      "role": "ImpostorNormalRoughness",
+      "artifact": {
+        "path": "textures/impostors/variant_04/impostor_normal_roughness.ktx2",
+        "byte_length": 253977,
+        "sha256": "178dcc7d621d13064aa728b23b195ca1c527987f5d09a44d388a9836546c2fc0"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "variant_05_impostor_albedo",
+      "owner_variant_id": "variant_05",
+      "role": "ImpostorAlbedo",
+      "artifact": {
+        "path": "textures/impostors/variant_05/impostor_albedo.ktx2",
+        "byte_length": 237863,
+        "sha256": "8d363380abb68a70036e8ce06c5934bd324c6e62db2ebd702dcb2af6a4c0d8a8"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.11898041,
+      "normal_convention": null
+    },
+    {
+      "id": "variant_05_impostor_normal_roughness",
+      "owner_variant_id": "variant_05",
+      "role": "ImpostorNormalRoughness",
+      "artifact": {
+        "path": "textures/impostors/variant_05/impostor_normal_roughness.ktx2",
+        "byte_length": 234528,
+        "sha256": "dfc4f3d9d8212522b96466b21ccac5953101e92fb40061353e5bff1b8e1c0370"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    },
+    {
+      "id": "variant_06_impostor_albedo",
+      "owner_variant_id": "variant_06",
+      "role": "ImpostorAlbedo",
+      "artifact": {
+        "path": "textures/impostors/variant_06/impostor_albedo.ktx2",
+        "byte_length": 237374,
+        "sha256": "ba596df7c91a42968a811d748e09097dab706089217d524df9ae3050f454a8d2"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Srgb",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": true,
+      "alpha_coverage": 0.1185894,
+      "normal_convention": null
+    },
+    {
+      "id": "variant_06_impostor_normal_roughness",
+      "owner_variant_id": "variant_06",
+      "role": "ImpostorNormalRoughness",
+      "artifact": {
+        "path": "textures/impostors/variant_06/impostor_normal_roughness.ktx2",
+        "byte_length": 232438,
+        "sha256": "078bf348217066cd80f3d0ee1d171b25adb03298ebc565200b736f5ee20102e8"
+      },
+      "dimensions": [1024, 1024],
+      "mip_level_count": 8,
+      "format": "BasisUastcZstd",
+      "color_space": "Linear",
+      "sampler": "LinearMipmapAnisotropic8",
+      "alpha_cutout": false,
+      "alpha_coverage": 1.0,
+      "normal_convention": "OpenGlPositiveYRgbRoughnessA"
+    }
+  ],
+  "materials": [
+    {
+      "id": "bark_material",
+      "role": "BarkOpaque",
+      "albedo_texture_id": "bark_albedo",
+      "normal_roughness_texture_id": "bark_normal_roughness",
+      "alpha_mode": "Opaque",
+      "alpha_cutoff": 0.0,
+      "double_sided": false
+    },
+    {
+      "id": "leaf_material",
+      "role": "LeafAlphaMask",
+      "albedo_texture_id": "leaf_albedo",
+      "normal_roughness_texture_id": "leaf_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    },
+    {
+      "id": "variant_01_impostor_material",
+      "role": "ImpostorAlphaMask",
+      "albedo_texture_id": "variant_01_impostor_albedo",
+      "normal_roughness_texture_id": "variant_01_impostor_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    },
+    {
+      "id": "variant_02_impostor_material",
+      "role": "ImpostorAlphaMask",
+      "albedo_texture_id": "variant_02_impostor_albedo",
+      "normal_roughness_texture_id": "variant_02_impostor_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    },
+    {
+      "id": "variant_03_impostor_material",
+      "role": "ImpostorAlphaMask",
+      "albedo_texture_id": "variant_03_impostor_albedo",
+      "normal_roughness_texture_id": "variant_03_impostor_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    },
+    {
+      "id": "variant_04_impostor_material",
+      "role": "ImpostorAlphaMask",
+      "albedo_texture_id": "variant_04_impostor_albedo",
+      "normal_roughness_texture_id": "variant_04_impostor_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    },
+    {
+      "id": "variant_05_impostor_material",
+      "role": "ImpostorAlphaMask",
+      "albedo_texture_id": "variant_05_impostor_albedo",
+      "normal_roughness_texture_id": "variant_05_impostor_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    },
+    {
+      "id": "variant_06_impostor_material",
+      "role": "ImpostorAlphaMask",
+      "albedo_texture_id": "variant_06_impostor_albedo",
+      "normal_roughness_texture_id": "variant_06_impostor_normal_roughness",
+      "alpha_mode": "Mask",
+      "alpha_cutoff": 0.45,
+      "double_sided": true
+    }
+  ],
+  "qualification": {
+    "status": "Qualified",
+    "checks": {
+      "manifest_schema": true,
+      "closed_world_hashes": true,
+      "glb_structure": true,
+      "khronos_validator": true,
+      "ktx2_structure": true,
+      "bevy_actual_load": true,
+      "geometry_budgets": true,
+      "collision_proxy": true,
+      "impostor": true
+    },
+    "khronos_error_count": 0,
+    "khronos_warning_count": 0,
+    "bevy_load_error_count": 0
+  }
+}

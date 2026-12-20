@@ -1,0 +1,135 @@
+{
+  "schema_epoch": 2,
+  "contract_version": "vegetation-artifact-envelope-v1",
+  "family_id": "meadow_short_grass_v1",
+  "family_type": "GroundCover",
+  "fingerprint": "04330fd741e0a59ae1286dfd1d621ef8c48fa6b3d7a0e015aaf9d4fa232d6377",
+  "provenance": {
+    "source_revision": 100,
+    "normalized_source_sha256": "eb192f69527f6b6cbcc130eebe62d9d6a3e32b3bf5cb6bb70a8e05f20870c2ee",
+    "source_input_sha256": {
+      "representation-manifest": "da8b4e10a2f31b00730eee3e6508a86da7f2fd1a14983737bd95b2c48abd5c0e",
+      "source-package": "eb192f69527f6b6cbcc130eebe62d9d6a3e32b3bf5cb6bb70a8e05f20870c2ee"
+    },
+    "source_approval_sha256": "dc117e7dcdcc85f450d0c60c24796997af64b09b396442437cd9575dfc28352f",
+    "toolchain_lock_sha256": "08008f0ef35ec45cb3c24f7ea4c6e7b693a983823aa648ef1d48cef9e23e5d0a",
+    "builder_revision": "game-vegetation-baker-family-v1-schema-epoch-2",
+    "artifact_fingerprint": "04330fd741e0a59ae1286dfd1d621ef8c48fa6b3d7a0e015aaf9d4fa232d6377"
+  },
+  "artifacts": [
+    {
+      "path": "prototypes/variant_01-mid.glb",
+      "byte_length": 2392,
+      "sha256": "2c94217b9fe129f1a629f4f70031e9e695fc3af5e435f4d8c009a8e119acfd7f"
+    },
+    {
+      "path": "prototypes/variant_01-near.glb",
+      "byte_length": 4208,
+      "sha256": "5ffe515da742116dbe73552ddf6b8e44588be0e0e5171c0906fc374d46a063cd"
+    },
+    {
+      "path": "prototypes/variant_02-mid.glb",
+      "byte_length": 2392,
+      "sha256": "f5036143a957cd2856053e871b6a9e374eff067e3ae704b3e5ec6f097e470180"
+    },
+    {
+      "path": "prototypes/variant_02-near.glb",
+      "byte_length": 4208,
+      "sha256": "f2cd64ddb4b369841c6e0be9f3929dd984d7efa58e1615ca0f019893d0351ffc"
+    },
+    {
+      "path": "prototypes/variant_03-mid.glb",
+      "byte_length": 2392,
+      "sha256": "22fd9356a7c3499b2d304d8620b81b35042a61e9c2f18f907b5cc674b169d7db"
+    },
+    {
+      "path": "prototypes/variant_03-near.glb",
+      "byte_length": 4208,
+      "sha256": "9b0f879a2217be43bfff6320b975e044160c04ba92f62878acb55ee602c43056"
+    },
+    {
+      "path": "prototypes/variant_04-mid.glb",
+      "byte_length": 2392,
+      "sha256": "e8d4ec02d36785ac3079bf2031a40e55153aecb71090dd90954698d64d8f4082"
+    },
+    {
+      "path": "prototypes/variant_04-near.glb",
+      "byte_length": 4208,
+      "sha256": "d51046f70a644d3419a295feb297b5ce581d1b851806632e8a487eb2fed357ab"
+    },
+    {
+      "path": "prototypes/variant_05-mid.glb",
+      "byte_length": 2392,
+      "sha256": "bde7a7761196e260341a7d2dff05dfb8465e22f3d44c5823945d5daa8e8901e8"
+    },
+    {
+      "path": "prototypes/variant_05-near.glb",
+      "byte_length": 4208,
+      "sha256": "65635de2eeeabe09c17e56a500272f817042390b656ac7850aed7b6628138c66"
+    },
+    {
+      "path": "prototypes/variant_06-mid.glb",
+      "byte_length": 2392,
+      "sha256": "0318b9923c92da770f17bf32019c7a6a5683ab719098e7636e59150d75dba12c"
+    },
+    {
+      "path": "prototypes/variant_06-near.glb",
+      "byte_length": 4204,
+      "sha256": "a0536d4dd64fabe8f352d08490030598ef6ce821e247ea40b052f594b95cb969"
+    },
+    {
+      "path": "representation-manifest.json",
+      "byte_length": 13543,
+      "sha256": "da8b4e10a2f31b00730eee3e6508a86da7f2fd1a14983737bd95b2c48abd5c0e"
+    },
+    {
+      "path": "request.json",
+      "byte_length": 742,
+      "sha256": "3411d40abc1428a28797b723c9d4e36a0fbc67523b8b3b9b4e5e46555c7095ab"
+    },
+    {
+      "path": "texture-toolchain-report.json",
+      "byte_length": 1222,
+      "sha256": "3983250489bddca54e51c391716a486c2033cf7e889385cfa4707bba86d33e53"
+    },
+    {
+      "path": "textures/atlas_albedo.ktx2",
+      "byte_length": 493315,
+      "sha256": "c74628b229c1b99bee5c37154de7aa5a1b4527e42b3d5c8af1b1d5c2759030a2"
+    },
+    {
+      "path": "textures/atlas_normal_roughness.ktx2",
+      "byte_length": 410443,
+      "sha256": "e2dbc764c8091f0ce2f8853d7c75cef783589a304132600eaf48898529256b34"
+    }
+  ],
+  "payload": {
+    "GroundCover": {
+      "prototype_paths": [
+        "prototypes/variant_01-near.glb",
+        "prototypes/variant_01-mid.glb",
+        "prototypes/variant_02-near.glb",
+        "prototypes/variant_02-mid.glb",
+        "prototypes/variant_03-near.glb",
+        "prototypes/variant_03-mid.glb",
+        "prototypes/variant_04-near.glb",
+        "prototypes/variant_04-mid.glb",
+        "prototypes/variant_05-near.glb",
+        "prototypes/variant_05-mid.glb",
+        "prototypes/variant_06-near.glb",
+        "prototypes/variant_06-mid.glb"
+      ],
+      "texture_paths": ["textures/atlas_albedo.ktx2", "textures/atlas_normal_roughness.ktx2"],
+      "alpha_masked": true,
+      "full_mip_alpha_coverage": true,
+      "wind_attribute": "_GROUND_WIND"
+    }
+  },
+  "qualification": {
+    "status": "Qualified",
+    "manifest_schema": true,
+    "closed_world_inventory": true,
+    "family_payload": true,
+    "actual_load": true
+  }
+}

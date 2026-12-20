@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: production source sheet for a realistic AAA game vegetation component atlas
+Primary request: create a square orthographic botanical component sheet for TEMPERATE MEADOW SEED GRASS. Show separate individual narrow grass blades, separate slender seed stalks, and separate seed heads as local organs. Include 6 to 8 blades, 5 to 7 stalks, and 6 to 8 varied seed heads. Every object must be isolated, fully visible, separated by generous empty space, and never overlap or touch another object.
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background, absolutely uniform edge-to-edge.
+Style/medium: highly realistic photogrammetry-like botanical cutouts, neutral de-lit albedo appearance, fine natural texture, no baked directional lighting.
+Composition/framing: clean evenly spaced atlas grid; components mostly vertical; no assembled tuft, no whole plant silhouette.
+Color palette: temperate olive green, straw green, muted brown-green seeds; no magenta in components.
+Constraints: no shadows, no gradients, no floor, no soil, no text, no labels, no watermark; crisp antialiased edges; components suitable for curved low-poly ribbons and small localized seed-head cards.
+Avoid: crossed cards, complete grass clump, bundled plant, repeated identical organs, dramatic lighting, depth of field, cast/contact shadow.

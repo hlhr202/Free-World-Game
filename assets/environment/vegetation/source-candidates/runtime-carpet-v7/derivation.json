@@ -1,0 +1,983 @@
+{
+  "algorithm_dependency": {
+    "path": "/Users/liuhaoranhuang/workspace/hlhr202/test-bevy/tools/compose_runtime_grass_carpet_v6.py",
+    "sha256": "22fd6d987489b6a5a1c28d63f31a21f0174a0725a2f7507d406e4794b7f21068"
+  },
+  "canvas_size": [256, 512],
+  "composer": {
+    "path": "/Users/liuhaoranhuang/workspace/hlhr202/test-bevy/tools/compose_runtime_grass_carpet_v7.py",
+    "sha256": "f6135686b6a5b8e836de82b78b335331f431dbdbc9b43d83ca76390b2c56ac36"
+  },
+  "constraints": {
+    "color_grade": "dark-root-restrained-tip-mip-veins-v1",
+    "color_variation": [0.92, 1.06],
+    "independent_blade_row": false,
+    "individual_curve_pixels": [-4, 4],
+    "internal_supersampling": 2,
+    "leaf_angle_degrees": [-14.5, 14.5],
+    "leaf_count_per_sector": [8, 11],
+    "leaf_width_envelope": {
+      "middle": 1.03,
+      "root": 0.78,
+      "tip": 0.62
+    },
+    "longitudinal_material_bands": 7,
+    "nominal_midrib_to_groove_green_contrast": 15,
+    "root_position_span_fraction": 0.2,
+    "root_rgb": [38, 58, 22],
+    "source_width_scale": [0.52, 0.68],
+    "tip_rgb": [76, 102, 45],
+    "transform_fringe_alpha_clear_max": 15
+  },
+  "measured_alpha_spans": [
+    {
+      "id": "runtime_grass_sector_v7_00",
+      "root_span_fraction": 0.28125,
+      "upper_span_fraction": 0.761719
+    },
+    {
+      "id": "runtime_grass_sector_v7_01",
+      "root_span_fraction": 0.273438,
+      "upper_span_fraction": 0.835938
+    },
+    {
+      "id": "runtime_grass_sector_v7_02",
+      "root_span_fraction": 0.261719,
+      "upper_span_fraction": 0.859375
+    },
+    {
+      "id": "runtime_grass_sector_v7_03",
+      "root_span_fraction": 0.257812,
+      "upper_span_fraction": 0.804688
+    },
+    {
+      "id": "runtime_grass_sector_v7_04",
+      "root_span_fraction": 0.25,
+      "upper_span_fraction": 0.851562
+    },
+    {
+      "id": "runtime_grass_sector_v7_05",
+      "root_span_fraction": 0.261719,
+      "upper_span_fraction": 0.773438
+    },
+    {
+      "id": "runtime_grass_sector_v7_06",
+      "root_span_fraction": 0.277344,
+      "upper_span_fraction": 0.820312
+    },
+    {
+      "id": "runtime_grass_sector_v7_07",
+      "root_span_fraction": 0.261719,
+      "upper_span_fraction": 0.753906
+    }
+  ],
+  "schema": "runtime-grass-carpet-derivation-v6",
+  "sector_plans": [
+    {
+      "id": "runtime_grass_sector_v7_00",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 0.92,
+          "curve_pixels": -4,
+          "height": 292,
+          "root_x": 103,
+          "root_y": 507,
+          "source": 0,
+          "texture_seed": 0,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": -7.695,
+          "color_variation": 1.06,
+          "curve_pixels": -2,
+          "height": 353,
+          "root_x": 113,
+          "root_y": 504,
+          "source": 2,
+          "texture_seed": 1,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": -5.071,
+          "color_variation": 1.04,
+          "curve_pixels": 0,
+          "height": 414,
+          "root_x": 117,
+          "root_y": 501,
+          "source": 4,
+          "texture_seed": 2,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": -2.445,
+          "color_variation": 1.02,
+          "curve_pixels": 2,
+          "height": 295,
+          "root_x": 127,
+          "root_y": 505,
+          "source": 6,
+          "texture_seed": 3,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": 0.179,
+          "color_variation": 1.0,
+          "curve_pixels": 4,
+          "height": 356,
+          "root_x": 131,
+          "root_y": 502,
+          "source": 1,
+          "texture_seed": 4,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": 6.657,
+          "color_variation": 0.98,
+          "curve_pixels": -3,
+          "height": 417,
+          "root_x": 136,
+          "root_y": 506,
+          "source": 3,
+          "texture_seed": 5,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": 9.281,
+          "color_variation": 0.96,
+          "curve_pixels": -1,
+          "height": 298,
+          "root_x": 145,
+          "root_y": 503,
+          "source": 5,
+          "texture_seed": 6,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": 11.907,
+          "color_variation": 0.94,
+          "curve_pixels": 1,
+          "height": 359,
+          "root_x": 150,
+          "root_y": 507,
+          "source": 0,
+          "texture_seed": 7,
+          "width_scale": 0.68
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_01",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 0.98,
+          "curve_pixels": -3,
+          "height": 329,
+          "root_x": 105,
+          "root_y": 505,
+          "source": 3,
+          "texture_seed": 16,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": -8.755,
+          "color_variation": 0.96,
+          "curve_pixels": -1,
+          "height": 390,
+          "root_x": 112,
+          "root_y": 502,
+          "source": 5,
+          "texture_seed": 17,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": -7.189,
+          "color_variation": 0.94,
+          "curve_pixels": 1,
+          "height": 451,
+          "root_x": 115,
+          "root_y": 506,
+          "source": 0,
+          "texture_seed": 18,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": -5.624,
+          "color_variation": 0.92,
+          "curve_pixels": 3,
+          "height": 332,
+          "root_x": 117,
+          "root_y": 503,
+          "source": 2,
+          "texture_seed": 19,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": -4.058,
+          "color_variation": 1.06,
+          "curve_pixels": -4,
+          "height": 393,
+          "root_x": 125,
+          "root_y": 507,
+          "source": 4,
+          "texture_seed": 20,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": 1.36,
+          "color_variation": 1.04,
+          "curve_pixels": -2,
+          "height": 454,
+          "root_x": 127,
+          "root_y": 504,
+          "source": 6,
+          "texture_seed": 21,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": 2.925,
+          "color_variation": 1.02,
+          "curve_pixels": 0,
+          "height": 335,
+          "root_x": 130,
+          "root_y": 501,
+          "source": 1,
+          "texture_seed": 22,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": 4.491,
+          "color_variation": 1.0,
+          "curve_pixels": 2,
+          "height": 396,
+          "root_x": 138,
+          "root_y": 505,
+          "source": 3,
+          "texture_seed": 23,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": 6.056,
+          "color_variation": 0.98,
+          "curve_pixels": 4,
+          "height": 457,
+          "root_x": 140,
+          "root_y": 502,
+          "source": 5,
+          "texture_seed": 24,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": 11.474,
+          "color_variation": 0.96,
+          "curve_pixels": -3,
+          "height": 338,
+          "root_x": 148,
+          "root_y": 506,
+          "source": 0,
+          "texture_seed": 25,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": 13.04,
+          "color_variation": 0.94,
+          "curve_pixels": -1,
+          "height": 399,
+          "root_x": 150,
+          "root_y": 503,
+          "source": 2,
+          "texture_seed": 26,
+          "width_scale": 0.58
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_02",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 1.04,
+          "curve_pixels": -2,
+          "height": 366,
+          "root_x": 106,
+          "root_y": 503,
+          "source": 6,
+          "texture_seed": 32,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": -8.48,
+          "color_variation": 1.02,
+          "curve_pixels": 0,
+          "height": 427,
+          "root_x": 109,
+          "root_y": 507,
+          "source": 1,
+          "texture_seed": 33,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": -6.64,
+          "color_variation": 1.0,
+          "curve_pixels": 2,
+          "height": 308,
+          "root_x": 117,
+          "root_y": 504,
+          "source": 3,
+          "texture_seed": 34,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": -4.8,
+          "color_variation": 0.98,
+          "curve_pixels": 4,
+          "height": 369,
+          "root_x": 120,
+          "root_y": 501,
+          "source": 5,
+          "texture_seed": 35,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": -2.959,
+          "color_variation": 0.96,
+          "curve_pixels": -3,
+          "height": 430,
+          "root_x": 128,
+          "root_y": 505,
+          "source": 0,
+          "texture_seed": 36,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": 2.733,
+          "color_variation": 0.94,
+          "curve_pixels": -1,
+          "height": 311,
+          "root_x": 131,
+          "root_y": 502,
+          "source": 2,
+          "texture_seed": 37,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": 4.573,
+          "color_variation": 0.92,
+          "curve_pixels": 1,
+          "height": 372,
+          "root_x": 134,
+          "root_y": 506,
+          "source": 4,
+          "texture_seed": 38,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": 6.414,
+          "color_variation": 1.06,
+          "curve_pixels": 3,
+          "height": 433,
+          "root_x": 142,
+          "root_y": 503,
+          "source": 6,
+          "texture_seed": 39,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": 8.253,
+          "color_variation": 1.04,
+          "curve_pixels": -4,
+          "height": 314,
+          "root_x": 145,
+          "root_y": 507,
+          "source": 1,
+          "texture_seed": 40,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": 13.946,
+          "color_variation": 1.02,
+          "curve_pixels": -2,
+          "height": 375,
+          "root_x": 148,
+          "root_y": 504,
+          "source": 3,
+          "texture_seed": 41,
+          "width_scale": 0.62
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_03",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 0.94,
+          "curve_pixels": -1,
+          "height": 403,
+          "root_x": 107,
+          "root_y": 501,
+          "source": 2,
+          "texture_seed": 48,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": -8.137,
+          "color_variation": 0.92,
+          "curve_pixels": 1,
+          "height": 464,
+          "root_x": 110,
+          "root_y": 505,
+          "source": 4,
+          "texture_seed": 49,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": -5.953,
+          "color_variation": 1.06,
+          "curve_pixels": 3,
+          "height": 345,
+          "root_x": 119,
+          "root_y": 502,
+          "source": 6,
+          "texture_seed": 50,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": -3.77,
+          "color_variation": 1.04,
+          "curve_pixels": -4,
+          "height": 406,
+          "root_x": 123,
+          "root_y": 506,
+          "source": 1,
+          "texture_seed": 51,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": -1.586,
+          "color_variation": 1.02,
+          "curve_pixels": -2,
+          "height": 467,
+          "root_x": 126,
+          "root_y": 503,
+          "source": 3,
+          "texture_seed": 52,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": 4.45,
+          "color_variation": 1.0,
+          "curve_pixels": 0,
+          "height": 348,
+          "root_x": 135,
+          "root_y": 507,
+          "source": 5,
+          "texture_seed": 53,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": 6.633,
+          "color_variation": 0.98,
+          "curve_pixels": 2,
+          "height": 409,
+          "root_x": 139,
+          "root_y": 504,
+          "source": 0,
+          "texture_seed": 54,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": 8.817,
+          "color_variation": 0.96,
+          "curve_pixels": 4,
+          "height": 470,
+          "root_x": 142,
+          "root_y": 501,
+          "source": 2,
+          "texture_seed": 55,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": 11.0,
+          "color_variation": 0.94,
+          "curve_pixels": -3,
+          "height": 351,
+          "root_x": 151,
+          "root_y": 505,
+          "source": 4,
+          "texture_seed": 56,
+          "width_scale": 0.66
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_04",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 1.0,
+          "curve_pixels": 0,
+          "height": 440,
+          "root_x": 108,
+          "root_y": 506,
+          "source": 5,
+          "texture_seed": 64,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": -7.695,
+          "color_variation": 0.98,
+          "curve_pixels": 2,
+          "height": 321,
+          "root_x": 112,
+          "root_y": 503,
+          "source": 0,
+          "texture_seed": 65,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": -5.071,
+          "color_variation": 0.96,
+          "curve_pixels": 4,
+          "height": 382,
+          "root_x": 117,
+          "root_y": 507,
+          "source": 2,
+          "texture_seed": 66,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": -2.445,
+          "color_variation": 0.94,
+          "curve_pixels": -3,
+          "height": 443,
+          "root_x": 126,
+          "root_y": 504,
+          "source": 4,
+          "texture_seed": 67,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": 0.179,
+          "color_variation": 0.92,
+          "curve_pixels": -1,
+          "height": 324,
+          "root_x": 131,
+          "root_y": 501,
+          "source": 6,
+          "texture_seed": 68,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": 6.657,
+          "color_variation": 1.06,
+          "curve_pixels": 1,
+          "height": 385,
+          "root_x": 135,
+          "root_y": 505,
+          "source": 1,
+          "texture_seed": 69,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": 9.281,
+          "color_variation": 1.04,
+          "curve_pixels": 3,
+          "height": 446,
+          "root_x": 145,
+          "root_y": 502,
+          "source": 3,
+          "texture_seed": 70,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": 11.907,
+          "color_variation": 1.02,
+          "curve_pixels": -4,
+          "height": 327,
+          "root_x": 149,
+          "root_y": 506,
+          "source": 5,
+          "texture_seed": 71,
+          "width_scale": 0.52
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_05",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 1.06,
+          "curve_pixels": 1,
+          "height": 297,
+          "root_x": 104,
+          "root_y": 504,
+          "source": 1,
+          "texture_seed": 80,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": -8.755,
+          "color_variation": 1.04,
+          "curve_pixels": 3,
+          "height": 358,
+          "root_x": 112,
+          "root_y": 501,
+          "source": 3,
+          "texture_seed": 81,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": -7.189,
+          "color_variation": 1.02,
+          "curve_pixels": -4,
+          "height": 419,
+          "root_x": 114,
+          "root_y": 505,
+          "source": 5,
+          "texture_seed": 82,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": -5.624,
+          "color_variation": 1.0,
+          "curve_pixels": -2,
+          "height": 300,
+          "root_x": 122,
+          "root_y": 502,
+          "source": 0,
+          "texture_seed": 83,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": -4.058,
+          "color_variation": 0.98,
+          "curve_pixels": 0,
+          "height": 361,
+          "root_x": 124,
+          "root_y": 506,
+          "source": 2,
+          "texture_seed": 84,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": 1.36,
+          "color_variation": 0.96,
+          "curve_pixels": 2,
+          "height": 422,
+          "root_x": 127,
+          "root_y": 503,
+          "source": 4,
+          "texture_seed": 85,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": 2.925,
+          "color_variation": 0.94,
+          "curve_pixels": 4,
+          "height": 303,
+          "root_x": 134,
+          "root_y": 507,
+          "source": 6,
+          "texture_seed": 86,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": 4.491,
+          "color_variation": 0.92,
+          "curve_pixels": -3,
+          "height": 364,
+          "root_x": 137,
+          "root_y": 504,
+          "source": 1,
+          "texture_seed": 87,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": 6.056,
+          "color_variation": 1.06,
+          "curve_pixels": -1,
+          "height": 425,
+          "root_x": 139,
+          "root_y": 501,
+          "source": 3,
+          "texture_seed": 88,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": 11.474,
+          "color_variation": 1.04,
+          "curve_pixels": 1,
+          "height": 306,
+          "root_x": 147,
+          "root_y": 505,
+          "source": 5,
+          "texture_seed": 89,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": 13.04,
+          "color_variation": 1.02,
+          "curve_pixels": 3,
+          "height": 367,
+          "root_x": 149,
+          "root_y": 502,
+          "source": 0,
+          "texture_seed": 90,
+          "width_scale": 0.6
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_06",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 0.96,
+          "curve_pixels": 2,
+          "height": 334,
+          "root_x": 105,
+          "root_y": 502,
+          "source": 4,
+          "texture_seed": 96,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": -8.48,
+          "color_variation": 0.94,
+          "curve_pixels": 4,
+          "height": 395,
+          "root_x": 113,
+          "root_y": 506,
+          "source": 6,
+          "texture_seed": 97,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": -6.64,
+          "color_variation": 0.92,
+          "curve_pixels": -3,
+          "height": 456,
+          "root_x": 116,
+          "root_y": 503,
+          "source": 1,
+          "texture_seed": 98,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": -4.8,
+          "color_variation": 1.06,
+          "curve_pixels": -1,
+          "height": 337,
+          "root_x": 119,
+          "root_y": 507,
+          "source": 3,
+          "texture_seed": 99,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": -2.959,
+          "color_variation": 1.04,
+          "curve_pixels": 1,
+          "height": 398,
+          "root_x": 127,
+          "root_y": 504,
+          "source": 5,
+          "texture_seed": 100,
+          "width_scale": 0.68
+        },
+        {
+          "angle_degrees": 2.733,
+          "color_variation": 1.02,
+          "curve_pixels": 3,
+          "height": 459,
+          "root_x": 130,
+          "root_y": 501,
+          "source": 0,
+          "texture_seed": 101,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": 4.573,
+          "color_variation": 1.0,
+          "curve_pixels": -4,
+          "height": 340,
+          "root_x": 133,
+          "root_y": 505,
+          "source": 2,
+          "texture_seed": 102,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": 6.414,
+          "color_variation": 0.98,
+          "curve_pixels": -2,
+          "height": 401,
+          "root_x": 141,
+          "root_y": 502,
+          "source": 4,
+          "texture_seed": 103,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": 8.253,
+          "color_variation": 0.96,
+          "curve_pixels": 0,
+          "height": 462,
+          "root_x": 144,
+          "root_y": 506,
+          "source": 6,
+          "texture_seed": 104,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": 13.946,
+          "color_variation": 0.94,
+          "curve_pixels": 2,
+          "height": 343,
+          "root_x": 153,
+          "root_y": 503,
+          "source": 1,
+          "texture_seed": 105,
+          "width_scale": 0.64
+        }
+      ]
+    },
+    {
+      "id": "runtime_grass_sector_v7_07",
+      "leaves": [
+        {
+          "angle_degrees": -14.173,
+          "color_variation": 1.02,
+          "curve_pixels": 3,
+          "height": 371,
+          "root_x": 106,
+          "root_y": 507,
+          "source": 0,
+          "texture_seed": 112,
+          "width_scale": 0.6
+        },
+        {
+          "angle_degrees": -8.137,
+          "color_variation": 1.0,
+          "curve_pixels": -4,
+          "height": 432,
+          "root_x": 110,
+          "root_y": 504,
+          "source": 2,
+          "texture_seed": 113,
+          "width_scale": 0.52
+        },
+        {
+          "angle_degrees": -5.953,
+          "color_variation": 0.98,
+          "curve_pixels": -2,
+          "height": 313,
+          "root_x": 118,
+          "root_y": 501,
+          "source": 4,
+          "texture_seed": 114,
+          "width_scale": 0.62
+        },
+        {
+          "angle_degrees": -3.77,
+          "color_variation": 0.96,
+          "curve_pixels": 0,
+          "height": 374,
+          "root_x": 122,
+          "root_y": 505,
+          "source": 6,
+          "texture_seed": 115,
+          "width_scale": 0.54
+        },
+        {
+          "angle_degrees": -1.586,
+          "color_variation": 0.94,
+          "curve_pixels": 2,
+          "height": 435,
+          "root_x": 125,
+          "root_y": 502,
+          "source": 1,
+          "texture_seed": 116,
+          "width_scale": 0.64
+        },
+        {
+          "angle_degrees": 4.45,
+          "color_variation": 0.92,
+          "curve_pixels": 4,
+          "height": 316,
+          "root_x": 134,
+          "root_y": 506,
+          "source": 3,
+          "texture_seed": 117,
+          "width_scale": 0.56
+        },
+        {
+          "angle_degrees": 6.633,
+          "color_variation": 1.06,
+          "curve_pixels": -3,
+          "height": 377,
+          "root_x": 138,
+          "root_y": 503,
+          "source": 5,
+          "texture_seed": 118,
+          "width_scale": 0.66
+        },
+        {
+          "angle_degrees": 8.817,
+          "color_variation": 1.04,
+          "curve_pixels": -1,
+          "height": 438,
+          "root_x": 147,
+          "root_y": 507,
+          "source": 0,
+          "texture_seed": 119,
+          "width_scale": 0.58
+        },
+        {
+          "angle_degrees": 11.0,
+          "color_variation": 1.02,
+          "curve_pixels": 1,
+          "height": 319,
+          "root_x": 150,
+          "root_y": 504,
+          "source": 2,
+          "texture_seed": 120,
+          "width_scale": 0.68
+        }
+      ]
+    }
+  ],
+  "source_files": [
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-00.png",
+      "sha256": "843f8c6b9eb897491e50e85a272bfb1bc44d066410f2c3c7f90ce52ad1fd2923"
+    },
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-01.png",
+      "sha256": "5e20fa3a336709700c02d5888826afb75fd582269cd33074081c6cd6d50c33f0"
+    },
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-02.png",
+      "sha256": "45fabdce8d4f97da87665dcbca57db4740eec50449714f51ed7525fe69920405"
+    },
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-03.png",
+      "sha256": "731b00547dc49ee9acedfca2c6bf07263d567fe781e9be164c07a0cf278a43b8"
+    },
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-04.png",
+      "sha256": "99be3b581248c828ea1413f38c3e655cbcb6fbff656234374100b5a9f3a677ca"
+    },
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-05.png",
+      "sha256": "fb8f083497d258b09a908281cce9390ba97412e2db31b4080ca983a52986a6fd"
+    },
+    {
+      "path": "assets/environment/vegetation/source-candidates/runtime-blades-v1/cells/runtime_grass_blade_v1-06.png",
+      "sha256": "d76a1a19c91f5fb998d7bb343fd1f6f0572f0a8d5c324b000ac092eac816fd18"
+    }
+  ]
+}

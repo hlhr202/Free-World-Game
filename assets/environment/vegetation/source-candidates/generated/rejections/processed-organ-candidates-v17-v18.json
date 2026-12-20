@@ -1,0 +1,14 @@
+{
+  "schema": "vegetation-source-candidate-rejection-v1",
+  "decision": "Reject",
+  "families": {
+    "meadow_short_grass_v1": "1aa2c0e2bbb869d8f41e8968008284d5817749f2c617bc1d2415dda6ff5695de",
+    "meadow_seed_grass_v1": "4533a9a039566d1f3dbfb97c3e3f26f92f0e56a66584e19579658e745dc1fab0",
+    "meadow_flower_accent_v1": "a0f6349fc26bfac39bf0527b5f3167b1f354bc759c20f8f262e63580c2c591a5",
+    "forest_fern_broadleaf_v1": "5d58f597c2f42817bcbee5ab26e2abff1d1d2b436d640d456ad08ccf9a068a8e",
+    "woodland_low_shrub_v1": "03561744885822cc0425ca892515b22490ce8bb904754bb6c28cb8da34982811"
+  },
+  "candidate_pairs": ["candidate-v17", "candidate-v18"],
+  "reason": "The first wide-halo regression removes block artifacts, but runtime-cutoff composites still expose magenta excess inside dense thin-organ silhouettes. A one-pixel adjacency test does not cover background-connected key contamination between grass blades, pinnae, and small shrub leaves.",
+  "effect": "These byte-identical packages remain non-promotable visual regression evidence. The replacement processing contract uses a deterministic alpha distance field so thin organs are de-keyed while broad legitimate flower-color interiors remain protected."
+}

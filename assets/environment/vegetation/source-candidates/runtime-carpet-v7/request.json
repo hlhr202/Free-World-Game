@@ -1,0 +1,72 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "meadow_short_grass_v1",
+  "family_type": "GroundCover",
+  "source_origin": {
+    "External": {
+      "provider": "test-bevy deterministic source-splayed Runtime grass projection bake",
+      "source_uri": "assets/textures/grass/cards_alpha.png + tools/compose_runtime_grass_carpet_v7.py",
+      "license": "Project-Authored",
+      "source_sha256": "31ba8eb39190e9e451fe84658b9976fecdb663daeef011da826ec13ec428acc7"
+    }
+  },
+  "candidates": [
+    {
+      "id": "runtime_grass_sector_v7_00",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-00.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_01",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-01.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_02",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-02.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_03",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-03.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_04",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-04.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_05",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-05.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_06",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-06.png"
+    },
+    {
+      "id": "runtime_grass_sector_v7_07",
+      "path": "assets/environment/vegetation/source-candidates/runtime-carpet-v7/cells/runtime_grass_sector_v7-07.png"
+    }
+  ],
+  "physical_size_m": [0.14, 0.2],
+  "atlas_columns": 8,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.36,
+  "normal_strength": 1.32,
+  "roughness": 0.96,
+  "palette_srgb": [
+    [32, 50, 17],
+    [39, 58, 21],
+    [47, 67, 25],
+    [55, 76, 30],
+    [63, 85, 35],
+    [71, 95, 41],
+    [80, 106, 48],
+    [89, 116, 54]
+  ],
+  "palette_max_distance": 72,
+  "alpha_mode": "PresegmentedAlpha",
+  "forbidden_visible_key_colors_srgb": [
+    [255, 0, 255],
+    [0, 0, 255]
+  ],
+  "forbidden_key_max_distance": 32,
+  "aggressive_magenta_despill": false
+}

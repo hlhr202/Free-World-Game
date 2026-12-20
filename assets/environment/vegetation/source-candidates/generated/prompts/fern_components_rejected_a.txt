@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: production source sheet for a realistic AAA game vegetation component atlas
+Primary request: create a square orthographic botanical component sheet for a temperate WOODLAND FERN. Show 14 to 18 separate individual fern leaflets (pinnae), 5 to 7 separate curved central stipes, and 3 small unfurling tips. Every organ must be isolated, fully visible, separated by generous empty space, and never overlap or touch another organ. Do not assemble a complete frond or whole fern.
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background, uniform edge-to-edge.
+Style/medium: highly realistic photogrammetry-like botanical cutouts, neutral de-lit albedo, fine veins and serrated natural edges, no baked directional lighting.
+Composition/framing: clean atlas rows, leaflets oriented in several useful directions, stipes separated; no complete plant silhouette.
+Color palette: deep woodland green, muted olive, slight brown-green tips; no magenta in components.
+Constraints: no shadow, no gradient, no floor, no soil, no text, no labels, no watermark; crisp antialiased edges; local components suitable for segmented low-poly fronds and small localized alpha cards.
+Avoid: crossed cards, whole fern, complete frond, clump, repeated identical organs, dramatic lighting, depth of field.

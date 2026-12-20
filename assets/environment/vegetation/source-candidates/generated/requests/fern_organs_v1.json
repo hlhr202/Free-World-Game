@@ -1,0 +1,36 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "forest_fern_broadleaf_v1",
+  "family_type": "Shrub",
+  "source_origin": {
+    "Generated": {
+      "generator": "gpt-image-2",
+      "prompt_sha256": "ac0e53ccf7596dfada38af4c1eeed155c4266c27b7d575e4d0fb36fa9c275497",
+      "output_sha256": "9bba0a83ba95cd78ea1a92c69273e3a7cd5c7f02e4173d5b0995983c03d1e825"
+    }
+  },
+  "candidates": [
+    {
+      "id": "fern_complete_organs_v1",
+      "path": "assets/environment/vegetation/source-candidates/generated/raw-organs/forest_fern_organs_v1.png"
+    }
+  ],
+  "physical_size_m": [0.42, 0.48],
+  "atlas_columns": 1,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.45,
+  "normal_strength": 1.25,
+  "roughness": 0.76,
+  "palette_srgb": [
+    [18, 46, 14],
+    [29, 69, 20],
+    [47, 92, 30],
+    [70, 112, 42],
+    [92, 126, 55],
+    [69, 52, 30],
+    [112, 77, 49]
+  ],
+  "palette_max_distance": 600,
+  "aggressive_magenta_despill": true
+}

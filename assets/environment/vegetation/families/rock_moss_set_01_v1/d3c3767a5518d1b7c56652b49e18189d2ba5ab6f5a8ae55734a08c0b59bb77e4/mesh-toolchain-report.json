@@ -1,0 +1,94 @@
+{
+  "maximum_absolute_error_ratio": 0.05,
+  "meshoptimizer": "meshopt-rs-0.6.2/meshoptimizer-0.25",
+  "prototypes": [
+    {
+      "mid": {
+        "geometric_error_m": 0.009123215451836586,
+        "sha256": "35d9fccdb89f9081323ba06956225fde3c39a85f033a98820c662122ce8a7bd9",
+        "triangle_count": 5498,
+        "vertex_count": 3251
+      },
+      "near": {
+        "sha256": "98a8241002751cb59b0789817871453062f645b24bad156bd0104288b023d682",
+        "triangle_count": 11000,
+        "vertex_count": 6078
+      },
+      "prototype_id": "rock_01"
+    },
+    {
+      "mid": {
+        "geometric_error_m": 0.007471827790141106,
+        "sha256": "fff0d4995b274eefd95977e5ddecb7099a010f885127c332345cdf919f4ca55a",
+        "triangle_count": 5496,
+        "vertex_count": 3363
+      },
+      "near": {
+        "sha256": "d9455c5d37bd75ee278ac7aa05f64e175e91764e62222e3d8c78fe41da9e8152",
+        "triangle_count": 10996,
+        "vertex_count": 6192
+      },
+      "prototype_id": "rock_02"
+    },
+    {
+      "mid": {
+        "geometric_error_m": 0.00770441722124815,
+        "sha256": "2e6de822439e8021e8a1ac216388ddb2554594165cfb771475ef70fec8984f77",
+        "triangle_count": 2500,
+        "vertex_count": 1470
+      },
+      "near": {
+        "sha256": "6f676531e45be33d6396ac053eeffc678fa4be718fd136d65a7565d0fda9cd71",
+        "triangle_count": 5000,
+        "vertex_count": 2741
+      },
+      "prototype_id": "rock_03"
+    },
+    {
+      "mid": {
+        "geometric_error_m": 0.005869261920452118,
+        "sha256": "f342d124873c60f37d76c606208e99c7b9239177fb2229ea36a6b9560b8a027b",
+        "triangle_count": 5293,
+        "vertex_count": 3012
+      },
+      "near": {
+        "sha256": "a7b236f0f8e7721b7db95478df154f99d37e7af44f531899a56ddb941ce24a53",
+        "triangle_count": 10589,
+        "vertex_count": 5691
+      },
+      "prototype_id": "rock_04"
+    },
+    {
+      "mid": {
+        "geometric_error_m": 0.0030169389210641384,
+        "sha256": "8d398bc78c781a07cf5d70a953baee574209218dc8bf985d6cc59d164349b2f0",
+        "triangle_count": 8274,
+        "vertex_count": 4386
+      },
+      "near": {
+        "sha256": "8723055992e08edbeaba08788e8a92a00c76250d8ab3f66e11ae6cab3dfe34a5",
+        "triangle_count": 16548,
+        "vertex_count": 8538
+      },
+      "prototype_id": "rock_05"
+    },
+    {
+      "mid": {
+        "geometric_error_m": 0.005531171336770058,
+        "sha256": "fa3e982bf88ca901e13f5356675a03c62edb449620a1c49494e749160df2e7bd",
+        "triangle_count": 4496,
+        "vertex_count": 2483
+      },
+      "near": {
+        "sha256": "6588126820cc80ca04fc08a867aaf4e41aa383bc3d4cae01597cf4a127c1eaa6",
+        "triangle_count": 8994,
+        "vertex_count": 4748
+      },
+      "prototype_id": "rock_06"
+    }
+  ],
+  "schema": "structural-rock-mesh-toolchain-report-v1",
+  "source_binary_sha256": "de8360e6175879aaf02c171911069cf5f1852547f9ca7f10e440085dbcc3315e",
+  "source_gltf_sha256": "c36675aca9c6b2be7785c2534cf413b03ec82a5a2a5407a2b1c0cdb0346c9727",
+  "target_ratio": 0.5
+}

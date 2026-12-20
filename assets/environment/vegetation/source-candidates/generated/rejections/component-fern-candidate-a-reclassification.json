@@ -1,0 +1,10 @@
+{
+  "schema": "vegetation-source-candidate-reclassification-v1",
+  "family_id": "forest_fern_broadleaf_v1",
+  "source_output_sha256": "51fa658d2806e166c4a786854e18d096e7c49dd4c6149888704415ec2c3edd97",
+  "prior_decision": "REJECTED_AS_INDIVIDUAL_PINNAE_ATLAS",
+  "current_decision": "ACCEPTED_AS_LOCAL_FROND_COMPONENT_ATLAS",
+  "reason": "The hybrid architecture no longer interprets each image as a pinna. Each compound frond is now one local surface attached to its own segmented 3D stipe; it never represents or crosses an entire plant.",
+  "forbidden_use": "Whole-plant crossed-card or camera-facing billboard geometry remains forbidden.",
+  "replacement_request": "assets/environment/vegetation/source-candidates/generated/requests/fern_frond_components_v3.json"
+}

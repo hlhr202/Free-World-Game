@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: production source sheet for a realistic AAA game vegetation component atlas
+Primary request: create a square orthographic botanical component sheet for a LOW TEMPERATE WOODLAND SHRUB. Show 16 to 20 separate individual leaves in varied sizes and useful orientations, 6 to 8 separate short woody twig segments, and 4 small terminal leaf clusters containing only 3 to 5 leaves each. Every organ must be isolated, fully visible, separated by generous empty space, and never overlap or touch another organ. Do not assemble a whole branch, bush, or plant.
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background, uniform edge-to-edge.
+Style/medium: highly realistic photogrammetry-like botanical cutouts, neutral de-lit albedo appearance, detailed veins, irregular natural leaf edges and matte surfaces, no baked directional lighting.
+Composition/framing: clean atlas rows; individual leaves dominate; twigs and tiny terminal clusters in separate rows; no whole shrub silhouette.
+Color palette: deep woodland green, muted olive, restrained yellow-green variation, natural brown twigs; no magenta in components.
+Constraints: no shadow, no gradient, no floor, no soil, no text, no labels, no watermark; crisp antialiased edges; suitable for a real low-poly branch skeleton with small localized alpha leaf cards.
+Avoid: crossed cards, complete shrub, large branch silhouette, dense bush clump, repeated identical leaves, dramatic lighting, depth of field.

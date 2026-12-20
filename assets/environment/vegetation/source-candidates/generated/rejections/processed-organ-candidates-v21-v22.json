@@ -1,0 +1,14 @@
+{
+  "schema": "vegetation-source-candidate-rejection-v1",
+  "decision": "Reject",
+  "families": {
+    "meadow_short_grass_v1": "e8dd868badde15cead25303796d9d462910e42154f84d01317a51846a384c89e",
+    "meadow_seed_grass_v1": "fc43b06968e1f7c6aab099bbb7d9b90ee37baa86778c9edc7b8171fa8ab19f66",
+    "meadow_flower_accent_v1": "33dede23fba4498b48ddf33138c66241a34aededc24c4c20d528535ca60609b7",
+    "forest_fern_broadleaf_v1": "3560ceb008d404bcd5d4f21aef8d24fbbd9649786b8db4b45e1f8560fdf3e524",
+    "woodland_low_shrub_v1": "458d85ea33e829cba929eac56b02d723c3e8ea85457651189015d22d01acb285"
+  },
+  "candidate_pairs": ["candidate-v21", "candidate-v22"],
+  "reason": "The 48-pixel distance-field band preserves all desired flower material and leaves only small but still visible key-magenta islands in deeply overlapped tuft and woody organ interiors. The V3 sheets intentionally contain no legitimate magenta foreground, so they require an explicit source-bound aggressive key-hue despill mode.",
+  "effect": "These byte-identical packages remain non-promotable visual evidence. Aggressive despill is opt-in and hash-bound in V3 requests; legacy and future legitimately magenta plant sources retain the distance-field default."
+}

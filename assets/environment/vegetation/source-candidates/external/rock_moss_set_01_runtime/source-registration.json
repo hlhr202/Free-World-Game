@@ -1,0 +1,89 @@
+{
+  "contract_version": "structural-rock-source-registration-v1",
+  "family_id": "rock_moss_set_01_v1",
+  "family_type": "StructuralRock",
+  "status": "AwaitingHumanApproval",
+  "source_origin": {
+    "provider": "Poly Haven",
+    "source_url": "https://polyhaven.com/a/rock_moss_set_01",
+    "license": "CC0 1.0 Universal",
+    "downloaded_at": "2026-07-04",
+    "existing_source_id": "polyhaven/rock_moss_set_01_runtime"
+  },
+  "physical_scale": {
+    "unit": "meter",
+    "source_scale": 1.0,
+    "note": "Preserve the checked-in glTF meter scale; sparse placement owns only transforms and terrain alignment."
+  },
+  "material_contract": {
+    "alpha_masked": false,
+    "opaque_pbr": true,
+    "normal_convention": "OpenGlYPlus",
+    "wind_deformed": false
+  },
+  "files": [
+    {
+      "path": "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/rock_moss_set_01.bin",
+      "byte_length": 1466380,
+      "sha256": "de8360e6175879aaf02c171911069cf5f1852547f9ca7f10e440085dbcc3315e"
+    },
+    {
+      "path": "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/rock_moss_set_01_1k.gltf",
+      "byte_length": 9987,
+      "sha256": "c36675aca9c6b2be7785c2534cf413b03ec82a5a2a5407a2b1c0cdb0346c9727"
+    },
+    {
+      "path": "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/textures/rock_moss_set_01_diff_1k.jpg",
+      "byte_length": 168099,
+      "sha256": "40cea65d8aa4ee73a93b04af19963834d061eee9779c3fc2c1cba76eef812ccc"
+    },
+    {
+      "path": "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/textures/rock_moss_set_01_nor_gl_1k.jpg",
+      "byte_length": 209975,
+      "sha256": "eb4aad3f207f1dc5b624d74ae240372171626a66912bd71adf7bd3e518181d6e"
+    },
+    {
+      "path": "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/textures/rock_moss_set_01_rough_1k.jpg",
+      "byte_length": 82624,
+      "sha256": "4d6ec46623abd8e2cdb855f59c7ce31873ad61b36b60e4de579e9e776a497c6b"
+    }
+  ],
+  "prototypes": [
+    {
+      "node": "rock_moss_set_01_rock01",
+      "position_accessor": 0,
+      "local_aabb_min": [-1.1140209436, -0.6565686464, -1.7010402679],
+      "local_aabb_max": [1.1236112118, 0.816129446, 1.6677640676]
+    },
+    {
+      "node": "rock_moss_set_01_rock02",
+      "position_accessor": 4,
+      "local_aabb_min": [-1.2730549574, -0.4656194746, -1.6444144249],
+      "local_aabb_max": [1.3823258877, 0.7963716984, 1.6193059683]
+    },
+    {
+      "node": "rock_moss_set_01_rock03",
+      "position_accessor": 8,
+      "local_aabb_min": [-1.017999649, -0.4108721912, -1.023619771],
+      "local_aabb_max": [1.0905829668, 0.6888222694, 1.0559659004]
+    },
+    {
+      "node": "rock_moss_set_01_rock04",
+      "position_accessor": 12,
+      "local_aabb_min": [-0.9502788186, -0.6609705687, -0.8874189854],
+      "local_aabb_max": [1.1773505211, 1.1073492765, 1.0773223639]
+    },
+    {
+      "node": "rock_moss_set_01_rock05",
+      "position_accessor": 16,
+      "local_aabb_min": [-0.8606676459, -0.5725544691, -1.3509392738],
+      "local_aabb_max": [0.9566551447, 0.6328962445, 1.6477245092]
+    },
+    {
+      "node": "rock_moss_set_01_rock06",
+      "position_accessor": 20,
+      "local_aabb_min": [-1.200777173, -0.5280566812, -1.4801461697],
+      "local_aabb_max": [0.9252050519, 0.7337960005, 1.277156949]
+    }
+  ]
+}

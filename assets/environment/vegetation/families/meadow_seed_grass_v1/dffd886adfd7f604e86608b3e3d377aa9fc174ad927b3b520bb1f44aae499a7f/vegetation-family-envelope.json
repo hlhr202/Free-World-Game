@@ -1,0 +1,140 @@
+{
+  "schema_epoch": 2,
+  "contract_version": "vegetation-artifact-envelope-v1",
+  "family_id": "meadow_seed_grass_v1",
+  "family_type": "GroundCover",
+  "fingerprint": "dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f",
+  "provenance": {
+    "source_revision": 35,
+    "normalized_source_sha256": "0eeadae0f556615c497e1c3e373d757bd0ad16fe11ac4895b5b38af8df2d1d10",
+    "source_input_sha256": {
+      "representation-manifest": "d4f2e21009cac3169c5e31f6703abad64901f74bf2c94dc33a909fb62aa77e47",
+      "source-package": "0eeadae0f556615c497e1c3e373d757bd0ad16fe11ac4895b5b38af8df2d1d10"
+    },
+    "source_approval_sha256": "dc117e7dcdcc85f450d0c60c24796997af64b09b396442437cd9575dfc28352f",
+    "toolchain_lock_sha256": "08008f0ef35ec45cb3c24f7ea4c6e7b693a983823aa648ef1d48cef9e23e5d0a",
+    "builder_revision": "game-vegetation-baker-family-v1-schema-epoch-2",
+    "artifact_fingerprint": "dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f"
+  },
+  "artifacts": [
+    {
+      "path": "prototypes/variant_01-mid.glb",
+      "byte_length": 7788,
+      "sha256": "d4fb966ff0bcc5fee03f9d1e2b4403982eab7fcf5ae59321753097f7bf6a7373"
+    },
+    {
+      "path": "prototypes/variant_01-near.glb",
+      "byte_length": 13828,
+      "sha256": "3fbaa6452c18df5af8c3fc51983bbd1f7ef44fa7f669ebd99df85beab5bf45ff"
+    },
+    {
+      "path": "prototypes/variant_02-mid.glb",
+      "byte_length": 7816,
+      "sha256": "f7144e8b1ebb8f14c5b4e81f5c128f79931df2c3ca507aa4d994a94fa148eb53"
+    },
+    {
+      "path": "prototypes/variant_02-near.glb",
+      "byte_length": 14140,
+      "sha256": "e027643efd4533cd5a3e03ae16ca740bec5da7d60df4b102650f3c00c4301181"
+    },
+    {
+      "path": "prototypes/variant_03-mid.glb",
+      "byte_length": 7884,
+      "sha256": "ea12e17984cb7d94aadb09b257dcf7ab5fcaa6e7ed4555c8dfcd240d69aedc9e"
+    },
+    {
+      "path": "prototypes/variant_03-near.glb",
+      "byte_length": 14120,
+      "sha256": "525dadf17b30e1267211294e88ed9ceeb6b97d248d503752c7d1b3e0ad9a528e"
+    },
+    {
+      "path": "prototypes/variant_04-mid.glb",
+      "byte_length": 7788,
+      "sha256": "75957df9bba19cbc6d37a785b5d032ce8c9bfbe38c84286f1eb84bfe567af163"
+    },
+    {
+      "path": "prototypes/variant_04-near.glb",
+      "byte_length": 13828,
+      "sha256": "344bd26aaf705ecccced3f30e7d9e3a50bbfd3b639a6cc6e0035fabfdd35c943"
+    },
+    {
+      "path": "prototypes/variant_05-mid.glb",
+      "byte_length": 7812,
+      "sha256": "178348cf4f647f249f1f0a494a61f91e18bebba8d414f92e6f7dd58e5ee0e5e4"
+    },
+    {
+      "path": "prototypes/variant_05-near.glb",
+      "byte_length": 14144,
+      "sha256": "10a440c15be837e526f4fefb224059d1bdbfe2e09b076357c8b7942483e8cf16"
+    },
+    {
+      "path": "prototypes/variant_06-mid.glb",
+      "byte_length": 7884,
+      "sha256": "79b952f59cc0f6896a630a6d207330a88a48213fc4ff164382867335f636368b"
+    },
+    {
+      "path": "prototypes/variant_06-near.glb",
+      "byte_length": 14116,
+      "sha256": "d74fe7e7dae4a0854e04d578c710057eb89a5c76f9efea12111a11b0edda4a85"
+    },
+    {
+      "path": "representation-manifest.json",
+      "byte_length": 21106,
+      "sha256": "d4f2e21009cac3169c5e31f6703abad64901f74bf2c94dc33a909fb62aa77e47"
+    },
+    {
+      "path": "request.json",
+      "byte_length": 1709,
+      "sha256": "aad7756e2f1d0408436c5f3e4632a8534f3512c7c619a4bc5c78621e358164de"
+    },
+    {
+      "path": "source-model-toolchain-report.json",
+      "byte_length": 7113,
+      "sha256": "8a99bb32931811c6f557cef44573080969207c5c8c7d76eec9ec64915bb27e82"
+    },
+    {
+      "path": "texture-toolchain-report.json",
+      "byte_length": 1225,
+      "sha256": "5782766ad8641b0d2f39cf10a2be139fdca1495bb05b6488c777a8c7cb10377e"
+    },
+    {
+      "path": "textures/atlas_albedo.ktx2",
+      "byte_length": 735077,
+      "sha256": "a8b7be3e2dfe91430981d254a46fdfe276f31b3ccad1a2362ce23b9eb1461c75"
+    },
+    {
+      "path": "textures/atlas_normal_roughness.ktx2",
+      "byte_length": 1068109,
+      "sha256": "ca9e285b80884c2f24c09b4f79db8f0aaf9e86c731c251a7486f16af5165c418"
+    }
+  ],
+  "payload": {
+    "GroundCover": {
+      "prototype_paths": [
+        "prototypes/variant_01-near.glb",
+        "prototypes/variant_01-mid.glb",
+        "prototypes/variant_02-near.glb",
+        "prototypes/variant_02-mid.glb",
+        "prototypes/variant_03-near.glb",
+        "prototypes/variant_03-mid.glb",
+        "prototypes/variant_04-near.glb",
+        "prototypes/variant_04-mid.glb",
+        "prototypes/variant_05-near.glb",
+        "prototypes/variant_05-mid.glb",
+        "prototypes/variant_06-near.glb",
+        "prototypes/variant_06-mid.glb"
+      ],
+      "texture_paths": ["textures/atlas_albedo.ktx2", "textures/atlas_normal_roughness.ktx2"],
+      "alpha_masked": true,
+      "full_mip_alpha_coverage": true,
+      "wind_attribute": "_GROUND_WIND"
+    }
+  },
+  "qualification": {
+    "status": "Qualified",
+    "manifest_schema": true,
+    "closed_world_inventory": true,
+    "family_payload": true,
+    "actual_load": true
+  }
+}

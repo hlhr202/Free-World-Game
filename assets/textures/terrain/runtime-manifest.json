@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "tool": "KTX-Software toktx 4.4.0",
+  "conversion": "tools/convert_terrain_ktx2.sh (standalone roughness uses rrr1; production arrays use layers grass,dirt_path,rock and pack NormalGL RGB + roughness A)",
+  "payload": "UASTC with Zstandard supercompression",
+  "dimensions": [2048, 2048],
+  "mip_count": 12,
+  "normal_convention": "OpenGL Y+",
+  "fallback": "Basis Universal UASTC transcode selected by Bevy for the adapter",
+  "assets": [
+    {
+      "path": "terrain_albedo_array.ktx2",
+      "sha256": "b0649452c0cac7cf687bf61346591468a7ce9592307d3d5fa5d082f22dcf819d",
+      "color_space": "srgb",
+      "layers": ["grass", "dirt_path", "rock"],
+      "packing": "RGB=absolute albedo,A=source alpha"
+    },
+    {
+      "path": "terrain_normal_roughness_array.ktx2",
+      "sha256": "cddc22576830bb585d719ee8562e736e98396faade6d68f754e5782e5ef923fb",
+      "color_space": "linear",
+      "layers": ["grass", "dirt_path", "rock"],
+      "packing": "RGB=NormalGL Y+,A=roughness"
+    },
+    {
+      "path": "dirt_path_color.ktx2",
+      "source_sha256": "318d8a406a954234f9e8715d74913fcab39d5f736f0a85c18d25b6d437c1a0d1",
+      "sha256": "53a56505a01d1398051e6199ebe17643437b2d82dad180a026f61d91fbea757e",
+      "color_space": "srgb"
+    },
+    {
+      "path": "dirt_path_normal_gl.ktx2",
+      "source_sha256": "55ecc35cd86e1d6ee484de4aa4999fcc5bc36308ade0863ff08b6cd12d190f7d",
+      "sha256": "8e368671c5c145a8b71cb17a6ba223793cf53baa762f69af75f5579536119e23",
+      "color_space": "linear"
+    },
+    {
+      "path": "dirt_path_roughness.ktx2",
+      "source_sha256": "f4703745b49ca4f6561a38f4fbd64b546c773e3e381f6465827359a7dc486030",
+      "sha256": "b9235d5f203197c349f1b1d06af633f022284619d34f89e86386361422a07c5c",
+      "color_space": "linear"
+    },
+    {
+      "path": "grass_color.ktx2",
+      "source_sha256": "8e0af561323475c31b645c57c8d15e97be7c3b1eaa56af1deeba95ca861767cf",
+      "sha256": "5bdc8f1ed61dd31a670df2dc525ffeb24563d5b1251ef68fc0db49935500090a",
+      "color_space": "srgb"
+    },
+    {
+      "path": "grass_normal_gl.ktx2",
+      "source_sha256": "3702ee3ac420515fd42ae31d3c24e92172a6783cfa6e55d672a524cb8c39b3ad",
+      "sha256": "53460e87bc7ddaeb9dc38f61948d062ebdd0423b1a2797289551f2416263de5a",
+      "color_space": "linear"
+    },
+    {
+      "path": "grass_roughness.ktx2",
+      "source_sha256": "27fb018a3940583284bb616d44e72126bf23d29baf07166a7f9087ce192b8e83",
+      "sha256": "50f9a2c80cc15c9080945760e402f476e128dee72a2983850fe30cc941314636",
+      "color_space": "linear"
+    },
+    {
+      "path": "rock_color.ktx2",
+      "source_sha256": "b3cc1621eedaba64812694b64185e8b37601b0524d113ae4cfd5768397466816",
+      "sha256": "570993d026c5f097d40b1a506e1d895770510976ea1a5cb0c99e86912757b9cb",
+      "color_space": "srgb"
+    },
+    {
+      "path": "rock_normal_gl.ktx2",
+      "source_sha256": "93e8365fb8c4a497e67123b93bc35e3a779c895b1ea6343c2616d71b625cad7a",
+      "sha256": "10056fe3d1393b3049e0ab45c9cf0e5b146bb872609ad545604b4e232906aa89",
+      "color_space": "linear"
+    },
+    {
+      "path": "rock_roughness.ktx2",
+      "source_sha256": "9926f6cdd47cd54abd81c0e1d9b14644753d12c289206913ba4151a7e2c72379",
+      "sha256": "19d753304d4c89f0f511a17c9d7b8de31ee73def4e9754691c2b36416a1a1565",
+      "color_space": "linear"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "vegetation-generated-source-rejection-v1",
+  "family_id": "forest_fern_broadleaf_v1",
+  "candidate": "assets/environment/vegetation/source-candidates/generated/raw-components/forest_fern_components_rejected_a.png",
+  "sha256": "51fa658d2806e166c4a786854e18d096e7c49dd4c6149888704415ec2c3edd97",
+  "decision": "Reject",
+  "reason": "The requested individual pinnae were rendered as compound feather-shaped frond sections. They remain too large and semantically close to whole-frond cards for the localized-organ hybrid geometry contract.",
+  "replacement": "assets/environment/vegetation/source-candidates/generated/raw-components/forest_fern_components_b.png"
+}

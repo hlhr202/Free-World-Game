@@ -1,0 +1,14 @@
+{
+  "schema": "vegetation-source-candidate-rejection-v1",
+  "decision": "Reject",
+  "families": {
+    "meadow_short_grass_v1": "62a9555f478f4cec3e9cedbccd580b0bde5409093bc6224739e878f76b97f992",
+    "meadow_seed_grass_v1": "dd82c256ba8f31441de1cdaa783f67a748191f3f7d2810e7d7f950c52cd51f62",
+    "meadow_flower_accent_v1": "f611fbe596f2f1ab779062ba6b124d89a3ecbcb092522bb77c7047c95eb86e1f",
+    "forest_fern_broadleaf_v1": "2cf0b1056182fe62375bfe5d6d6f135fac4947b4a0b8021a3da556039f808ac8",
+    "woodland_low_shrub_v1": "1d8ae8537f3b446a6acb5dba779367cae5ce568d1758652c6d2d2e96416c0ef1"
+  },
+  "candidate_pairs": ["candidate-v15", "candidate-v16"],
+  "reason": "Organ morphology and binary alpha mattes are valid, but a 45% alpha-mask dark-background composite exposes a multi-pixel magenta-key halo. The prior one-pixel boundary despill contract is insufficient for the generated sheets' wider antialias transition.",
+  "effect": "These byte-identical packages are non-promotable regression evidence. Raw organ outputs and provenance remain valid inputs. Source processing must pass the wide-antialiased-key contract before a replacement package is eligible."
+}

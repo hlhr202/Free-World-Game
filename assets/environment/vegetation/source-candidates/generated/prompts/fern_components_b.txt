@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: corrected production source sheet for a realistic AAA game vegetation component atlas
+Primary request: create a square orthographic botanical component sheet containing ONLY small individual temperate fern PINNAE (single leaflets), separate bare curved STIPES, and tiny curled tips. Show 20 to 24 single leaflets, each one a simple narrow lance-shaped leaflet with a short attachment base; 6 bare curved stipes with absolutely no leaflets attached; and 3 tiny curled tips. Every object must be isolated and separated by generous empty space. A leaflet must not contain smaller leaflets or resemble a complete feather-shaped frond.
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background, uniform edge-to-edge.
+Style/medium: highly realistic photogrammetry-like botanical cutouts, neutral de-lit albedo, fine veins and subtly serrated natural edges, no baked directional lighting.
+Composition/framing: clean atlas rows; individual small leaflets dominate; bare stipes in final row; no complete frond and no whole fern.
+Color palette: deep woodland green and muted olive; natural green-brown stipes; no magenta in components.
+Constraints: no overlap, no contact, no shadows, no gradients, no floor, no soil, no text, no labels, no watermark; crisp antialiased edges; suitable for attaching localized alpha leaflets along procedural segmented low-poly fronds.
+Avoid: complete frond, compound leaf, feather-shaped leaf, whole fern, crossed cards, clump, repeated identical organs, dramatic lighting, depth of field.

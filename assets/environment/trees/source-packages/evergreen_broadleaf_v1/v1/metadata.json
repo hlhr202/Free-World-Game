@@ -1,0 +1,275 @@
+{
+  "channel_sha256": {
+    "bark_albedo": "4e61c2bc6bcd57d150d1d1e7b6882bbeef375999e1a0ee9182f05752e2dfe1f8",
+    "bark_normal_roughness": "ece2ee07927170a0936826fab2b21eccfa535f07492c5655a136ac95deb94af6",
+    "leaf_albedo": "7628a0161001456c03f1e0bc5628553a1cb7b649e4635f13ddb8f2d2af2461d6",
+    "leaf_normal_roughness": "c5a8275badafc2cc26cc3dbece204dbad9ecb1269947a939ec8194c1d611114c"
+  },
+  "classification": "SourceOnly",
+  "parameters": {
+    "alpha_cutoff": 0.45,
+    "atlas_columns": 8,
+    "atlas_rows": 8,
+    "bark_delight_radius_px": 64,
+    "bark_dimensions": [1024, 1024],
+    "bark_edge_blend_px": 128,
+    "bark_roughness": 0.86,
+    "bark_tile_size_m": [1.5, 1.5],
+    "leaf_atlas_cell_count": 64,
+    "leaf_cell_content_px": 112,
+    "leaf_cell_padding_px": 8,
+    "leaf_component_count": 12,
+    "leaf_roughness": 0.72,
+    "leaf_size_m": [0.12, 0.22],
+    "normal_strength": 1.0
+  },
+  "processing_steps": [
+    {
+      "input_sha256": [
+        "4d657a3ccba6227ae51c30fbb8b37cab8c721dd96811354f05fa209ea1c03ce5",
+        "481af6db6cbf7d5cab3fe595e4a98a181d541a857e2e91317e137763f858508d",
+        "16d6eae5343d4ec1e4afd3ddcad672aa82c41bda08b03339e7710f5ab65aee8e"
+      ],
+      "operation": "source_selection_v1",
+      "output_sha256": "4b4fe7f558d109647c703445c1a8f2a00cd174b7cb91db23e52e8877ef4dea2b",
+      "parameters": {
+        "classification": "SourceOnly",
+        "selected_at": "2026-07-30T17:24:00Z",
+        "selector": "AI Agent"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["4d657a3ccba6227ae51c30fbb8b37cab8c721dd96811354f05fa209ea1c03ce5"],
+      "operation": "bark_delight_color_seam_v1",
+      "output_sha256": "4e61c2bc6bcd57d150d1d1e7b6882bbeef375999e1a0ee9182f05752e2dfe1f8",
+      "parameters": {
+        "delight_radius_px": "64",
+        "edge_blend_px": "128",
+        "target_mean_rgb": "120,105,90",
+        "tile_size_m": "1.5,1.5"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["481af6db6cbf7d5cab3fe595e4a98a181d541a857e2e91317e137763f858508d"],
+      "operation": "leaf_chroma_segment_normalize_v1",
+      "output_sha256": "7628a0161001456c03f1e0bc5628553a1cb7b649e4635f13ddb8f2d2af2461d6",
+      "parameters": {
+        "atlas_cell_count": "64",
+        "atlas_component_policy": "sprig-and-cluster-components-6..12",
+        "atlas_source_component_count": "6",
+        "cell_content_px": "112",
+        "component_count": "12",
+        "edge_decontamination": "uncomposite-despill-contract-interior-propagation-v1",
+        "key_source": "four-corner-average"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["98ebb1c4a5ff3fb3a2e9250f32f3ce91457e0a2b004b9f41edf414bfb643fe31"],
+      "operation": "bark_repeat_seam_repair_v1",
+      "output_sha256": "f58ccb5dcf20f0e00fa0864aac57daa4fecdc117e28d7146d269321670bdc3b9",
+      "parameters": {
+        "edge_rule": "paired_integer_average",
+        "repeat_grid": "3x3"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["f58ccb5dcf20f0e00fa0864aac57daa4fecdc117e28d7146d269321670bdc3b9"],
+      "operation": "bark_normal_roughness_v1",
+      "output_sha256": "7af7345946d2663f88d5d6285938acf81818b9eacd949403cbd6bb92141378ff",
+      "parameters": {
+        "height_kernel": "central_difference_v1",
+        "normal_strength": "1.000000",
+        "roughness": "0.860000"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": [
+        "9cb2d944a58885a66f1e3e12d290a2b6e5192a9abcffb7fe4fd09c6c2a1c27a9",
+        "c009b0b3e350309353f192c6caf5aa934d81f151540362caf1e4a85d54f7e6f1",
+        "78b96c2ccbeb923eae9e915741d73d75926b9f38d9a0490acb3fa02be5db3eea",
+        "228c3822de14bc25d4cd37e55f8ee9be836cc7aa2eb40e2368061631d380734d",
+        "5d9d00f691a5567741e8686c070cae03d91a700588acd8f6b73839ccddccd080",
+        "49c0f780c6c6a19ad13902bc2e4caab92c63d0a5aaf30e64aff380772140c0f5",
+        "dd84d5fd47f2e35393a93c347796162caf29a599c77e0bd1afb5dc85df07432c",
+        "cf2b22cd57f09ffffcf950e301e7da6c07371ba7493e0f32ac08168e70246924",
+        "f5e89e7d33a5d241db7de75feb6b5b3c2566a6a3650167bf3d9937669502bb10",
+        "7d01a9a7d2b0e7cef7fb19c313c9e8c2454bff9823b71df599b29004e169b31c",
+        "25412b1d3404279a3847348a818781a4dd3ce104a506d5159225474e9576b013",
+        "8b8a9b961b78ba48d13bfaeb7f61187db78a35d4944634cc87b6334545a9cb27",
+        "5158718c34702aa418ebe190810e31f4ee7a1ba8e6c62144e22003358ce82b92",
+        "bf7ba03000a3e96f4a90924451bb8c4e811d10d0ede6ea6b21772fcb7af73777",
+        "46eaf39219ca8f72ed21a07757dd2f1adb96bee3d2541cdb2b61723304153ed3",
+        "bc7c46f7ea406e2cfe292b0bd89eb564f34fcbb1fc9f4d59bad01f7c4a81822e",
+        "afb6cfe0881c6b6cd3ab7f94f50dd74ff6e8cb1ddbd0ab6f40ffa3afb17d7bdb",
+        "bb9e3401166a2620937f3b5990ebceb3a9b47283b0631e53f3128e0cbda6ef97",
+        "6f1059442c22401a0429d3fab0b7eaba9ce80536c3a81c93d2d63209ba0fb74f",
+        "aa824071c131ba2204b53839eb3c5a2133eec48ac44fd1e128ff6dccb05f7ee6",
+        "d0bd09ea43d5ba78c33e41c7448fa3a727d8ebd7541b73b83f3f20a290e7a5dc",
+        "95e0e7893666bcab654ca8c69518eea72b190b07aec0f9e36f86570c62b4a1bf",
+        "cc65f060023c91ad024ef5cfbb8b61135e9fd9af16db4620aaa3955e71dd7c9d",
+        "2334e66b0fd043c2c0ae63ff9048c277f8fe4a42030565253a5e0cf12aee7af4",
+        "731e0baf4a080f5ca46ff8183a0a6bb819de736eddae1554286c8cf7480e5b04",
+        "24256e68a76cd6db3b03da9e4bbe721233455f2d3c3bbd9c3f053b52a79c4560",
+        "61bd699c6809b1cb1597d7646b9cfc77c73192a7c03b4c8f7552ab65daa95a4e",
+        "78f007eeb10406edba6aaaca207c57a61bbdf8de0bedbdc92bf3507d04ef4d52",
+        "dc5b7875dd99b499d963b39427bf5e546fba53f7331aac863a9354d9e19ad8b1",
+        "7afb3496645c1b8aa62f8fbbdaebe2a9b0deeecf7dd43c2ecfec4b115a030978",
+        "89bed88d468cd21215716bb0a691f94dafb8d1a4ebfdc9a529820b927561a0ad",
+        "8b1bc35b71de5ac3f175b01add5b8ee88fb7ec94c60dae97243809bf4fddc2e9",
+        "a9b7f4b20685daed307e5333797c82ec358ad6b0334b5b6d04cfdda00175c59b",
+        "e48c21060ac92f88bd9510efc272322448d621e9fc53c873a2df7f57a20c69bb",
+        "a54c30fa9b7d828133d139c3dc27dae2683907785a3339cac6b4e6679bc6fa9f",
+        "b6399c1bd7e6c0f21b97b987d2ddcc8484af28ed2ad78acc484092fd41557bb8",
+        "577089f9742a8bc437f53576759c7db90d791da9e3e5caa11a0762a26b25c293",
+        "ad6f1396e49060e788a0def654c0d2b4d554cbff79bd37944bd3638331f9aca6",
+        "f434c19c03072b9ba2a5599c651780aac62e546dad925dbeb63802e8318cd08a",
+        "d92df73b20ecca333bd1f471af8611fdc7949e55e4e351e38e5cddd6f4367450",
+        "7b314348ef7e119a8e7cb16b6f9e270cab0482a74d425718ad1087433da1d65b",
+        "b66983b7bd37adfebd81dd1cdad52908a444321bd6fdf76c6d9941d7e0dc97de",
+        "90285b54876fa171851340dcce57362d9fc24bcac448ec0a0eb7a506a393a291",
+        "1e4e173543ddbf89b6e0fa6fd9e7800cfbac7c40a6ddfe2cc7b2c5d614b2a2e6",
+        "ffe40514f063af98e607faa28ec533e121818078c3eb02191d575cbcea50daae",
+        "6dcb8591f5f2a8b2edaa834956723edd58550c143d5fc89877179d3d47e1e739",
+        "356f0bfd14e66b1c555cec0d85f9f2b4907f06ed72d2092445a1cf45e0a36665",
+        "6a5fb56bfb42448bdb252833e35799f63b8fc1a6509c90cb2d4a1489e000e3b1",
+        "dd84d5fd47f2e35393a93c347796162caf29a599c77e0bd1afb5dc85df07432c",
+        "cf2b22cd57f09ffffcf950e301e7da6c07371ba7493e0f32ac08168e70246924",
+        "f5e89e7d33a5d241db7de75feb6b5b3c2566a6a3650167bf3d9937669502bb10",
+        "7d01a9a7d2b0e7cef7fb19c313c9e8c2454bff9823b71df599b29004e169b31c",
+        "25412b1d3404279a3847348a818781a4dd3ce104a506d5159225474e9576b013",
+        "8b8a9b961b78ba48d13bfaeb7f61187db78a35d4944634cc87b6334545a9cb27",
+        "ac7aa3b8fb77e9784c91724d485c707f2129e7a11b8f3bedcf61fa4bd0cfe8c7",
+        "3842a37532f154d47d8bb204d90308b98c9fc65555ea9c2a22d80624948abbc1",
+        "d973b7b0bf8380e268f9b18ebfce2c150bf986a903e49bf17b7725e242af5695",
+        "ebfe5af18a35eb63ef4aedfda23d88af48e43b8c2caa1c7d275107db28c0c0e0",
+        "c0813c9a7fd4aabefcdaecdf84e8411f71f192bd63ae59bc725fb52e50190436",
+        "a4ce919f4af4ad4e12c651a464d479492bcedc3610446443bfb7fb74a47e4ecf",
+        "6f1059442c22401a0429d3fab0b7eaba9ce80536c3a81c93d2d63209ba0fb74f",
+        "aa824071c131ba2204b53839eb3c5a2133eec48ac44fd1e128ff6dccb05f7ee6",
+        "d0bd09ea43d5ba78c33e41c7448fa3a727d8ebd7541b73b83f3f20a290e7a5dc",
+        "95e0e7893666bcab654ca8c69518eea72b190b07aec0f9e36f86570c62b4a1bf"
+      ],
+      "operation": "leaf_segmentation_v1",
+      "output_sha256": "32ac87e97d0b189f01a0840dfe09b90915ea8cb2acc30a8faee3d273e63f85c3",
+      "parameters": {
+        "alpha_cutoff": "0.450000",
+        "matte_source": "source_alpha_or_corner_color"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["32ac87e97d0b189f01a0840dfe09b90915ea8cb2acc30a8faee3d273e63f85c3"],
+      "operation": "leaf_edge_decontamination_v1",
+      "output_sha256": "32ac87e97d0b189f01a0840dfe09b90915ea8cb2acc30a8faee3d273e63f85c3",
+      "parameters": {
+        "alpha_preserved": "true",
+        "padding_px": "8"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["32ac87e97d0b189f01a0840dfe09b90915ea8cb2acc30a8faee3d273e63f85c3"],
+      "operation": "leaf_atlas_pack_v1",
+      "output_sha256": "a90e7f83f148080b0cb0dbeb50f457d285ba3a1dd4d68e43e3a8d933665b8b30",
+      "parameters": {
+        "columns": "8",
+        "padding_px": "8",
+        "rows": "8"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["a90e7f83f148080b0cb0dbeb50f457d285ba3a1dd4d68e43e3a8d933665b8b30"],
+      "operation": "leaf_normal_roughness_v1",
+      "output_sha256": "00edcc3b0f7945d1e1f1b841dd227594e95326a5efd8f46bc4d6fdec81e68213",
+      "parameters": {
+        "height_kernel": "central_difference_v1",
+        "normal_strength": "1.000000",
+        "roughness": "0.720000"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": [
+        "f58ccb5dcf20f0e00fa0864aac57daa4fecdc117e28d7146d269321670bdc3b9",
+        "a90e7f83f148080b0cb0dbeb50f457d285ba3a1dd4d68e43e3a8d933665b8b30"
+      ],
+      "operation": "full_mip_chain_v1",
+      "output_sha256": "e1ab57798e96f9c998e61b8731bfdc222eaa73891dcd26042c7f54554e5f11f1",
+      "parameters": {
+        "alpha_coverage": "cutoff_calibrated",
+        "filter": "box_2x2"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    },
+    {
+      "input_sha256": ["8c60077ca92ec3ba97d85dfc6cb2f036afa769706d0ef74dd65aee812ef17f28"],
+      "operation": "proof_packet_v1",
+      "output_sha256": "c3579feb816dd6e92fedf77627e56b4b38f795ae08fe389d1dd4e2008f485111",
+      "parameters": {
+        "proof_count": "6"
+      },
+      "tool": "game-tree-baker",
+      "version": "0.0.0"
+    }
+  ],
+  "proof_sha256": {
+    "backlight": "7831604c79802cd5f32e08ce80cde0f6cd67edfafd57090cf4df693e68f4284f",
+    "bark_repeat_3x3": "681d60f68958243966d70eb5290e0ba4b54781459a1dbbe5caabcb3bc61732c4",
+    "mip_chain": "4933d1bf41ace2b0c772d638ba3368d35186e45d06dcd126cf3bb3d41c0f6d96",
+    "pbr_closeup": "e8bccf4d491f1f4509041257343b2f01ab46de6ca162e293200ddbe6fdb82375",
+    "source_proof_board": "4e821c68bf1400a4a0f3f68b561692c46f5c616ee57425de03e163cfacbc6098",
+    "tree_card": "c0ad558584ff4bcfb2db9739fb6f440203591812bcfc435c1a7af839a9512cc1"
+  },
+  "raw_direct_bake_allowed": false,
+  "reference_sha256": "16d6eae5343d4ec1e4afd3ddcad672aa82c41bda08b03339e7710f5ab65aee8e",
+  "schema_epoch": 2,
+  "schema_version": 2,
+  "selected_asset_id": {
+    "bark": "openai/evergreen_broadleaf_v1/bark_candidate_a",
+    "leaf": "openai/evergreen_broadleaf_v1/leaf_candidate_a",
+    "reference": "openai/evergreen_broadleaf_v1/reference_candidate_b"
+  },
+  "selected_source_sha256": {
+    "bark": "4d657a3ccba6227ae51c30fbb8b37cab8c721dd96811354f05fa209ea1c03ce5",
+    "leaf": "481af6db6cbf7d5cab3fe595e4a98a181d541a857e2e91317e137763f858508d",
+    "reference": "16d6eae5343d4ec1e4afd3ddcad672aa82c41bda08b03339e7710f5ab65aee8e"
+  },
+  "source_selection_sha256": "4b4fe7f558d109647c703445c1a8f2a00cd174b7cb91db23e52e8877ef4dea2b",
+  "species_id": "evergreen_broadleaf_v1",
+  "toolchain": {
+    "game_tree_baker": "0.0.0",
+    "image": "0.25.10",
+    "processor": "tree-source-package-v1"
+  },
+  "validation": {
+    "bark_mean_roughness": 0.8611815,
+    "bark_normal_variance": 271.8324,
+    "bark_seam_error_after": 0,
+    "bark_seam_error_before": 71,
+    "bark_three_by_three_repeat_valid": true,
+    "leaf_alpha_coverage": 0.25592327,
+    "leaf_component_count": 12,
+    "leaf_mean_roughness": 0.7285472,
+    "leaf_normal_variance": 110.97678,
+    "leaf_opaque_pixels": 268355,
+    "leaf_transparent_padded_pixels": 196668,
+    "pbr_channels_non_flat": true,
+    "proof_count": 6
+  }
+}

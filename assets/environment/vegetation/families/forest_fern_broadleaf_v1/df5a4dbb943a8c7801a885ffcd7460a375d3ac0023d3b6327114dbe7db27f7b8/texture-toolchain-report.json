@@ -1,0 +1,49 @@
+{
+  "arguments": [
+    "--t2",
+    "--encode",
+    "uastc",
+    "--uastc_quality",
+    "4",
+    "--zcmp",
+    "18",
+    "--mipmap",
+    "--threads",
+    "1",
+    "--target_type",
+    "RGBA"
+  ],
+  "encoder": "toktx v4.4.2",
+  "encoder_sha256": "708e94078c8b8a8096f3573e2899bf08fbcf702d92bbbac47bd2098a1aaa6eb6",
+  "schema": "vegetation-texture-toolchain-report-v1",
+  "textures": [
+    {
+      "byte_size": 357626,
+      "inspection": {
+        "level_count": 11,
+        "pixel_height": 1032,
+        "pixel_width": 800,
+        "transfer_function": "Srgb",
+        "uastc": true,
+        "zstd_supercompressed": true
+      },
+      "path": "textures/atlas_albedo.ktx2",
+      "role": "albedo_alpha",
+      "sha256": "0322a9824d185e1cd791be1bdd1bd9f858c4b093ca618aaa4f7abdf96e7ef884"
+    },
+    {
+      "byte_size": 610402,
+      "inspection": {
+        "level_count": 11,
+        "pixel_height": 1032,
+        "pixel_width": 800,
+        "transfer_function": "Linear",
+        "uastc": true,
+        "zstd_supercompressed": true
+      },
+      "path": "textures/atlas_normal_roughness.ktx2",
+      "role": "normal_roughness",
+      "sha256": "1be7342b02b33c86b498db5d066f38141054cf1f85d6cc0e5772ce812ad290f3"
+    }
+  ]
+}

@@ -1,0 +1,290 @@
+import type { DocumentStore, DomainDocument, DomainMap } from './document-store';
+import type { GameplayDiagnosticsSnapshot, GameplaySession } from '../gameplay/gameplay-session';
+import type { LiveDebugSnapshot } from '../editor/live-debug-bridge';
+import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
+import type { CloudSystem } from '../rendering/clouds/cloud-system';
+import type { ForestSystemDiagnostics } from '../rendering/foliage/forest-system';
+import type { GrassSystem, GrassSystemDiagnostics } from '../rendering/foliage/grass-compute';
+import type {
+  SparseFoliageDiagnostics,
+  SparseFoliageSystem,
+} from '../rendering/foliage/sparse-foliage';
+import type { QualityTier } from '../rendering/quality';
+import type { TerrainSystem } from '../rendering/terrain/terrain-system';
+import { badgeVariants, shadcnSurface } from '../components/ui/variants';
+import { AUTHORING_SAVE_KEYS, type AuthoringDomain } from '../schemas';
+import { WebGPUCapabilityError } from '../rendering/render-pipeline';
+
+export function renderWebGPUFailureOverlay(container: HTMLElement, err: unknown): void {
+  const isCapErr = err instanceof WebGPUCapabilityError;
+  const title = isCapErr
+    ? 'WebGPU Compute / StorageBuffer Unavailable'
+    : 'Renderer Initialization Failed';
+  const message = err instanceof Error ? err.message : String(err);
+  const details = isCapErr ? err.details : '';
+
+  const banner = document.createElement('div');
+  banner.setAttribute('role', 'alert');
+  banner.dataset.testid = 'webgpu-diagnostic-banner';
+  banner.className =
+    'absolute inset-0 z-[100] flex items-center justify-center bg-background/95 p-6 text-foreground backdrop-blur-md';
+
+  const card = document.createElement('div');
+  card.className = `${shadcnSurface.card} w-full max-w-[540px] border-destructive/40 p-6`;
+
+  const badge = document.createElement('span');
+  badge.className = `${badgeVariants({ variant: 'destructive' })} mb-3`;
+  badge.textContent = 'WebGPU Diagnostic';
+
+  const heading = document.createElement('h1');
+  heading.textContent = title;
+  heading.className = 'mb-2 text-lg font-semibold tracking-tight text-foreground';
+
+  const body = document.createElement('p');
+  body.textContent = message;
+  body.className = 'mb-2 text-sm leading-relaxed text-muted-foreground';
+
+  card.append(badge, heading, body);
+  if (details) {
+    const detailEl = document.createElement('p');
+    detailEl.textContent = details;
+    detailEl.className =
+      'mt-3 rounded-md border border-border bg-neutral-900/70 p-2.5 font-mono text-xs leading-relaxed text-muted-foreground';
+    card.append(detailEl);
+  }
+  banner.append(card);
+  container.append(banner);
+}
+
+const SAVE_KEY_TO_DOMAIN: Record<string, AuthoringDomain> = Object.fromEntries(
+  (Object.entries(AUTHORING_SAVE_KEYS) as Array<[AuthoringDomain, string]>).map(([dom, key]) => [
+    key,
+    dom,
+  ]),
+);
+
+export async function hydrateAuthoredDomains(store: DocumentStore): Promise<AuthoringDomain[]> {
+  const hydrated: AuthoringDomain[] = [];
+  try {
+    const res = await fetch('/__authoring/manifest', { cache: 'no-store' });
+    if (!res.ok) return hydrated;
+    const body = (await res.json()) as {
+      ok?: boolean;
+      domains?: Record<string, unknown>;
+    };
+    if (!body?.domains || typeof body.domains !== 'object') return hydrated;
+
+    for (const [saveKey, json] of Object.entries(body.domains)) {
+      const domain = SAVE_KEY_TO_DOMAIN[saveKey] ?? (saveKey as AuthoringDomain);
+      const current = store.getState();
+      if (!(domain in current.domains)) continue;
+      try {
+        const doc = current.domains[domain] as DomainDocument<DomainMap[typeof domain]>;
+        const parsed = doc.schema.parse(json);
+        store.setState((prev) => ({
+          domains: {
+            ...prev.domains,
+            [domain]: {
+              ...prev.domains[domain],
+              savedSource: parsed as never,
+              draftSource: parsed as never,
+              dirty: false,
+              revision: prev.domains[domain].revision + 1,
+            },
+          },
+        }));
+        hydrated.push(domain);
+      } catch {
+        // Ignore invalid override entry while preserving remaining valid domains.
+      }
+    }
+  } catch {
+    // Ignore missing/unavailable manifest endpoint so transcribed defaults stay intact.
+  }
+  return hydrated;
+}
+
+export interface RuntimeSyncTargets {
+  atmosphere: AtmosphereSystem;
+  cloudSystem: CloudSystem;
+  terrainSystem: TerrainSystem;
+  grassSystem: GrassSystem;
+  sparseFoliageSystem: SparseFoliageSystem;
+  gameplaySession: GameplaySession;
+}
+
+export function subscribeRuntimeSync(
+  store: DocumentStore,
+  targets: RuntimeSyncTargets,
+): () => void {
+  const initDomains = store.getState().domains;
+  const lastRev: Record<AuthoringDomain, number> = {
+    level: initDomains.level.revision,
+    environment: initDomains.environment.revision,
+    terrainRecipe: initDomains.terrainRecipe.revision,
+    terrainMaterial: initDomains.terrainMaterial.revision,
+    vegetation: initDomains.vegetation.revision,
+    gameplay: initDomains.gameplay.revision,
+    prefabs: initDomains.prefabs.revision,
+  };
+
+  return store.subscribe((state) => {
+    const { domains } = state;
+
+    if (domains.environment.revision !== lastRev.environment) {
+      lastRev.environment = domains.environment.revision;
+      const env = state.getEffectiveState('environment');
+      const bundle = env.environmentBundles[env.activeBundle];
+      if (bundle?.skyProfile && env.sky[bundle.skyProfile]) {
+        targets.atmosphere.setSkyProfile(env.sky[bundle.skyProfile]!);
+      }
+      if (bundle?.timeOfDayProfile && env.timeOfDay[bundle.timeOfDayProfile]) {
+        targets.atmosphere.setTimeOfDayProfile(env.timeOfDay[bundle.timeOfDayProfile]!, true);
+      }
+      targets.cloudSystem.setCatalog(env);
+      if (bundle?.cloudProfile && env.clouds[bundle.cloudProfile]) {
+        targets.cloudSystem.setProfile(bundle.cloudProfile, 0.5);
+      }
+    }
+
+    if (domains.terrainMaterial.revision !== lastRev.terrainMaterial) {
+      lastRev.terrainMaterial = domains.terrainMaterial.revision;
+      const mat = state.getEffectiveState('terrainMaterial');
+      const active = mat.materials[mat.activeMaterial] ?? Object.values(mat.materials)[0];
+      if (active) targets.terrainSystem.applyMaterialConfig(active);
+    }
+
+    if (domains.vegetation.revision !== lastRev.vegetation) {
+      lastRev.vegetation = domains.vegetation.revision;
+      const veg = state.getEffectiveState('vegetation');
+      const active = veg.profiles[veg.activeProfile] ?? Object.values(veg.profiles)[0];
+      if (active) {
+        targets.grassSystem.applyVegetationProfile(active);
+        targets.sparseFoliageSystem.applyVegetationProfile(active);
+      }
+    }
+
+    if (domains.level.revision !== lastRev.level || domains.prefabs.revision !== lastRev.prefabs) {
+      lastRev.level = domains.level.revision;
+      lastRev.prefabs = domains.prefabs.revision;
+      const level = state.getEffectiveState('level');
+      const prefabs = state.getEffectiveState('prefabs');
+      targets.gameplaySession.worldProps.syncFromLevel(level, prefabs);
+      targets.gameplaySession.encounterSystem.setTriggerVolumesFromLevel(level);
+      targets.gameplaySession.encounterSystem.setBeaconMaterials(
+        targets.gameplaySession.worldProps.getBeaconMaterials(),
+      );
+    }
+
+    if (domains.gameplay.revision !== lastRev.gameplay) {
+      lastRev.gameplay = domains.gameplay.revision;
+      const gp = state.getEffectiveState('gameplay');
+      const active = gp.profiles[gp.activeProfile] ?? Object.values(gp.profiles)[0];
+      if (active) {
+        targets.gameplaySession.player.setProfile(active);
+        targets.gameplaySession.cameraRig.setConfig(active.camera);
+      }
+    }
+  });
+}
+
+export interface DeferredScreenshotCapturer {
+  captureNextFrame: () => Promise<string | null>;
+  flush: (canvas: HTMLCanvasElement) => void;
+  dispose: () => void;
+}
+
+export function createDeferredScreenshotCapturer(): DeferredScreenshotCapturer {
+  const waiters: Array<(dataUrl: string | null) => void> = [];
+  let disposed = false;
+
+  return {
+    captureNextFrame: () => {
+      if (disposed) return Promise.resolve(null);
+      return new Promise<string | null>((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+    flush: (canvas) => {
+      if (waiters.length === 0) return;
+      let dataUrl: string | null = null;
+      try {
+        dataUrl = canvas.toDataURL('image/png');
+      } catch {
+        dataUrl = null;
+      }
+      const pending = waiters.splice(0, waiters.length);
+      for (const resolve of pending) resolve(dataUrl);
+    },
+    dispose: () => {
+      disposed = true;
+      const pending = waiters.splice(0, waiters.length);
+      for (const resolve of pending) resolve(null);
+    },
+  };
+}
+
+export interface DebugSnapshotInputs {
+  fps: number;
+  frameMs: number;
+  qualityTier: QualityTier;
+  terrainReady: boolean;
+  terrainBuildTimeMs: number | null;
+  activePatches: number;
+  coverageHoles: number;
+  maxNeighborDelta: number;
+  normalizedTime: number;
+  activeAnchor: string | null;
+  sunElevationDeg: number;
+  horizonVisibility: number;
+  cloudPreset: string;
+  cloudCoverage: number;
+  cloudsReady: boolean;
+  grass: GrassSystemDiagnostics;
+  forest: ForestSystemDiagnostics;
+  sparse: SparseFoliageDiagnostics;
+  gameplay: GameplayDiagnosticsSnapshot;
+  editorOpen: boolean;
+  playMode: boolean;
+}
+
+export function buildLiveDebugSnapshot(inp: DebugSnapshotInputs): LiveDebugSnapshot {
+  return {
+    fps: Number(inp.fps.toFixed(1)),
+    frameMs: Number(inp.frameMs.toFixed(2)),
+    quality: inp.qualityTier,
+    tod: {
+      normalizedTime: inp.normalizedTime,
+      activeAnchor: inp.activeAnchor,
+      sunElevationDeg: inp.sunElevationDeg,
+      horizonVisibility: inp.horizonVisibility,
+    },
+    clouds: {
+      preset: inp.cloudPreset,
+      coverage: inp.cloudCoverage,
+      ready: inp.cloudsReady,
+    },
+    cdlod: {
+      terrainReady: inp.terrainReady,
+      activePatches: inp.activePatches,
+      coverageHoles: inp.coverageHoles,
+      maxNeighborDelta: inp.maxNeighborDelta,
+      buildTimeMs: inp.terrainBuildTimeMs,
+    },
+    grass: { ...inp.grass },
+    trees: { ...inp.forest },
+    sparse: { ...inp.sparse },
+    player: { ...inp.gameplay.player, position: inp.gameplay.playerPosition },
+    enemies: inp.gameplay.enemies.map((e) => ({ ...e })),
+    encounter: {
+      phase: inp.gameplay.encounterPhase,
+      physicsReady: inp.gameplay.physicsReady,
+      activeTreeColliders: inp.gameplay.activeTreeColliders,
+      activeProjectiles: inp.gameplay.activeProjectiles,
+    },
+    editorMode: {
+      editorOpen: inp.editorOpen,
+      playMode: inp.playMode,
+    },
+  };
+}

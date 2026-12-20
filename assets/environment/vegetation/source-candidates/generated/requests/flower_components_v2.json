@@ -1,0 +1,37 @@
+{
+  "contract_version": "vegetation-source-file-processing-v1",
+  "family_id": "meadow_flower_accent_v1",
+  "family_type": "GroundCover",
+  "source_origin": {
+    "Generated": {
+      "generator": "gpt-image-2",
+      "prompt_sha256": "f405541fbd5276f0bba482ad4c7e687331d8b8c79f7c94c36a0e5d74bfe19af7",
+      "output_sha256": "12fb87be94794ff26999a4254049f7bef2d4f18a7d6821ac67c1d96511d5c250"
+    }
+  },
+  "candidates": [
+    {
+      "id": "flower_components_a",
+      "path": "assets/environment/vegetation/source-candidates/generated/raw-components/meadow_flower_components_a.png"
+    }
+  ],
+  "physical_size_m": [0.2, 0.38],
+  "atlas_columns": 1,
+  "atlas_rows": 1,
+  "padding_px": 16,
+  "alpha_cutoff": 0.45,
+  "normal_strength": 0.9,
+  "roughness": 0.72,
+  "palette_srgb": [
+    [25, 61, 18],
+    [46, 91, 29],
+    [73, 115, 46],
+    [205, 199, 160],
+    [230, 225, 201],
+    [191, 174, 76],
+    [128, 92, 174],
+    [179, 139, 202],
+    [112, 82, 47]
+  ],
+  "palette_max_distance": 520
+}

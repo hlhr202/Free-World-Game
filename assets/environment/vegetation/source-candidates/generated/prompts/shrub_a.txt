@@ -1,0 +1,11 @@
+Use case: stylized-concept
+Asset type: raw source candidate for a realistic AAA temperate shrub-family atlas
+Primary request: create one isolated low temperate woodland shrub approximately 90 cm wide and 72 cm tall, with 9 to 13 irregular woody stems and many small matte oval leaves, naturally sparse enough to read internal branch structure
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background for deterministic background removal
+Subject: restrained non-tropical forest-edge shrub, asymmetric wind-shaped silhouette, all stems gathered at one root origin, no soil chunk
+Style/medium: highly detailed photoreal PBR-neutral studio source, game production cutout, no baked directional lighting
+Composition/framing: straight-on orthographic-like front view, entire shrub visible, centered, generous uniform padding, no perspective distortion
+Lighting/mood: neutral broad frontal illumination, flat exposure, no cast shadow, contact shadow, rim light, subsurface glow, or gradient
+Color palette: subdued dark and mid temperate greens, muted brown-grey stems; never use magenta in the subject
+Materials/textures: crisp leaf clusters and visible woody branches, clear negative spaces, no blur
+Constraints: background exactly uniform #ff00ff with no floor, texture, reflection, shadow, gradient, or lighting variation; subject fully separated; no text, logo, watermark, flowers, berries, rocks, dirt, topiary shape, duplicate mirrored halves, clipped leaves, depth-of-field, tropical foliage, fantasy glow, or luminous edges

@@ -1,0 +1,13 @@
+{
+  "schema": "vegetation-processed-source-rejection-v1",
+  "reviewer": "codex-auto-visual-inspection",
+  "decision": "Reject",
+  "reason": "The first chroma-key threshold treated the generated srgb(242,13,231) background as a low nonzero matte, leaving visible magenta contamination. No v1 package may be approved or used by a bake.",
+  "packages": {
+    "meadow_short_grass_v1": "5fdfc4e31951f99790bfa03af9f04a32c47794afc61331b93776f80953ba6b4c",
+    "meadow_seed_grass_v1": "d276aff21945a12f2695432ca72f62f209fb70296302064b252474d753fae06a",
+    "forest_fern_broadleaf_v1": "fd76cb792ac3ee635b543408b23178c8e027b4cbd4fe2627d64cc1d49f195fef",
+    "meadow_flower_accent_v1": "b19160894f53318b772a6d86ecc7b1313f8b3d93aece46e74136fd28e4e95805",
+    "woodland_low_shrub_v1": "dd5b2f9367de30edc43078784b0c5dd649b0a8967e7002b1cce8be32e5f339e9"
+  }
+}

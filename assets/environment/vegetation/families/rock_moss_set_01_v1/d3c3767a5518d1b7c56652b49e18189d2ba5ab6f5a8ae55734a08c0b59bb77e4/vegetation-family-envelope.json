@@ -1,0 +1,154 @@
+{
+  "schema_epoch": 2,
+  "contract_version": "vegetation-artifact-envelope-v1",
+  "family_id": "rock_moss_set_01_v1",
+  "family_type": "StructuralRock",
+  "fingerprint": "d3c3767a5518d1b7c56652b49e18189d2ba5ab6f5a8ae55734a08c0b59bb77e4",
+  "provenance": {
+    "source_revision": 3,
+    "normalized_source_sha256": "64e0ac0b61f02319b2c0213f2bf433c59d4c7664ede4336a3f5b348255532a25",
+    "source_input_sha256": {
+      "representation-manifest": "1512defaf21b6b0816ae6a15dae467b8ebc723102b42b7dd1e921a5372a3c6db",
+      "source-package": "64e0ac0b61f02319b2c0213f2bf433c59d4c7664ede4336a3f5b348255532a25"
+    },
+    "source_approval_sha256": "dc117e7dcdcc85f450d0c60c24796997af64b09b396442437cd9575dfc28352f",
+    "toolchain_lock_sha256": "08008f0ef35ec45cb3c24f7ea4c6e7b693a983823aa648ef1d48cef9e23e5d0a",
+    "builder_revision": "game-vegetation-baker-family-v1-schema-epoch-2",
+    "artifact_fingerprint": "d3c3767a5518d1b7c56652b49e18189d2ba5ab6f5a8ae55734a08c0b59bb77e4"
+  },
+  "artifacts": [
+    {
+      "path": "mesh-toolchain-report.json",
+      "byte_length": 3025,
+      "sha256": "7d91facc7ead3ac8cbdfcf5062f8c8af0a80c8ee52836a4a5eb3a22a12b78f6c"
+    },
+    {
+      "path": "prototypes/rock_01-mid.glb",
+      "byte_length": 171160,
+      "sha256": "35d9fccdb89f9081323ba06956225fde3c39a85f033a98820c662122ce8a7bd9"
+    },
+    {
+      "path": "prototypes/rock_01-near.glb",
+      "byte_length": 327652,
+      "sha256": "98a8241002751cb59b0789817871453062f645b24bad156bd0104288b023d682"
+    },
+    {
+      "path": "prototypes/rock_02-mid.glb",
+      "byte_length": 174720,
+      "sha256": "fff0d4995b274eefd95977e5ddecb7099a010f885127c332345cdf919f4ca55a"
+    },
+    {
+      "path": "prototypes/rock_02-near.glb",
+      "byte_length": 331252,
+      "sha256": "d9455c5d37bd75ee278ac7aa05f64e175e91764e62222e3d8c78fe41da9e8152"
+    },
+    {
+      "path": "prototypes/rock_03-mid.glb",
+      "byte_length": 78192,
+      "sha256": "2e6de822439e8021e8a1ac216388ddb2554594165cfb771475ef70fec8984f77"
+    },
+    {
+      "path": "prototypes/rock_03-near.glb",
+      "byte_length": 148864,
+      "sha256": "6f676531e45be33d6396ac053eeffc678fa4be718fd136d65a7565d0fda9cd71"
+    },
+    {
+      "path": "prototypes/rock_04-mid.glb",
+      "byte_length": 161052,
+      "sha256": "f342d124873c60f37d76c606208e99c7b9239177fb2229ea36a6b9560b8a027b"
+    },
+    {
+      "path": "prototypes/rock_04-near.glb",
+      "byte_length": 310336,
+      "sha256": "a7b236f0f8e7721b7db95478df154f99d37e7af44f531899a56ddb941ce24a53"
+    },
+    {
+      "path": "prototypes/rock_05-mid.glb",
+      "byte_length": 240796,
+      "sha256": "8d398bc78c781a07cf5d70a953baee574209218dc8bf985d6cc59d164349b2f0"
+    },
+    {
+      "path": "prototypes/rock_05-near.glb",
+      "byte_length": 472952,
+      "sha256": "8723055992e08edbeaba08788e8a92a00c76250d8ab3f66e11ae6cab3dfe34a5"
+    },
+    {
+      "path": "prototypes/rock_06-mid.glb",
+      "byte_length": 134560,
+      "sha256": "fa3e982bf88ca901e13f5356675a03c62edb449620a1c49494e749160df2e7bd"
+    },
+    {
+      "path": "prototypes/rock_06-near.glb",
+      "byte_length": 261020,
+      "sha256": "6588126820cc80ca04fc08a867aaf4e41aa383bc3d4cae01597cf4a127c1eaa6"
+    },
+    {
+      "path": "representation-manifest.json",
+      "byte_length": 6254,
+      "sha256": "1512defaf21b6b0816ae6a15dae467b8ebc723102b42b7dd1e921a5372a3c6db"
+    },
+    {
+      "path": "request.json",
+      "byte_length": 1973,
+      "sha256": "5c10eba1e7a56f93503ddcaddffaa9569756981123df2a4e1b5721ea2df9216a"
+    },
+    {
+      "path": "source/rock_moss_set_01.bin",
+      "byte_length": 1466380,
+      "sha256": "de8360e6175879aaf02c171911069cf5f1852547f9ca7f10e440085dbcc3315e"
+    },
+    {
+      "path": "source/rock_moss_set_01_1k.gltf",
+      "byte_length": 9987,
+      "sha256": "c36675aca9c6b2be7785c2534cf413b03ec82a5a2a5407a2b1c0cdb0346c9727"
+    },
+    {
+      "path": "source/textures/rock_moss_set_01_diff_1k.jpg",
+      "byte_length": 168099,
+      "sha256": "40cea65d8aa4ee73a93b04af19963834d061eee9779c3fc2c1cba76eef812ccc"
+    },
+    {
+      "path": "source/textures/rock_moss_set_01_nor_gl_1k.jpg",
+      "byte_length": 209975,
+      "sha256": "eb4aad3f207f1dc5b624d74ae240372171626a66912bd71adf7bd3e518181d6e"
+    },
+    {
+      "path": "source/textures/rock_moss_set_01_rough_1k.jpg",
+      "byte_length": 82624,
+      "sha256": "4d6ec46623abd8e2cdb855f59c7ce31873ad61b36b60e4de579e9e776a497c6b"
+    }
+  ],
+  "payload": {
+    "StructuralRock": {
+      "prototype_paths": [
+        "prototypes/rock_01-near.glb",
+        "prototypes/rock_01-mid.glb",
+        "prototypes/rock_02-near.glb",
+        "prototypes/rock_02-mid.glb",
+        "prototypes/rock_03-near.glb",
+        "prototypes/rock_03-mid.glb",
+        "prototypes/rock_04-near.glb",
+        "prototypes/rock_04-mid.glb",
+        "prototypes/rock_05-near.glb",
+        "prototypes/rock_05-mid.glb",
+        "prototypes/rock_06-near.glb",
+        "prototypes/rock_06-mid.glb"
+      ],
+      "texture_paths": [
+        "source/textures/rock_moss_set_01_diff_1k.jpg",
+        "source/textures/rock_moss_set_01_nor_gl_1k.jpg",
+        "source/textures/rock_moss_set_01_rough_1k.jpg"
+      ],
+      "opaque_pbr": true,
+      "stable_placement": true,
+      "wind_deformed": false
+    }
+  },
+  "qualification": {
+    "status": "Qualified",
+    "manifest_schema": true,
+    "closed_world_inventory": true,
+    "family_payload": true,
+    "actual_load": true
+  }
+}

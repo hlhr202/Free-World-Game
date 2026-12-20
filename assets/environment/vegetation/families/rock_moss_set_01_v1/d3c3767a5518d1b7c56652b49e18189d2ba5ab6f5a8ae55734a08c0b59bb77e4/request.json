@@ -1,0 +1,58 @@
+{
+  "kind": "StructuralRock",
+  "request": {
+    "family_id": "rock_moss_set_01_v1",
+    "source_package_sha256": "64e0ac0b61f02319b2c0213f2bf433c59d4c7664ede4336a3f5b348255532a25",
+    "prototypes": [
+      {
+        "id": "rock_01",
+        "local_aabb_min": [-1.1140209436, -0.6565686464, -1.7010402679],
+        "local_aabb_max": [1.1236112118, 0.816129446, 1.6677640676],
+        "source_vertex_count": 6078,
+        "source_triangle_count": 11000
+      },
+      {
+        "id": "rock_02",
+        "local_aabb_min": [-1.2730549574, -0.4656194746, -1.6444144249],
+        "local_aabb_max": [1.3823258877, 0.7963716984, 1.6193059683],
+        "source_vertex_count": 6192,
+        "source_triangle_count": 10996
+      },
+      {
+        "id": "rock_03",
+        "local_aabb_min": [-1.017999649, -0.4108721912, -1.023619771],
+        "local_aabb_max": [1.0905829668, 0.6888222694, 1.0559659004],
+        "source_vertex_count": 2741,
+        "source_triangle_count": 5000
+      },
+      {
+        "id": "rock_04",
+        "local_aabb_min": [-0.9502788186, -0.6609705687, -0.8874189854],
+        "local_aabb_max": [1.1773505211, 1.1073492765, 1.0773223639],
+        "source_vertex_count": 5691,
+        "source_triangle_count": 10589
+      },
+      {
+        "id": "rock_05",
+        "local_aabb_min": [-0.8606676459, -0.5725544691, -1.3509392738],
+        "local_aabb_max": [0.9566551447, 0.6328962445, 1.6477245092],
+        "source_vertex_count": 8538,
+        "source_triangle_count": 16548
+      },
+      {
+        "id": "rock_06",
+        "local_aabb_min": [-1.200777173, -0.5280566812, -1.4801461697],
+        "local_aabb_max": [0.9252050519, 0.7337960005, 1.277156949],
+        "source_vertex_count": 4748,
+        "source_triangle_count": 8994
+      }
+    ]
+  },
+  "source_files": [
+    "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/rock_moss_set_01.bin",
+    "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/rock_moss_set_01_1k.gltf",
+    "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/textures/rock_moss_set_01_diff_1k.jpg",
+    "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/textures/rock_moss_set_01_nor_gl_1k.jpg",
+    "assets/environment/runtime_candidates/polyhaven/rock_moss_set_01/1k/textures/rock_moss_set_01_rough_1k.jpg"
+  ]
+}

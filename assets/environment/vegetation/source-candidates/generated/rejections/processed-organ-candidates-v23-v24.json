@@ -1,0 +1,14 @@
+{
+  "schema": "vegetation-source-candidate-rejection-v1",
+  "decision": "Reject",
+  "families": {
+    "meadow_short_grass_v1": "ee990c3eb1cc67b2d1a071706aedc2121bf12afd463aeffd24bb1bfdd3f44391",
+    "meadow_seed_grass_v1": "bf15ff9e2c49882ff9957de36aee7efd4a4610cb130f8d0768f6598cedd1008a",
+    "meadow_flower_accent_v1": "cf3564240d67bbaf8f7f8160db99468bcec5e1d5b9e2051c6d92b71ea841cdf6",
+    "forest_fern_broadleaf_v1": "321fa2d238890f7e7db700290d65380f81a4914d4bf43285bf67d8ab603a2f97",
+    "woodland_low_shrub_v1": "87ab875240f55dd8200b76d08445199e8907e39d999064fcc5111c9efe16e679"
+  },
+  "candidate_pairs": ["candidate-v23", "candidate-v24"],
+  "reason": "Source-bound aggressive despill eliminates key-magenta numerically and keeps white/yellow flower material, but symmetric R/B clamping reconstructs contaminated thin-organ pixels as desaturated grey-purple rather than plausible temperate leaf colour.",
+  "effect": "These byte-identical packages remain non-promotable colour-reconstruction evidence. The successor retains green and constrains reconstructed blue below green only for pixels already classified as magenta-key contamination."
+}

@@ -1,0 +1,180 @@
+{
+  "family_id": "rock_moss_set_01_v1",
+  "source_package_sha256": "64e0ac0b61f02319b2c0213f2bf433c59d4c7664ede4336a3f5b348255532a25",
+  "prototypes": [
+    {
+      "id": "rock_01",
+      "near": {
+        "class": "Near",
+        "card_count": 0,
+        "vertex_count": 6078,
+        "triangle_count": 11000,
+        "buffer_bytes": 326496,
+        "aabb_min": [-1.114021, -0.65656865, -1.7010403],
+        "aabb_max": [1.1236112, 0.81612945, 1.6677641],
+        "geometric_error_m": 0.0,
+        "wind_attribute": null
+      },
+      "mid": {
+        "class": "Mid",
+        "card_count": 0,
+        "vertex_count": 3251,
+        "triangle_count": 5498,
+        "buffer_bytes": 170008,
+        "aabb_min": [-1.114021, -0.65656865, -1.7010403],
+        "aabb_max": [1.1236112, 0.81612945, 1.6677641],
+        "geometric_error_m": 0.009123215,
+        "wind_attribute": null
+      },
+      "opaque_pbr": true,
+      "alpha_masked": false,
+      "wind_attribute": null
+    },
+    {
+      "id": "rock_02",
+      "near": {
+        "class": "Near",
+        "card_count": 0,
+        "vertex_count": 6192,
+        "triangle_count": 10996,
+        "buffer_bytes": 330096,
+        "aabb_min": [-1.273055, -0.46561947, -1.6444144],
+        "aabb_max": [1.3823259, 0.7963717, 1.619306],
+        "geometric_error_m": 0.0,
+        "wind_attribute": null
+      },
+      "mid": {
+        "class": "Mid",
+        "card_count": 0,
+        "vertex_count": 3363,
+        "triangle_count": 5496,
+        "buffer_bytes": 173568,
+        "aabb_min": [-1.273055, -0.46561947, -1.6444144],
+        "aabb_max": [1.3823259, 0.7963717, 1.619306],
+        "geometric_error_m": 0.007471828,
+        "wind_attribute": null
+      },
+      "opaque_pbr": true,
+      "alpha_masked": false,
+      "wind_attribute": null
+    },
+    {
+      "id": "rock_03",
+      "near": {
+        "class": "Near",
+        "card_count": 0,
+        "vertex_count": 2741,
+        "triangle_count": 5000,
+        "buffer_bytes": 147712,
+        "aabb_min": [-1.0179996, -0.4108722, -1.0236198],
+        "aabb_max": [1.090583, 0.68882227, 1.0559659],
+        "geometric_error_m": 0.0,
+        "wind_attribute": null
+      },
+      "mid": {
+        "class": "Mid",
+        "card_count": 0,
+        "vertex_count": 1470,
+        "triangle_count": 2500,
+        "buffer_bytes": 77040,
+        "aabb_min": [-1.0179996, -0.4108722, -1.0236198],
+        "aabb_max": [1.090583, 0.68882227, 1.0559659],
+        "geometric_error_m": 0.007704417,
+        "wind_attribute": null
+      },
+      "opaque_pbr": true,
+      "alpha_masked": false,
+      "wind_attribute": null
+    },
+    {
+      "id": "rock_04",
+      "near": {
+        "class": "Near",
+        "card_count": 0,
+        "vertex_count": 5691,
+        "triangle_count": 10589,
+        "buffer_bytes": 309180,
+        "aabb_min": [-0.9502788, -0.66097057, -0.887419],
+        "aabb_max": [1.1773505, 1.1073493, 1.0773224],
+        "geometric_error_m": 0.0,
+        "wind_attribute": null
+      },
+      "mid": {
+        "class": "Mid",
+        "card_count": 0,
+        "vertex_count": 3012,
+        "triangle_count": 5293,
+        "buffer_bytes": 159900,
+        "aabb_min": [-0.9502788, -0.66097057, -0.887419],
+        "aabb_max": [1.1773505, 1.1073493, 1.0773224],
+        "geometric_error_m": 0.005869262,
+        "wind_attribute": null
+      },
+      "opaque_pbr": true,
+      "alpha_masked": false,
+      "wind_attribute": null
+    },
+    {
+      "id": "rock_05",
+      "near": {
+        "class": "Near",
+        "card_count": 0,
+        "vertex_count": 8538,
+        "triangle_count": 16548,
+        "buffer_bytes": 471792,
+        "aabb_min": [-0.86066765, -0.57255447, -1.3509393],
+        "aabb_max": [0.95665514, 0.63289624, 1.6477245],
+        "geometric_error_m": 0.0,
+        "wind_attribute": null
+      },
+      "mid": {
+        "class": "Mid",
+        "card_count": 0,
+        "vertex_count": 4386,
+        "triangle_count": 8274,
+        "buffer_bytes": 239640,
+        "aabb_min": [-0.86066765, -0.57255447, -1.3509393],
+        "aabb_max": [0.95665514, 0.63289624, 1.6477245],
+        "geometric_error_m": 0.003016939,
+        "wind_attribute": null
+      },
+      "opaque_pbr": true,
+      "alpha_masked": false,
+      "wind_attribute": null
+    },
+    {
+      "id": "rock_06",
+      "near": {
+        "class": "Near",
+        "card_count": 0,
+        "vertex_count": 4748,
+        "triangle_count": 8994,
+        "buffer_bytes": 259864,
+        "aabb_min": [-1.2007772, -0.5280567, -1.4801462],
+        "aabb_max": [0.92520505, 0.733796, 1.277157],
+        "geometric_error_m": 0.0,
+        "wind_attribute": null
+      },
+      "mid": {
+        "class": "Mid",
+        "card_count": 0,
+        "vertex_count": 2483,
+        "triangle_count": 4496,
+        "buffer_bytes": 133408,
+        "aabb_min": [-1.2007772, -0.5280567, -1.4801462],
+        "aabb_max": [0.92520505, 0.733796, 1.277157],
+        "geometric_error_m": 0.0055311713,
+        "wind_attribute": null
+      },
+      "opaque_pbr": true,
+      "alpha_masked": false,
+      "wind_attribute": null
+    }
+  ],
+  "budget": {
+    "total_vertices": 51953,
+    "total_triangles": 94684,
+    "total_buffer_bytes": 2798704
+  },
+  "representation_sha256": "9d415c2c1011986f51769bb4df405ece7f16aa51280d2b763bc880fcc3b05d0f"
+}

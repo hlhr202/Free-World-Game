@@ -1,0 +1,9 @@
+Use case: stylized-concept
+Asset type: production source sheet for a realistic AAA game vegetation component atlas
+Primary request: create a square orthographic botanical component sheet for a sparse TEMPERATE MEADOW WILDFLOWER. Show 8 to 10 separate low leaves, 5 to 7 separate slender stems, 8 to 10 separate small flower heads viewed from useful front and slight side angles, and 4 separate unopened buds. Every organ must be isolated, fully visible, separated by generous empty space, and never overlap or touch. Do not assemble a complete flower plant.
+Scene/backdrop: perfectly flat solid #ff00ff chroma-key background, uniform edge-to-edge.
+Style/medium: highly realistic photogrammetry-like botanical cutouts, neutral de-lit albedo appearance, fine botanical surface texture, no baked directional lighting.
+Composition/framing: clean atlas grid with leaves, stems, flower heads, buds in separate rows; no whole plant silhouette.
+Color palette: muted meadow green leaves/stems; restrained off-white and pale yellow flower heads with a few desaturated violet accents; no magenta in components.
+Constraints: no shadows, no gradients, no floor, no soil, no text, no labels, no watermark; crisp antialiased edges; organs suitable for low-poly stems and small localized leaf/flower cards.
+Avoid: crossed cards, complete plant, bouquet, dense flowers, repeated identical organs, dramatic lighting, depth of field.
