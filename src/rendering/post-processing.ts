@@ -209,10 +209,15 @@ export class PostProcessingSystem {
     }
 
     if (quality.post.bloom) {
+      // Freeze the pre-bloom HDR node before reassigning `current` below: TSL Fn()
+      // evaluates its body lazily during WGSLNodeBuilder.build(), so capturing the
+      // mutable `current` binding created a self-cycle back through `bloomPass`,
+      // triggering BloomNode/RTTNode/SSGINode/SSRNode full shader rebuilds every frame.
+      const bloomSource = current;
       // Extract exposure-normalized foreground specular & backlit foliage highlights for warm golden glow while suppressing sky/sun-disk glare
       const bloomInput = Fn(() => {
         const isBg = isBackgroundDepth(mrt.depthNode.r);
-        const c = max(vec3(0.0), current.rgb);
+        const c = max(vec3(0.0), bloomSource.rgb);
         const expLum = dot(c, vec3(0.2126, 0.7152, 0.0722)).mul(this.uExposure);
         const thresh = select(isBg, float(2.15), mix(float(1.18), float(0.72), this.uGoldenFactor));
         const excess = max(float(0.0), expLum.sub(thresh));
@@ -220,12 +225,12 @@ export class PostProcessingSystem {
         const bgSuppress = select(isBg, float(0.14), float(1.0));
         const cappedW = min(softW, float(3.0).div(max(expLum, 0.0001))).mul(bgSuppress);
         const goldBloomTint = mix(vec3(1.0), vec3(1.3, 0.92, 0.36), this.uGoldenFactor);
-        return vec4(c.mul(cappedW).mul(goldBloomTint), current.a);
+        return vec4(c.mul(cappedW).mul(goldBloomTint), bloomSource.a);
       })();
       const bloomPass = bloom(bloomInput, this.uBloomStrength, 0.46, 0.0);
       bloomPass.setResolutionScale(0.5);
       this.activeBloomNode = bloomPass;
-      current = vec4(current.rgb.add(bloomPass.rgb), current.a);
+      current = vec4(bloomSource.rgb.add(bloomPass.rgb), bloomSource.a);
     }
 
     const temp = this.uGradingParams.x;
