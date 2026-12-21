@@ -31,7 +31,7 @@ export function renderWebGPUFailureOverlay(container: HTMLElement, err: unknown)
 
   const banner = document.createElement('div');
   banner.setAttribute('role', 'alert');
-  banner.dataset.testid = 'webgpu-diagnostic-banner';
+  banner.dataset['testid'] = 'webgpu-diagnostic-banner';
   banner.className =
     'absolute inset-0 z-[100] flex items-center justify-center bg-background/95 p-6 text-foreground backdrop-blur-md';
 
@@ -101,11 +101,11 @@ export async function hydrateAuthoredDomains(store: DocumentStore): Promise<Auth
         }));
         hydrated.push(domain);
       } catch {
-        // Ignore invalid override entry while preserving remaining valid domains.
+        continue;
       }
     }
   } catch {
-    // Ignore missing/unavailable manifest endpoint so transcribed defaults stay intact.
+    return hydrated;
   }
   return hydrated;
 }
@@ -115,11 +115,11 @@ export interface RuntimeSyncTargets {
   cloudSystem: CloudSystem;
   terrainSystem: TerrainSystem;
   grassSystem: GrassSystem;
-  forestSystem?: ForestSystem;
+  forestSystem?: ForestSystem | undefined;
   sparseFoliageSystem: SparseFoliageSystem;
   gameplaySession: GameplaySession;
-  terrainRebuild?: TerrainHotRebuildController;
-  isEditMode?: () => boolean;
+  terrainRebuild?: TerrainHotRebuildController | undefined;
+  isEditMode?: (() => boolean) | undefined;
 }
 
 export function subscribeRuntimeSync(
@@ -144,7 +144,7 @@ export function subscribeRuntimeSync(
   let lastVegPlacementSig = activeInitVeg
     ? JSON.stringify({
         tree: activeInitVeg.tree,
-        sparse: (activeInitVeg as Record<string, unknown>).sparse,
+        sparse: activeInitVeg.sparse,
       })
     : '';
 
@@ -160,11 +160,15 @@ export function subscribeRuntimeSync(
       lastRev.environment = domains.environment.revision;
       const env = state.getEffectiveState('environment');
       const bundle = env.environmentBundles[env.activeBundle];
-      if (bundle?.skyProfile && env.sky[bundle.skyProfile]) {
-        targets.atmosphere.setSkyProfile(env.sky[bundle.skyProfile]!);
+      const skyProfile = bundle?.skyProfile ? env.sky[bundle.skyProfile] : undefined;
+      if (skyProfile) {
+        targets.atmosphere.setSkyProfile(skyProfile);
       }
-      if (bundle?.timeOfDayProfile && env.timeOfDay[bundle.timeOfDayProfile]) {
-        targets.atmosphere.setTimeOfDayProfile(env.timeOfDay[bundle.timeOfDayProfile]!, true);
+      const timeOfDayProfile = bundle?.timeOfDayProfile
+        ? env.timeOfDay[bundle.timeOfDayProfile]
+        : undefined;
+      if (timeOfDayProfile) {
+        targets.atmosphere.setTimeOfDayProfile(timeOfDayProfile, true);
       }
       targets.cloudSystem.setCatalog(env);
       if (bundle?.cloudProfile && env.clouds[bundle.cloudProfile]) {
@@ -200,7 +204,7 @@ export function subscribeRuntimeSync(
         targets.sparseFoliageSystem.applyVegetationProfile(active);
         const nextPlacementSig = JSON.stringify({
           tree: active.tree,
-          sparse: (active as Record<string, unknown>).sparse,
+          sparse: active.sparse,
         });
         if (nextPlacementSig !== lastVegPlacementSig) {
           lastVegPlacementSig = nextPlacementSig;

@@ -112,9 +112,9 @@ export function promoteSessionState(
     doc.draftSource === editBase
       ? nextEditDraft
       : doc.schema.parse(produceWithPatches(doc.draftSource as object, applyTarget)[0]);
-  const nextOverride = (
-    subPath ? removeOverrideAtPath(doc.sessionOverride, subPath, nextLiveDraft) : null
-  ) as DomainDocument<unknown>['sessionOverride'];
+  const nextOverride = subPath
+    ? removeOverrideAtPath(doc.sessionOverride, subPath, nextLiveDraft)
+    : null;
 
   if (
     patches.length === 0 &&

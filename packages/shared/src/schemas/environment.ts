@@ -104,10 +104,30 @@ export const CloudProfileSchema = z.object({
 export const EnvironmentCatalogSchema = z.object({
   schemaEpoch: z.number().int(),
   activeBundle: z.string(),
-  environmentBundles: z.record(z.string(), EnvironmentBundleSchema),
-  timeOfDay: z.record(z.string(), TimeOfDayProfileSchema),
-  sky: z.record(z.string(), SkyProfileSchema),
-  clouds: z.record(z.string(), CloudProfileSchema),
+  environmentBundles: z
+    .object({
+      default: EnvironmentBundleSchema,
+    })
+    .catchall(EnvironmentBundleSchema),
+  timeOfDay: z
+    .object({
+      day: TimeOfDayProfileSchema,
+    })
+    .catchall(TimeOfDayProfileSchema),
+  sky: z
+    .object({
+      default: SkyProfileSchema,
+    })
+    .catchall(SkyProfileSchema),
+  clouds: z
+    .object({
+      clear: CloudProfileSchema,
+      fair: CloudProfileSchema,
+      overcast: CloudProfileSchema,
+      best: CloudProfileSchema,
+      default: CloudProfileSchema,
+    })
+    .catchall(CloudProfileSchema),
 });
 
 export type EnvironmentBundle = z.infer<typeof EnvironmentBundleSchema>;

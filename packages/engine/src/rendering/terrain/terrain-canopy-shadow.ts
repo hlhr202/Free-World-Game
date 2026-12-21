@@ -8,12 +8,6 @@ type NF = THREE.Node<'float'>;
 
 const { Fn, If, abs, clamp, float, max, mix, positionView, smoothstep, texture, vec2 } = tsl;
 
-/**
- * Builds a single-tap world-locked far-field direct sun visibility sampler combining:
- * 1. Dual-altitude sun-projected canopy shadows from `vegMacro513.b` across the CSM view-Z fade band
- * 2. Single bilinear tap from the 112-step GPU-baked `512x512` `horizonShadowTexNode`
- *    `(maxShadowRayY, halfPenumbraM, groundH, valid)` — exact 3D altitude occlusion at ~1/176th shader cost.
- */
 export function createFarCanopyHorizonShadowSampler(opts: {
   horizonShadowTexNode: TexVec4;
   vegMacroTexNode: TexVec4;

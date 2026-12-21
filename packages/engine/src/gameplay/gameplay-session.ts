@@ -1,9 +1,9 @@
-import type { LevelDocument } from '@free-world/shared';
-import type { AssetRegistry } from '../core/asset-registry';
-import type { InputManager } from '../core/input';
+import { DEFAULT_GAMEPLAY_CATALOG, type LevelDocument } from '@free-world/shared';
+import type { GltfAssetLoader } from '../core/asset-registry';
+import type { InputManager, MouseButtonEventLike } from '../core/input';
 import { PhysicsWorld, type CharacterControllerHandle } from '../physics/physics-world';
 import { DebugGizmos } from '../ui/debug-gizmos';
-import { GameHud } from '../ui/hud';
+import { GameHud, type HudElementLike } from '../ui/hud';
 import { CameraRig } from './camera/camera-rig';
 import { EncounterSystem } from './encounter/encounter-system';
 import { EnemySystem } from './enemies/enemy-system';
@@ -15,6 +15,8 @@ import {
   resolvePlayerSpawnFromLevel,
   stepPlayerAndEnemiesCombat,
   type GameplayDiagnosticsSnapshot,
+  type GameplaySessionCanvasLike,
+  type GameplaySessionDomOptions,
   type GameplaySessionOptions,
   type GameplayTickMetrics,
   type TerrainReadyPayload,
@@ -25,6 +27,8 @@ import { WorldPropsSystem } from './world-props';
 
 export type {
   GameplayDiagnosticsSnapshot,
+  GameplaySessionCanvasLike,
+  GameplaySessionDomOptions,
   GameplaySessionOptions,
   GameplayTickMetrics,
   TerrainReadyPayload,
@@ -32,17 +36,20 @@ export type {
 
 export const MIN_ACTIVE_SIM_DT_SECONDS = 1e-4;
 
-export class GameplaySession {
+export class GameplaySession<
+  TElement extends HudElementLike<TElement> = HTMLElement,
+  TCanvas extends GameplaySessionCanvasLike = HTMLCanvasElement,
+> {
   readonly cameraRig: CameraRig;
   readonly player: PlayerController;
   readonly enemySystem: EnemySystem;
   readonly encounterSystem: EncounterSystem;
   readonly worldProps: WorldPropsSystem;
-  readonly hud: GameHud;
-  readonly debugGizmos: DebugGizmos;
+  readonly hud: GameHud<TElement>;
+  readonly debugGizmos: DebugGizmos<TElement>;
   readonly readyPromise: Promise<void>;
 
-  private readonly opts: GameplaySessionOptions;
+  private readonly opts: GameplaySessionOptions<TElement, TCanvas>;
   private physics: PhysicsWorld | null = null;
   private physicsAdapter: PhysicsQueryAdapter | null = null;
   private playerCharHandle: CharacterControllerHandle | null = null;
@@ -56,11 +63,11 @@ export class GameplaySession {
   private hudResetRequested = false;
   private disposed = false;
 
-  constructor(options: GameplaySessionOptions) {
+  constructor(options: GameplaySessionOptions<TElement, TCanvas>) {
     this.opts = options;
     const state = options.store.getState();
     const gp = state.getEffectiveState('gameplay');
-    const profile = gp.profiles[gp.activeProfile] ?? Object.values(gp.profiles)[0]!;
+    const profile = gp.profiles[gp.activeProfile] ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default;
     const levelDoc = state.getEffectiveState('level');
     const prefabs = state.getEffectiveState('prefabs');
 
@@ -74,11 +81,20 @@ export class GameplaySession {
     this.enemySystem.setArchetypes(profile.enemyArchetypes);
     this.encounterSystem = new EncounterSystem(levelDoc);
     this.worldProps = new WorldPropsSystem({ prefabs, assets: options.assets });
-    this.hud = new GameHud({
+    this.hud = new GameHud<TElement>({
       container: options.container,
       onResetClick: () => void (this.hudResetRequested = true),
+      createElement: options.dom?.createElement,
+      defaultViewportWidth: options.dom?.defaultViewportWidth,
+      defaultViewportHeight: options.dom?.defaultViewportHeight,
     });
-    this.debugGizmos = new DebugGizmos({ container: options.container });
+    const createOverlayDiv = options.dom?.createElement
+      ? (tag: 'div') => options.dom?.createElement?.(tag) ?? options.container
+      : undefined;
+    this.debugGizmos = new DebugGizmos<TElement>({
+      container: options.container,
+      createElement: createOverlayDiv,
+    });
 
     options.scene.add(
       this.player.group,
@@ -91,10 +107,13 @@ export class GameplaySession {
     this.readyPromise = this.bootstrapAsync(options.assets);
   }
 
-  private async bootstrapAsync(assets: AssetRegistry): Promise<void> {
+  private async bootstrapAsync(assets: GltfAssetLoader): Promise<void> {
     const physicsPromise = PhysicsWorld.create()
       .then((pw) => {
-        if (this.disposed) return void pw.dispose();
+        if (this.disposed) {
+          pw.dispose();
+          return;
+        }
         this.physics = pw;
         this.physicsAdapter = createPhysicsQueryAdapter(pw);
         this.debugGizmos.setPhysicsProvider(pw);
@@ -120,7 +139,10 @@ export class GameplaySession {
 
   onTerrainReady(payload: TerrainReadyPayload): void {
     if (this.disposed) return;
-    if (!this.physics) return void (this.pendingTerrain = payload);
+    if (!this.physics) {
+      this.pendingTerrain = payload;
+      return;
+    }
     this.initializeTerrainAndWorld(payload);
   }
 
@@ -167,7 +189,6 @@ export class GameplaySession {
       this.enemySystem.spawnFromLevel(levelDoc);
       this.resetPlayerAtSpawn(levelDoc);
     } else {
-      // Live play-mode terrain hot-rebuild: clamp player onto new ground without wiping HP/enemies
       const cur = this.player.getPosition();
       const nextGroundY = payload.sampleHeightAt(cur.x, cur.z);
       if (cur.y < nextGroundY) {
@@ -368,10 +389,15 @@ export class GameplaySession {
     });
   }
 
-  private readonly onCanvasMouseDown = (e: MouseEvent): void => {
+  private readonly onCanvasMouseDown = (e: MouseButtonEventLike): void => {
     if (this.paused || this.editMode || e.button !== 0) return;
-    if (document.pointerLockElement !== this.opts.canvas && this.opts.canvas.requestPointerLock) {
-      void Promise.resolve(this.opts.canvas.requestPointerLock()).catch(() => {});
+    const pointerLockedTarget = this.opts.dom?.pointerLockElementGetter
+      ? this.opts.dom.pointerLockElementGetter()
+      : typeof document !== 'undefined'
+        ? document.pointerLockElement
+        : null;
+    if (pointerLockedTarget !== this.opts.canvas && this.opts.canvas.requestPointerLock) {
+      void Promise.resolve(this.opts.canvas.requestPointerLock()).catch(() => undefined);
     }
   };
 

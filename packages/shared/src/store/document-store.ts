@@ -25,7 +25,7 @@ export type { DomainMap };
 export type DeepPartial<T> = T extends readonly unknown[]
   ? T
   : T extends Record<string, unknown>
-    ? { [K in keyof T]?: DeepPartial<T[K]> }
+    ? { [K in keyof T]?: DeepPartial<T[K]> | undefined }
     : T;
 
 export interface DomainDocument<T> {
@@ -47,7 +47,7 @@ export interface PatchEntry {
 
 export interface PlaySnapshot {
   drafts: Record<AuthoringDomain, unknown>;
-  sessionOverrides: Record<AuthoringDomain, unknown | null>;
+  sessionOverrides: Record<AuthoringDomain, unknown>;
 }
 
 export interface ActiveTransaction {
@@ -94,6 +94,19 @@ export interface DocumentStoreState {
 
 export type DocumentStore = StoreApi<DocumentStoreState>;
 
+async function postAuthoringSave(domainKey: string, payload: unknown): Promise<boolean> {
+  try {
+    const response = await fetch('/__authoring/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ domain: domainKey, data: payload }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function createDocumentStore(overrides?: Partial<DomainMap>): DocumentStore {
   const cache = new Map<
     AuthoringDomain,
@@ -102,7 +115,7 @@ export function createDocumentStore(overrides?: Partial<DomainMap>): DocumentSto
   const keys = Object.keys(DOMAIN_SCHEMAS) as AuthoringDomain[];
   const domains = {} as DocumentStoreState['domains'];
   for (const k of keys) {
-    const schema = DOMAIN_SCHEMAS[k] as z.ZodType<unknown>;
+    const schema = DOMAIN_SCHEMAS[k] as z.ZodType;
     const parsed = schema.parse(overrides?.[k] ?? DEFAULT_DOMAIN_DATA[k]);
     (domains as Record<AuthoringDomain, DomainDocument<unknown>>)[k] = {
       schema,
@@ -233,11 +246,12 @@ export function createDocumentStore(overrides?: Partial<DomainMap>): DocumentSto
       },
 
       setSessionOverride: (domain, patch) => {
-        if (patch === null) return get().clearSessionOverride(domain);
+        if (patch === null) {
+          get().clearSessionOverride(domain);
+          return;
+        }
         const doc = get().domains[domain] as DomainDocument<DomainMap[typeof domain]>;
-        const nextOverride = (
-          doc.sessionOverride ? deepMerge(doc.sessionOverride, patch) : patch
-        ) as DeepPartial<DomainMap[typeof domain]>;
+        const nextOverride = doc.sessionOverride ? deepMerge(doc.sessionOverride, patch) : patch;
         const value = doc.schema.parse(deepMerge(doc.draftSource, nextOverride));
         cache.set(domain, { draftRef: doc.draftSource, overrideRef: nextOverride, value });
         setDoc(domain, { sessionOverride: nextOverride, revision: doc.revision + 1 });
@@ -299,7 +313,7 @@ export function createDocumentStore(overrides?: Partial<DomainMap>): DocumentSto
         for (const k of keys) {
           const doc = s.domains[k];
           const d = snap.drafts[k];
-          const o = snap.sessionOverrides[k] as DomainDocument<unknown>['sessionOverride'];
+          const o = snap.sessionOverrides[k];
           if (doc.draftSource !== d || doc.sessionOverride !== o) {
             (next as Record<AuthoringDomain, DomainDocument<unknown>>)[k] = {
               ...doc,
@@ -330,25 +344,17 @@ export function createDocumentStore(overrides?: Partial<DomainMap>): DocumentSto
         const doc = get().domains[domain] as DomainDocument<DomainMap[typeof domain]>;
         const validated = doc.schema.parse(doc.draftSource);
         const key = AUTHORING_SAVE_KEYS[domain];
-        try {
-          const res = await fetch('/__authoring/save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain: key, data: validated }),
-          });
-          if (res.ok) {
-            setDoc(
-              domain,
-              {
-                savedSource: validated,
-                dirty: !deepEqual(validated, get().domains[domain].draftSource),
-              },
-              { lastNotice: `Saved ${key} to dev workspace.` },
-            );
-            return { status: 'saved', domain };
-          }
-        } catch {
-          // Non-dev fallback below
+        const savedRemotely = await postAuthoringSave(key, validated);
+        if (savedRemotely) {
+          setDoc(
+            domain,
+            {
+              savedSource: validated,
+              dirty: !deepEqual(validated, get().domains[domain].draftSource),
+            },
+            { lastNotice: `Saved ${key} to dev workspace.` },
+          );
+          return { status: 'saved', domain };
         }
         const { filename } = get().exportDomainJson(domain);
         const notice = `Authoring endpoint unavailable; exported ${filename} for manual save.`;

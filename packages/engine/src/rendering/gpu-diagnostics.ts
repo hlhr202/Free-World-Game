@@ -1,9 +1,3 @@
-/**
- * Pure WebGPU adapter classification used by the F4 perf overlay and the boot-time GPU advisory.
- * Chrome on multi-GPU Windows machines frequently ignores `powerPreference: 'high-performance'`
- * and hands back the integrated GPU, so we surface what we actually got instead of trusting it.
- */
-
 export interface GpuAdapterSummary {
   vendor: string;
   architecture: string;
@@ -19,7 +13,6 @@ export interface GpuDiagnosis {
   label: string;
   gpuClass: GpuClass;
   severity: GpuSeverity;
-  /** User-facing advice (zh-CN), or null when nothing is actionable. */
   advice: string | null;
 }
 
@@ -28,11 +21,11 @@ export interface GpuPlatformHints {
 }
 
 interface AdapterInfoLike {
-  readonly vendor?: string;
-  readonly architecture?: string;
-  readonly description?: string;
-  readonly device?: string;
-  readonly isFallbackAdapter?: boolean;
+  readonly vendor?: string | undefined;
+  readonly architecture?: string | undefined;
+  readonly description?: string | undefined;
+  readonly device?: string | undefined;
+  readonly isFallbackAdapter?: boolean | undefined;
 }
 
 export const EMPTY_GPU_SUMMARY: GpuAdapterSummary = {
@@ -56,9 +49,9 @@ export function summarizeAdapterInfo(
   };
 }
 
-export function formatGpuLabel(s: GpuAdapterSummary): string {
-  const head = [s.vendor, s.architecture].filter(Boolean).join(' ');
-  const detail = s.description || s.device;
+export function formatGpuLabel(summary: GpuAdapterSummary): string {
+  const head = [summary.vendor, summary.architecture].filter(Boolean).join(' ');
+  const detail = summary.description || summary.device;
   if (head && detail) return `${head} (${detail})`;
   return head || detail || 'Unknown WebGPU adapter';
 }
@@ -70,27 +63,15 @@ const AMD_INTEGRATED_RE =
 const BLINK_OR_GECKO_RE = /(?:Headless)?Chrome\/|Chromium\/|Edg\/|OPR\/|Electron\/|Firefox\//i;
 
 export interface IndirectDrawPolicyInput {
-  userAgent?: string;
-  search?: string;
+  userAgent?: string | undefined;
+  search?: string | undefined;
 }
 
-/**
- * Returns true when running on Apple's WebKit engine (macOS/iOS/iPadOS Safari, WKWebView,
- * and iOS WebKit-backed browsers), where `WebGPU.framework`'s `drawIndexedIndirect` index-clamp
- * slow path can deadlock `AGX` Metal command queues.
- */
 export function isSafariWebKit(userAgent: string): boolean {
   if (!userAgent) return false;
   return /AppleWebKit\//i.test(userAgent) && !BLINK_OR_GECKO_RE.test(userAgent);
 }
 
-/**
- * Determines whether GPU foliage systems should bypass `drawIndexedIndirect` (`geo.setIndirect`)
- * in favor of direct instanced `drawIndexed`:
- * - `?indirect=0` / `?indirect=false` forces direct instancing (used for E2E parity testing).
- * - `?indirect=1` / `?indirect=true` forces indirect drawing.
- * - Otherwise defaults to `true` on Safari / Apple WebKit and `false` on Dawn / wgpu engines.
- */
 export function shouldAvoidIndirectDraws(input?: IndirectDrawPolicyInput): boolean {
   const search =
     input?.search ?? (typeof window !== 'undefined' ? (window.location?.search ?? '') : '');
@@ -99,32 +80,35 @@ export function shouldAvoidIndirectDraws(input?: IndirectDrawPolicyInput): boole
     if (raw === '0' || raw === 'false') return true;
     if (raw === '1' || raw === 'true') return false;
   }
-  const ua =
+  const userAgent =
     input?.userAgent ?? (typeof navigator !== 'undefined' ? (navigator.userAgent ?? '') : '');
-  return isSafariWebKit(ua);
+  return isSafariWebKit(userAgent);
 }
 
-export function classifyGpu(s: GpuAdapterSummary): GpuClass {
-  const vendor = s.vendor.toLowerCase();
-  const all = `${s.vendor} ${s.architecture} ${s.description} ${s.device}`;
-  if (s.isFallbackAdapter || SOFTWARE_RE.test(all) || vendor === 'google') return 'software';
+export function classifyGpu(summary: GpuAdapterSummary): GpuClass {
+  const vendor = summary.vendor.toLowerCase();
+  const combinedIdentity = `${summary.vendor} ${summary.architecture} ${summary.description} ${summary.device}`;
+  if (summary.isFallbackAdapter || SOFTWARE_RE.test(combinedIdentity) || vendor === 'google') {
+    return 'software';
+  }
   if (vendor === 'apple') return 'apple';
   if (vendor === 'nvidia') return 'discrete';
-  if (vendor === 'intel') return INTEL_DISCRETE_RE.test(all) ? 'discrete' : 'integrated';
+  if (vendor === 'intel')
+    return INTEL_DISCRETE_RE.test(combinedIdentity) ? 'discrete' : 'integrated';
   if (vendor === 'amd' || vendor === 'ati') {
-    if (AMD_INTEGRATED_RE.test(all)) return 'integrated';
-    return s.description ? 'discrete' : 'unknown';
+    if (AMD_INTEGRATED_RE.test(combinedIdentity)) return 'integrated';
+    return summary.description ? 'discrete' : 'unknown';
   }
   if (vendor === 'qualcomm' || vendor === 'arm' || vendor === 'imagination') return 'integrated';
   return 'unknown';
 }
 
-export function diagnoseGpu(s: GpuAdapterSummary, hints: GpuPlatformHints): GpuDiagnosis {
-  const label = formatGpuLabel(s);
-  const gpuClass = classifyGpu(s);
-  const ua = hints.userAgent;
-  const isWindows = /Windows/i.test(ua);
-  const isFirefox = /Firefox\//i.test(ua);
+export function diagnoseGpu(summary: GpuAdapterSummary, hints: GpuPlatformHints): GpuDiagnosis {
+  const label = formatGpuLabel(summary);
+  const gpuClass = classifyGpu(summary);
+  const userAgent = hints.userAgent;
+  const isWindows = /Windows/i.test(userAgent);
+  const isFirefox = /Firefox\//i.test(userAgent);
 
   if (gpuClass === 'software') {
     return {

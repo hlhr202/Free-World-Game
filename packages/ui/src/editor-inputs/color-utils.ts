@@ -25,12 +25,16 @@ export function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(Number.isFinite(n) ? n : 0)));
 }
 
+function formatHexByte(channelValue: number): string {
+  return clampByte(channelValue).toString(16).padStart(2, '0');
+}
+
 export function parseHexColor(hex: string): RgbColor {
   const cleaned = hex.trim().replace(/^#/, '');
   if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
-    const r = Number.parseInt(cleaned[0]! + cleaned[0]!, 16);
-    const g = Number.parseInt(cleaned[1]! + cleaned[1]!, 16);
-    const b = Number.parseInt(cleaned[2]! + cleaned[2]!, 16);
+    const r = Number.parseInt(cleaned.slice(0, 1).repeat(2), 16);
+    const g = Number.parseInt(cleaned.slice(1, 2).repeat(2), 16);
+    const b = Number.parseInt(cleaned.slice(2, 3).repeat(2), 16);
     return { r, g, b };
   }
   if (/^[0-9a-fA-F]{6,8}$/.test(cleaned)) {
@@ -43,8 +47,7 @@ export function parseHexColor(hex: string): RgbColor {
 }
 
 export function rgbToHex({ r, g, b }: RgbColor): string {
-  const to2 = (v: number) => clampByte(v).toString(16).padStart(2, '0');
-  return `#${to2(r)}${to2(g)}${to2(b)}`;
+  return `#${formatHexByte(r)}${formatHexByte(g)}${formatHexByte(b)}`;
 }
 
 export function rgbToHsv({ r, g, b }: RgbColor): HsvColor {

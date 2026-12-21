@@ -33,9 +33,11 @@ import {
 
 export interface AssetBrowserProps {
   store: DocumentStore;
-  onPlacePrefab?: (prefabId: string) => void;
-  onPlaceExternalModel?: (payload: { assetPath: string; name: string; category: string }) => void;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onPlacePrefab?: ((prefabId: string) => void) | undefined;
+  onPlaceExternalModel?:
+    | ((payload: { assetPath: string; name: string; category: string }) => void)
+    | undefined;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }
 
 export function AssetBrowser({
@@ -85,7 +87,7 @@ export function AssetBrowser({
 
   const allItems = useMemo((): UnifiedAssetCardItem[] => {
     const prefabItems: UnifiedAssetCardItem[] = Object.values(prefabsMap)
-      .sort((a, b) => a.id.localeCompare(b.id))
+      .toSorted((a, b) => a.id.localeCompare(b.id))
       .map((p) => {
         const folder = classifyPrefabFolder(p);
         return {
@@ -179,7 +181,6 @@ export function AssetBrowser({
 
   return (
     <div className="flex h-full min-h-0 w-full bg-neutral-950/90 text-xs">
-      {/* 左侧目录分类栏 */}
       <ScrollArea className="h-full w-46 shrink-0 border-r border-border/75 bg-neutral-950/70">
         <div className="flex flex-col gap-0.5 p-2">
           {ASSET_FOLDERS_CN.map((folder) => {
@@ -212,7 +213,6 @@ export function AssetBrowser({
         </div>
       </ScrollArea>
 
-      {/* 右侧搜索栏 + 卡片网格 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 px-3 py-1.5">
           <div className="relative flex max-w-72 flex-1 items-center">

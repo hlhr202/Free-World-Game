@@ -71,17 +71,14 @@ export interface EncounterHudState {
   showResetButton: boolean;
 }
 
-/**
- * Inclusive AABB containment test matching Rust `is_inside_aabb`.
- */
 export function isInsideAabb(
   point: readonly [number, number, number] | { x: number; y: number; z: number },
   center: readonly [number, number, number],
   halfExtents: readonly [number, number, number],
 ): boolean {
-  const px = Array.isArray(point) ? point[0] : (point as { x: number }).x;
-  const py = Array.isArray(point) ? point[1] : (point as { y: number }).y;
-  const pz = Array.isArray(point) ? point[2] : (point as { z: number }).z;
+  const px = 'x' in point ? point.x : point[0];
+  const py = 'x' in point ? point.y : point[1];
+  const pz = 'x' in point ? point.z : point[2];
   return (
     Math.abs(px - center[0]) <= halfExtents[0] &&
     Math.abs(py - center[1]) <= halfExtents[1] &&
@@ -89,15 +86,6 @@ export function isInsideAabb(
   );
 }
 
-/**
- * Pure objective state transition table matching Rust `objective_state_transition`.
- *
- * Priority order:
- * 1. `resetRequested` -> `'Pending'` (any state).
- * 2. `'Active' -> 'Completed'` when `enemyDefeatedObserved` (victory dominates death).
- * 3. `'Active' -> 'Failed'` when `playerDeadObserved`.
- * 4. `'Pending' -> 'Active'` when `encounterTriggered`.
- */
 export function objectiveStateTransition(ctx: ObjectiveTransitionContext): ObjectivePhase {
   if (ctx.resetRequested) {
     return 'Pending';
@@ -114,13 +102,13 @@ export function objectiveStateTransition(ctx: ObjectiveTransitionContext): Objec
       return 'Completed';
     case 'Failed':
       return 'Failed';
+    default: {
+      const exhaustiveCheck: never = ctx.currentState;
+      return exhaustiveCheck;
+    }
   }
 }
 
-/**
- * Evaluates encounter reset input. KeyR (`rPressed`) is strictly ignored so `R`
- * remains exclusively bound to ranged weapon reload.
- */
 export function shouldResetEncounterFromInput(input: EncounterResetInput): boolean {
   const threshold = input.holdThresholdSeconds ?? 0.8;
   return input.f8Pressed || input.backspaceHoldSeconds >= threshold;
@@ -139,6 +127,10 @@ export function objectiveTextForPhase(phase: ObjectivePhase): string {
     case 'Pending':
     case 'Failed':
       return '';
+    default: {
+      const exhaustiveCheck: never = phase;
+      return exhaustiveCheck;
+    }
   }
 }
 

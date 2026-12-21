@@ -20,7 +20,8 @@ describe('BootLoadTracker & HUD distance rules', () => {
 
     const history: number[] = [s0.progress01];
     const push = (p: number, label: string) => {
-      expect(p).toBeGreaterThanOrEqual(history[history.length - 1]!);
+      const prevProgress = history.at(-1) ?? 0;
+      expect(p).toBeGreaterThanOrEqual(prevProgress);
       expect(label).not.toMatch(FORBIDDEN_TECH_TERMS);
       history.push(p);
     };

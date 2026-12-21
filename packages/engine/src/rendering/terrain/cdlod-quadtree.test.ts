@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { LinearMipmapLinearFilter, PerspectiveCamera, RepeatWrapping, Vector4 } from 'three/webgpu';
+import {
+  LinearMipmapLinearFilter,
+  PerspectiveCamera,
+  RepeatWrapping,
+  type Vector4,
+} from 'three/webgpu';
 import { resolveQualityPolicy } from '../quality';
 import {
   buildAllStitchedPatchGeometries,
@@ -17,6 +22,14 @@ import {
 } from './cdlod-quadtree';
 import { bakeMeadowCanopyMips, createMeadowCanopyTexture } from './meadow-canopy-bake';
 import { TerrainSystem } from './terrain-system';
+
+function requireAt<T>(items: ArrayLike<T>, index: number): T {
+  const value = items[index];
+  if (value === undefined) {
+    throw new Error(`Expected element at index ${index} to exist.`);
+  }
+  return value;
+}
 
 function buildSteepTestHeightfield(): Float32Array {
   const n = CDLOD_SAMPLES_PER_AXIS;
@@ -56,9 +69,9 @@ describe('CDLOD stitched patch geometries', () => {
 
       const used = new Set<number>();
       for (let t = 0; t < indices.length; t += 3) {
-        const a = indices[t]!;
-        const b = indices[t + 1]!;
-        const c = indices[t + 2]!;
+        const a = requireAt(indices, t);
+        const b = requireAt(indices, t + 1);
+        const c = requireAt(indices, t + 2);
         expect(a).toBeGreaterThanOrEqual(0);
         expect(a).toBeLessThan(maxVertexIndex);
         expect(b).toBeGreaterThanOrEqual(0);
@@ -75,27 +88,28 @@ describe('CDLOD stitched patch geometries', () => {
         const bz = (b / CDLOD_PATCH_STRIDE) | 0;
         const cx = c % CDLOD_PATCH_STRIDE;
         const cz = (c / CDLOD_PATCH_STRIDE) | 0;
-        const signedAreaUpY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
-        // Must have positive CCW area when viewed from +Y
-        expect(signedAreaUpY).toBeGreaterThan(0);
+        const ccwSignedAreaFromPositiveY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+        expect(ccwSignedAreaFromPositiveY).toBeGreaterThan(0);
 
         used.add(a);
         used.add(b);
         used.add(c);
       }
 
-      // Odd edge vertices on any stitched boundary must be eliminated to avoid T-junctions
-      for (let k = 1; k < last; k += 2) {
-        if ((mask & CdlodEdgeMaskV1.TOP) !== 0) expect(used.has(k)).toBe(false);
-        if ((mask & CdlodEdgeMaskV1.RIGHT) !== 0)
-          expect(used.has(k * CDLOD_PATCH_STRIDE + last)).toBe(false);
-        if ((mask & CdlodEdgeMaskV1.BOTTOM) !== 0)
-          expect(used.has(last * CDLOD_PATCH_STRIDE + k)).toBe(false);
-        if ((mask & CdlodEdgeMaskV1.LEFT) !== 0)
-          expect(used.has(k * CDLOD_PATCH_STRIDE)).toBe(false);
+      for (let oddEdgeCoord = 1; oddEdgeCoord < last; oddEdgeCoord += 2) {
+        if ((mask & CdlodEdgeMaskV1.TOP) !== 0) expect(used.has(oddEdgeCoord)).toBe(false);
+        if ((mask & CdlodEdgeMaskV1.RIGHT) !== 0) {
+          expect(used.has(oddEdgeCoord * CDLOD_PATCH_STRIDE + last)).toBe(false);
+        }
+        if ((mask & CdlodEdgeMaskV1.BOTTOM) !== 0) {
+          expect(used.has(last * CDLOD_PATCH_STRIDE + oddEdgeCoord)).toBe(false);
+        }
+        if ((mask & CdlodEdgeMaskV1.LEFT) !== 0) {
+          expect(used.has(oddEdgeCoord * CDLOD_PATCH_STRIDE)).toBe(false);
+        }
       }
 
-      geometries[mask]!.dispose();
+      requireAt(geometries, mask).dispose();
     }
   });
 });
@@ -123,14 +137,13 @@ describe('CDLOD quadtree selector & geomorphing', () => {
       expect(result.diagnostics.maxNeighborDelta).toBeLessThanOrEqual(1);
       expect(result.diagnostics.patchCount).toBeGreaterThan(0);
 
-      // Verify exact non-overlapping 1600x1600 m full domain coverage
-      let totalArea = 0;
+      let nonOverlappingDomainAreaSqM = 0;
       for (const patch of result.patches) {
-        totalArea += patch.sizeM * patch.sizeM;
+        nonOverlappingDomainAreaSqM += patch.sizeM * patch.sizeM;
         expect(patch.edgeMask).toBeGreaterThanOrEqual(0);
         expect(patch.edgeMask).toBeLessThan(16);
       }
-      expect(totalArea).toBeCloseTo(1600 * 1600, 3);
+      expect(nonOverlappingDomainAreaSqM).toBeCloseTo(1600 * 1600, 3);
     }
 
     selector.resetHysteresis();
@@ -169,10 +182,12 @@ describe('CDLOD quadtree selector & geomorphing', () => {
         selector.resetHysteresis();
         camera.lookAt(target[0], target[1], target[2]);
         camera.updateMatrixWorld();
-        const res = selector.select(camera, policy, { viewportHeightPx: 1080 });
-        expect(res.diagnostics.coverageHoles).toBe(0);
-        expect(res.diagnostics.maxNeighborDelta).toBeLessThanOrEqual(1);
-        const sig = res.patches.map((p) => `${p.nodeId}:${p.lodLevel}:${p.edgeMask}`).join('|');
+        const selection = selector.select(camera, policy, { viewportHeightPx: 1080 });
+        expect(selection.diagnostics.coverageHoles).toBe(0);
+        expect(selection.diagnostics.maxNeighborDelta).toBeLessThanOrEqual(1);
+        const sig = selection.patches
+          .map((p) => `${p.nodeId}:${p.lodLevel}:${p.edgeMask}`)
+          .join('|');
         if (baseline === null) baseline = sig;
         else expect(sig).toBe(baseline);
       }
@@ -194,15 +209,15 @@ describe('CDLOD quadtree selector & geomorphing', () => {
       }).diagnostics;
     };
     const all = run();
-    const s = Math.SQRT1_2;
-    const sunAhead = run([0, s, s]); // shadows fall back towards/behind the camera
-    const sunBehind = run([0, s, -s]); // patches behind the camera shade the view
-    const sunDown = run([0, s, s], 0);
-    expect(sunAhead.patchCount).toBeLessThan(all.patchCount);
-    expect(sunBehind.patchCount).toBeGreaterThan(sunAhead.patchCount);
-    expect(sunBehind.patchCount).toBeLessThanOrEqual(all.patchCount);
-    expect(sunDown.patchCount).toBeLessThanOrEqual(sunAhead.patchCount);
-    for (const d of [sunAhead, sunBehind, sunDown]) {
+    const diagUnit = Math.SQRT1_2;
+    const sunAheadCastingBehindCamera = run([0, diagUnit, diagUnit]);
+    const sunBehindShadingView = run([0, diagUnit, -diagUnit]);
+    const sunDown = run([0, diagUnit, diagUnit], 0);
+    expect(sunAheadCastingBehindCamera.patchCount).toBeLessThan(all.patchCount);
+    expect(sunBehindShadingView.patchCount).toBeGreaterThan(sunAheadCastingBehindCamera.patchCount);
+    expect(sunBehindShadingView.patchCount).toBeLessThanOrEqual(all.patchCount);
+    expect(sunDown.patchCount).toBeLessThanOrEqual(sunAheadCastingBehindCamera.patchCount);
+    for (const d of [sunAheadCastingBehindCamera, sunBehindShadingView, sunDown]) {
       expect(d.coverageHoles).toBe(0);
       expect(d.maxNeighborDelta).toBeLessThanOrEqual(1);
     }
@@ -235,9 +250,11 @@ describe('Meadow canopy bake & TerrainSystem', () => {
   it('bakes 64x64 7-mip meadowCanopy DataTexture cleanly', () => {
     const mips = bakeMeadowCanopyMips();
     expect(mips).toHaveLength(7);
-    expect(mips[0]!.width).toBe(64);
-    expect(mips[0]!.data.length).toBe(64 * 64 * 4);
-    expect(mips[6]!.width).toBe(1);
+    const baseMip = requireAt(mips, 0);
+    const coarsestMip = requireAt(mips, 6);
+    expect(baseMip.width).toBe(64);
+    expect(baseMip.data.length).toBe(64 * 64 * 4);
+    expect(coarsestMip.width).toBe(1);
 
     const tex = createMeadowCanopyTexture();
     expect(tex.wrapS).toBe(RepeatWrapping);
@@ -246,8 +263,9 @@ describe('Meadow canopy bake & TerrainSystem', () => {
     expect(tex.mipmaps).toHaveLength(7);
 
     let maxCover = 0;
-    for (let i = 0; i < mips[0]!.data.length; i += 4) {
-      if (mips[0]!.data[i]! > maxCover) maxCover = mips[0]!.data[i]!;
+    for (let i = 0; i < baseMip.data.length; i += 4) {
+      const cover = requireAt(baseMip.data, i);
+      if (cover > maxCover) maxCover = cover;
     }
     expect(maxCover).toBeGreaterThan(0);
     tex.dispose();
@@ -263,8 +281,8 @@ describe('Meadow canopy bake & TerrainSystem', () => {
       resolution: [513, 513],
     });
 
-    // Exact sample match at center (0, 0) -> grid index (256, 256)
-    const expectedCenter = heights[256 * 513 + 256]!;
+    const centerGridIndex = 256 * 513 + 256;
+    const expectedCenter = requireAt(heights, centerGridIndex);
     expect(sys.sampleHeightAt(0, 0)).toBeCloseTo(expectedCenter, 4);
 
     const camera = new PerspectiveCamera(55, 16 / 9, 0.1, 2500);
@@ -277,13 +295,13 @@ describe('Meadow canopy bake & TerrainSystem', () => {
     expect(selection.diagnostics.maxNeighborDelta).toBeLessThanOrEqual(1);
     expect(sys.getActivePatchCount()).toBe(selection.patches.length);
 
-    const firstMesh = sys.group.children[0]!;
+    const firstMesh = requireAt(sys.group.children, 0);
     expect(firstMesh.visible).toBe(true);
     expect(firstMesh.matrixAutoUpdate).toBe(false);
     expect(firstMesh.position.lengthSq()).toBe(0);
     expect(firstMesh.scale.x).toBe(1);
-    const params = firstMesh.userData.cdlodParams as Vector4;
-    const rect = firstMesh.userData.cdlodRect as Vector4;
+    const params = firstMesh.userData['cdlodParams'] as Vector4;
+    const rect = firstMesh.userData['cdlodRect'] as Vector4;
     expect(params.y).toBeGreaterThan(params.x);
     expect(rect.z).toBeGreaterThan(0);
 

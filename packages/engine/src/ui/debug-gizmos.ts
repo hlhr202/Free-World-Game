@@ -24,7 +24,7 @@ export interface DebugLineGizmo {
 
 export interface PhysicsDebugWireframeBuffer {
   vertices: Float32Array;
-  colors?: Float32Array;
+  colors?: Float32Array | undefined;
 }
 
 export interface PhysicsDebugWireframeProvider {
@@ -35,23 +35,46 @@ export interface PerfDiagnosticsSnapshot {
   fps: number;
   frameMs: number;
   drawCalls: number;
-  triangles?: number;
+  triangles?: number | undefined;
   activePatches: number;
   grassCount: number;
   treeCount: number;
   qualityTier: QualityTier;
 }
 
-export interface DebugGizmosOptions {
-  container: HTMLElement;
-  physics?: PhysicsDebugWireframeProvider | null;
+export interface DebugOverlayBaseElement {
+  className: string;
+  textContent: string | null;
+  readonly dataset: Record<string, string | undefined>;
+  readonly style: { display: string };
+  remove(): void;
+}
+
+export interface DebugOverlayElementLike<TSelf = unknown> extends DebugOverlayBaseElement {
+  append(...nodes: TSelf[]): void;
+}
+
+export interface DebugGizmosOptions<
+  TElement extends DebugOverlayElementLike<TElement> = HTMLElement,
+> {
+  container: TElement;
+  physics?: PhysicsDebugWireframeProvider | null | undefined;
+  createElement?: ((tag: 'div') => TElement) | undefined;
+}
+
+function createDomDivElement<TElement extends DebugOverlayElementLike<TElement>>(
+  tag: 'div',
+): TElement {
+  const domDiv: DebugOverlayBaseElement = document.createElement(tag);
+  return domDiv as TElement;
 }
 
 const MAX_TRACE_LINES = 256;
+const RAPIER_RGBA_STRIDE = 4;
 
-export class DebugGizmos {
+export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HTMLElement> {
   readonly group = new Group();
-  readonly perfOverlay: HTMLDivElement;
+  readonly perfOverlay: TElement;
 
   private combatVisible = false;
   private perfVisible = false;
@@ -79,7 +102,7 @@ export class DebugGizmos {
   private extraLines: readonly string[] = [];
   private disposed = false;
 
-  constructor(options: DebugGizmosOptions) {
+  constructor(options: DebugGizmosOptions<TElement>) {
     this.group.name = 'DebugGizmos';
     this.physics = options.physics ?? null;
 
@@ -132,8 +155,9 @@ export class DebugGizmos {
 
     this.group.add(this.combatGroup, this.physicsLines);
 
-    this.perfOverlay = document.createElement('div');
-    this.perfOverlay.dataset.testid = 'perf-debug-overlay';
+    const createDiv = options.createElement ?? createDomDivElement<TElement>;
+    this.perfOverlay = createDiv('div');
+    this.perfOverlay.dataset['testid'] = 'perf-debug-overlay';
     this.perfOverlay.className = `${shadcnSurface.hudPanel} pointer-events-none absolute top-3 left-3 z-[25] px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre text-foreground select-none`;
     this.perfOverlay.style.display = 'none';
     options.container.append(this.perfOverlay);
@@ -209,23 +233,26 @@ export class DebugGizmos {
     }
 
     for (let i = hitboxIdx; i < this.hitboxPool.length; i++) {
-      this.hitboxPool[i]!.visible = false;
+      const seg = this.hitboxPool[i];
+      if (seg) seg.visible = false;
     }
     for (let i = hurtboxIdx; i < this.hurtboxPool.length; i++) {
-      this.hurtboxPool[i]!.visible = false;
+      const seg = this.hurtboxPool[i];
+      if (seg) seg.visible = false;
     }
 
     const lineCount = Math.min(lines.length, MAX_TRACE_LINES);
     const arr = this.tracePosAttr.array as Float32Array;
     for (let i = 0; i < lineCount; i++) {
-      const l = lines[i]!;
+      const line = lines[i];
+      if (!line) continue;
       const o = i * 6;
-      arr[o] = l.from[0];
-      arr[o + 1] = l.from[1];
-      arr[o + 2] = l.from[2];
-      arr[o + 3] = l.to[0];
-      arr[o + 4] = l.to[1];
-      arr[o + 5] = l.to[2];
+      arr[o] = line.from[0];
+      arr[o + 1] = line.from[1];
+      arr[o + 2] = line.from[2];
+      arr[o + 3] = line.to[0];
+      arr[o + 4] = line.to[1];
+      arr[o + 5] = line.to[2];
     }
     this.tracePosAttr.needsUpdate = true;
     this.traceGeo.setDrawRange(0, lineCount * 2);
@@ -248,7 +275,6 @@ export class DebugGizmos {
     ].join('\n');
   }
 
-  /** Static diagnostic lines (GPU adapter, render resolution) appended below the perf counters. */
   setExtraLines(lines: readonly string[]): void {
     this.extraLines = lines;
   }
@@ -276,13 +302,13 @@ export class DebugGizmos {
     let colorValues: Float32Array;
     if (raw.colors && raw.colors.length >= colorLength) {
       colorValues = raw.colors.subarray(0, colorLength);
-    } else if (raw.colors && raw.colors.length >= vertCount * 4) {
-      // Rapier debugRender returns RGBA (4 floats per vertex); convert to RGB.
+    } else if (raw.colors && raw.colors.length >= vertCount * RAPIER_RGBA_STRIDE) {
       colorValues = new Float32Array(colorLength);
       for (let i = 0; i < vertCount; i++) {
-        colorValues[i * 3] = raw.colors[i * 4]!;
-        colorValues[i * 3 + 1] = raw.colors[i * 4 + 1]!;
-        colorValues[i * 3 + 2] = raw.colors[i * 4 + 2]!;
+        const rgbaOffset = i * RAPIER_RGBA_STRIDE;
+        colorValues[i * 3] = raw.colors[rgbaOffset] ?? 0;
+        colorValues[i * 3 + 1] = raw.colors[rgbaOffset + 1] ?? 0;
+        colorValues[i * 3 + 2] = raw.colors[rgbaOffset + 2] ?? 0;
       }
     } else {
       colorValues = new Float32Array(colorLength);

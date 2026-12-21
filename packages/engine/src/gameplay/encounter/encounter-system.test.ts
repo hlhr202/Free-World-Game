@@ -150,7 +150,6 @@ describe('EncounterSystem trigger, beacon & HUD state', () => {
     expect(emissive.g).toBeCloseTo(BEACON_RESTING_EMISSIVE[1], 5);
     expect(emissive.b).toBeCloseTo(BEACON_RESTING_EMISSIVE[2], 5);
 
-    // Outside trigger at player spawn (0, 0, -14)
     encounter.update({
       playerPosition: { x: 0, y: 0, z: -14 },
       enemyDefeatedObserved: false,
@@ -159,7 +158,6 @@ describe('EncounterSystem trigger, beacon & HUD state', () => {
     });
     expect(encounter.getPhase()).toBe('Pending');
 
-    // Enter trigger volume (0, 0, 0)
     const activeStep = encounter.update({
       playerPosition: { x: 0, y: 0, z: 0 },
       enemyDefeatedObserved: false,
@@ -170,7 +168,6 @@ describe('EncounterSystem trigger, beacon & HUD state', () => {
     expect(activeStep.encounterTriggeredThisFrame).toBe(true);
     expect(objectiveTextForPhase('Active')).toBe(ENCOUNTER_OBJECTIVE_ACTIVE_TEXT);
 
-    // Defeat enemy -> Completed & beacon turns gold
     const completeStep = encounter.update({
       playerPosition: { x: 0, y: 0, z: 0 },
       enemyDefeatedObserved: true,
@@ -184,7 +181,6 @@ describe('EncounterSystem trigger, beacon & HUD state', () => {
     expect(emissive.g).toBeCloseTo(BEACON_COMPLETED_EMISSIVE[1], 5);
     expect(emissive.b).toBeCloseTo(BEACON_COMPLETED_EMISSIVE[2], 5);
 
-    // Reset -> Pending & beacon restores cyan
     encounter.update({
       playerPosition: { x: 0, y: 0, z: -14 },
       enemyDefeatedObserved: false,

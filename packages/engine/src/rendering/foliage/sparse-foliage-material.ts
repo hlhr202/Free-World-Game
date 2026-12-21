@@ -65,7 +65,8 @@ export function buildSparsePrototypeVariants(
   return scenes.map((scene, idx) => {
     const src = extractFirstMeshGeometry(scene);
     const geometry = src ? src.clone() : new Mesh().geometry;
-    const midSrc = midScenes?.[idx] ? extractFirstMeshGeometry(midScenes[idx]!) : null;
+    const midScene = midScenes?.[idx];
+    const midSrc = midScene ? extractFirstMeshGeometry(midScene) : null;
     const midGeometry = midSrc ? midSrc.clone() : null;
     geometry.computeBoundingBox();
     box.copy(
@@ -89,6 +90,16 @@ export function buildSparsePrototypeVariants(
     };
   });
 }
+
+type NodeBuilderWithPrevious = NodeBuilder & {
+  needsPreviousData?: () => boolean;
+};
+
+function builderNeedsPreviousData(builder: NodeBuilder): boolean {
+  return Boolean((builder as NodeBuilderWithPrevious).needsPreviousData?.());
+}
+
+const SECONDARY_STEM_HANDOFF_RANGE_M = [35.5, 44.0] as const;
 
 const {
   Fn,
@@ -130,7 +141,7 @@ export class SparseFoliageNodeMaterial extends MeshStandardNodeMaterial {
 
   override setupPosition(builder: NodeBuilder): Node {
     const pos = super.setupPosition(builder);
-    if ((builder as NodeBuilder & { needsPreviousData?: () => boolean }).needsPreviousData?.()) {
+    if (builderNeedsPreviousData(builder)) {
       if (this.previousWorldPositionNode) positionPrevious.assign(this.previousWorldPositionNode);
       else if (this.staticWorldPrevious) positionPrevious.assign(pos);
       else if (this.currDisplacementNode && this.prevDisplacementNode)
@@ -143,53 +154,48 @@ export class SparseFoliageNodeMaterial extends MeshStandardNodeMaterial {
   }
 
   override setupLightingModel() {
-    const model = super.setupLightingModel() as unknown as {
-      direct: (
-        input: {
-          lightDirection: Node<'vec3'>;
-          lightColor: Node<'vec3'>;
-          reflectedLight: { directDiffuse: Node<'vec3'>; directSpecular: Node<'vec3'> };
-        },
-        b: unknown,
-      ) => void;
-    };
+    const model = super.setupLightingModel();
     if (this.transmissionStrength <= 0) {
-      return model as unknown as ReturnType<MeshStandardNodeMaterial['setupLightingModel']>;
+      return model;
     }
     const origDirect = model.direct.bind(model);
     const transStrength = this.transmissionStrength;
     const hNode = this.bladeHeightNode ?? float(0.6);
     model.direct = (input, b) => {
       origDirect(input, b);
-      const nDotL = tsl.normalView.dot(input.lightDirection);
+      const lightDirection = input.lightDirection as Node<'vec3'>;
+      const lightColor = input.lightColor as Node<'vec3'>;
+      const directDiffuse = input.reflectedLight.directDiffuse as Node<'vec3'>;
+      const directSpecular = input.reflectedLight.directSpecular as Node<'vec3'>;
+      const nDotL = tsl.normalView.dot(lightDirection);
       const wrapBack = clamp(nDotL.negate().add(0.3), 0.0, 1.0);
       const viewDir = tsl.positionViewDirection.negate();
-      const viewAlign = viewDir.dot(input.lightDirection).saturate();
+      const viewAlign = viewDir.dot(lightDirection).saturate();
       const scatter = wrapBack.mul(0.38).add(tsl.pow(viewAlign, 2.8).mul(0.88)).mul(hNode);
       const lum = dot(tsl.diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
       const transTint = mix(vec3(lum), tsl.diffuseColor.rgb, 0.9).mul(vec3(1.22, 1.03, 0.52));
       const rawTrans = transTint
         .mul(transStrength / Math.PI)
         .mul(scatter)
-        .mul(input.lightColor);
+        .mul(lightColor);
       const tLum = dot(rawTrans, vec3(0.2126, 0.7152, 0.0722));
-      input.reflectedLight.directDiffuse.addAssign(rawTrans.div(float(1.0).add(tLum.mul(0.4))));
+      directDiffuse.addAssign(rawTrans.div(float(1.0).add(tLum.mul(0.4))));
 
       const fresnel = tsl.pow(float(1.0).sub(tsl.normalView.dot(viewDir).abs().saturate()), 2.5);
-      const halfVec = input.lightDirection.add(viewDir).normalize();
+      const halfVec = lightDirection.add(viewDir).normalize();
       const frontSpec = tsl
         .pow(max(0.0, tsl.normalView.dot(halfVec)), 24.0)
         .mul(max(0.0, nDotL))
         .mul(0.36);
       const backRim = fresnel.mul(tsl.pow(viewAlign, 4.2)).mul(0.68);
-      const rawSheen = input.lightColor
+      const rawSheen = lightColor
         .mul(vec3(1.24, 0.92, 0.36))
         .mul(frontSpec.add(backRim))
         .mul(hNode);
       const sLum = dot(rawSheen, vec3(0.2126, 0.7152, 0.0722));
-      input.reflectedLight.directSpecular.addAssign(rawSheen.div(float(1.0).add(sLum.mul(0.36))));
+      directSpecular.addAssign(rawSheen.div(float(1.0).add(sLum.mul(0.36))));
     };
-    return model as unknown as ReturnType<MeshStandardNodeMaterial['setupLightingModel']>;
+    return model;
   }
 }
 
@@ -295,21 +301,22 @@ export function createWildflowerClusterMaterial(
     const meta = attribute('aFlowerMeta', 'vec4');
     const [wx, wy, wz, yaw] = [d0.x, d0.y, d0.z, d0.w];
     const [sXZ, sY, palette, seedPhase] = [d1.x, d1.y, d1.z, d1.w];
-    // In LOD 1 (19..44m), smoothly tuck secondary companion stems (slots 1 & 3, meta.z >= 1.5) down to 0 before 44m handoff to 2-stem LOD 2
-    let stemFade: Node<'float'> = float(1.0);
+    let secondaryStemFade: Node<'float'> = float(1.0);
     if (ringTag === 1 && uFocusTrack) {
       const fXZ = writeVaryings ? uFocusTrack.xy : uFocusTrack.zw;
       const fDist = tsl.length(vec2(wx, wz).sub(fXZ));
-      stemFade = select(
+      secondaryStemFade = select(
         meta.z.greaterThanEqual(1.5),
-        float(1.0).sub(smoothstep(35.5, 44.0, fDist)),
+        float(1.0).sub(
+          smoothstep(SECONDARY_STEM_HANDOFF_RANGE_M[0], SECONDARY_STEM_HANDOFF_RANGE_M[1], fDist),
+        ),
         float(1.0),
       );
     }
     const [cy, sy] = [cos(yaw), sin(yaw)];
-    const lx = srcPos.x.mul(sXZ).mul(stemFade);
-    const ly = srcPos.y.mul(sY).mul(stemFade);
-    const lz = srcPos.z.mul(sXZ).mul(stemFade);
+    const lx = srcPos.x.mul(sXZ).mul(secondaryStemFade);
+    const ly = srcPos.y.mul(sY).mul(secondaryStemFade);
+    const lz = srcPos.z.mul(sXZ).mul(secondaryStemFade);
     const rx = lx.mul(cy).add(lz.mul(sy));
     const rz = lz.mul(cy).sub(lx.mul(sy));
     const phase = wx.mul(uWind.x).add(wz.mul(uWind.y)).mul(0.48).add(seedPhase).add(meta.y);
@@ -319,7 +326,7 @@ export function createWildflowerClusterMaterial(
       .mul(0.36)
       .mul(gust)
       .mul(meta.x)
-      .mul(stemFade);
+      .mul(secondaryStemFade);
     if (writeVaryings) {
       vUv.assign(uv());
       vPal.assign(tsl.fract(palette.add(tsl.fract(meta.z).mul(0.08))));
@@ -352,10 +359,9 @@ export function createWildflowerClusterMaterial(
 
   const alb = texture(albedoTex, vUv);
   const nr = texture(normRoughTex, vUv);
-  // Isolate flower petals (R >= G, upper crown) from green stem/leaf texels (G > max(R,B))
   const greenExcess = alb.g.sub(max(alb.r, alb.b));
-  const petalByTex = float(1.0).sub(smoothstep(-0.015, 0.065, greenExcess));
-  const petalMask = petalByTex.mul(smoothstep(0.42, 0.62, vHgt));
+  const nonGreenPetalTexelMask = float(1.0).sub(smoothstep(-0.015, 0.065, greenExcess));
+  const petalCrownMask = nonGreenPetalTexelMask.mul(smoothstep(0.42, 0.62, vHgt));
 
   const leafLum = dot(alb.rgb, vec3(0.2126, 0.7152, 0.0722));
   const stemLeafCol = mix(vec3(leafLum), alb.rgb, 0.9)
@@ -384,21 +390,20 @@ export function createWildflowerClusterMaterial(
     select(vPal.lessThan(0.56), palIvory, select(vPal.lessThan(0.8), palViolet, palCoral)),
   ).mul(vTint);
 
-  const finalRgb = mix(stemLeafCol, blossomCol, petalMask);
-  const worldN = normalize(mix(vWN, vec3(0, 1, 0), petalMask.mul(0.42)));
+  const finalRgb = mix(stemLeafCol, blossomCol, petalCrownMask);
+  const worldN = normalize(mix(vWN, vec3(0, 1, 0), petalCrownMask.mul(0.42)));
   const viewN = transformNormalByViewMatrix(worldN, tsl.cameraViewMatrix);
-  // Derivative mip-coverage boost + Kaplanyan normal-variance specular AA prevents sub-pixel petal shimmer under TRAA jitter
   const uvFw = max(tsl.fwidth(vUv.x), tsl.fwidth(vUv.y));
-  const mipAlpha = alb.a.mul(float(1.0).add(clamp(uvFw.mul(10.0), 0.0, 0.72)));
+  const derivativeBoostedMipAlpha = alb.a.mul(float(1.0).add(clamp(uvFw.mul(10.0), 0.0, 0.72)));
   const [nDx, nDy] = [tsl.dFdx(viewN), tsl.dFdy(viewN)];
-  const nVar = tsl.min(float(0.28), dot(nDx, nDx).add(dot(nDy, nDy))).mul(0.85);
-  const baseRough = mix(clamp(nr.a, 0.48, 0.9), float(0.44), petalMask);
+  const normalVarianceAa = tsl.min(float(0.28), dot(nDx, nDx).add(dot(nDy, nDy))).mul(0.85);
+  const baseRough = mix(clamp(nr.a, 0.48, 0.9), float(0.44), petalCrownMask);
   mat.colorNode = vec4(finalRgb, alb.a);
   mat.normalNode = viewN;
-  mat.roughnessNode = sqrt(clamp(baseRough.mul(baseRough).add(nVar), 0.28, 0.96));
+  mat.roughnessNode = sqrt(clamp(baseRough.mul(baseRough).add(normalVarianceAa), 0.28, 0.96));
   mat.aoNode = mix(float(0.52), float(1.0), smoothstep(0.05, 0.55, vHgt));
-  mat.maskNode = mipAlpha.greaterThanEqual(0.28);
+  mat.maskNode = derivativeBoostedMipAlpha.greaterThanEqual(0.28);
   mat.transmissionStrength = 0.58;
-  mat.bladeHeightNode = mix(vHgt.mul(0.55), float(1.0), petalMask);
+  mat.bladeHeightNode = mix(vHgt.mul(0.55), float(1.0), petalCrownMask);
   return mat;
 }

@@ -23,7 +23,7 @@ export interface UnifiedAssetCardItem {
   folder: Exclude<AssetFolderKey, 'all'>;
   folderLabel: string;
   copyPath: string;
-  registeredPrefabId?: string;
+  registeredPrefabId?: string | undefined;
   payload: StudioDragAssetPayload;
 }
 

@@ -372,7 +372,7 @@ export class CloudShadowCompute {
       const sampled = this.samplerNode.sample(localUV).r;
       return mix(float(1.0), sampled, this.uSampleActive);
     });
-    return sampleFn(worldPosNode) as unknown as NF;
+    return sampleFn(worldPosNode);
   }
 
   update(
@@ -478,7 +478,7 @@ export class CloudShadowCompute {
     this.framesSinceDispatch += 1;
     if (forceDispatch || this.framesSinceDispatch >= shadowPolicy.updateIntervalFrames) {
       const groups = Math.ceil(targetRes / 8);
-      renderer.compute(this.computeNode, [groups, groups, 1]);
+      void renderer.compute(this.computeNode, [groups, groups, 1]);
       this.framesSinceDispatch = 0;
       this.hasDispatched = true;
       this.lastTransitionSerial = weather.transitionSerial;

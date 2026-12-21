@@ -34,6 +34,7 @@ import {
   CLOUD_MAX_DISTANCE_M,
   CLOUD_PLANET_RADIUS_M,
   CloudTextures,
+  unwrapCloudSampleableTextureNode,
   type CloudRaymarchUniforms,
   type CloudTextureSet,
 } from './cloud-textures';
@@ -50,9 +51,9 @@ import {
 } from './cloud-weather';
 
 export interface CloudSystemOptions {
-  assets?: AssetRegistry;
-  catalog?: EnvironmentCatalog;
-  initialProfileName?: string;
+  assets?: AssetRegistry | undefined;
+  catalog?: EnvironmentCatalog | undefined;
+  initialProfileName?: string | undefined;
 }
 
 const DEFAULT_SUN_DIRECTION = new Vector3(0.534, 0.802, 0.267).normalize();
@@ -63,8 +64,8 @@ class CloudCompositeNode extends Node {
   constructor(
     private readonly raymarcher: CloudRaymarcher,
     private readonly colorNode: Node<'vec4'>,
-    private readonly depthNode: Node<'float'>,
-    private readonly velocityNode: Node<'vec2'> | null,
+    private readonly depthNode: TextureNode | Node<'float'>,
+    private readonly velocityNode: TextureNode | Node<'vec2'> | null,
   ) {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
@@ -81,13 +82,13 @@ class CloudCompositeNode extends Node {
     this.depthNode.build(builder);
     if (this.velocityNode) this.velocityNode.build(builder);
     const sharedCtx = (
-      builder as unknown as { getSharedContext: () => Record<string, unknown> }
+      builder as NodeBuilder & { getSharedContext: () => Record<string, unknown> }
     ).getSharedContext();
     this.raymarcher.bindSceneInputs(this.depthNode, this.velocityNode, sharedCtx);
 
-    const resolvedColorTex = texture<'vec4'>(this.raymarcher.resolvedTarget.textures[0]!);
-    const resolvedMetaTex = texture<'vec4'>(this.raymarcher.resolvedTarget.textures[1]!);
-    const depthTex = this.depthNode as unknown as TextureNode<'vec4'>;
+    const resolvedColorTex = texture<'vec4'>(this.raymarcher.resolvedTarget.textures[0]);
+    const resolvedMetaTex = texture<'vec4'>(this.raymarcher.resolvedTarget.textures[1]);
+    const depthTex = unwrapCloudSampleableTextureNode(this.depthNode);
     const u = this.raymarcher.uniforms;
     const compositeFn = Fn(([sceneCol]: [Node<'vec4'>]): Node<'vec4'> => {
       const sUv = screenUV;
@@ -114,7 +115,7 @@ class CloudCompositeNode extends Node {
       });
       return outCol;
     });
-    return compositeFn(this.colorNode) as unknown as Node<'vec4'>;
+    return compositeFn(this.colorNode);
   }
 }
 
@@ -219,13 +220,12 @@ function syncCloudRaymarchUniforms(
   const idx16 = cloudTemporalJitterIndex(opts.frameCounter);
   const [jx, jy] = cloudTemporalJitter(idx16);
   const [bnX, bnY] = cloudBlueNoiseFrameOffset(idx16);
-  // Always raymarch 100% of cloud texels every frame; 8-phase sparse checkerboard caused 3x3 neighborhood holes & pixelated edge blinking
-  const sparse = false;
+  const fullDensityRaymarchFlag = 0.0;
   const maxW = cp.temporalReprojection ? (opts.quality.tier === 'high' ? 0.9 : 0.86) : 0.0;
   u.temporalParams.value.set(
     opts.historyValid ? 1.0 : 0.0,
     maxW,
-    sparse ? 1.0 : 0.0,
+    fullDensityRaymarchFlag,
     opts.renderScale,
   );
   u.temporalJitter.value.set(jx, jy, idx16, cloudSparsePhase(idx16));
@@ -260,7 +260,7 @@ export class CloudSystem {
     const initialProfile =
       this.catalog.clouds[initialName] ??
       this.catalog.clouds.fair ??
-      DEFAULT_ENVIRONMENT_CATALOG.clouds.fair!;
+      DEFAULT_ENVIRONMENT_CATALOG.clouds.fair;
 
     this.textures = new CloudTextures();
     this.weather = new CloudWeatherController(initialName, initialProfile);
@@ -357,15 +357,16 @@ export class CloudSystem {
 
   createCloudCompositeNode(
     colorNode: Node<'vec4'>,
-    depthNode: Node<'float'>,
-    velocityNode?: Node<'vec2'> | null,
+    depthNode: TextureNode | Node<'float'>,
+    velocityNode?: TextureNode | Node<'vec2'> | null,
   ): Node<'vec4'> {
-    return new CloudCompositeNode(
+    const compositeNode = new CloudCompositeNode(
       this.raymarcher,
       colorNode,
       depthNode,
       velocityNode ?? null,
-    ) as unknown as Node<'vec4'>;
+    );
+    return compositeNode as CloudCompositeNode & Node<'vec4'>;
   }
 
   getLightingSummary(): CloudLightingSummarySnapshot {

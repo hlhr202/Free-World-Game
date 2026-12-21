@@ -57,7 +57,6 @@ export const TOUCH_SKILL_META: Record<number, TouchSkillMeta> = {
 
 export const TOUCH_TIER_SHORT: Record<string, string> = { low: '低', balanced: '中', high: '高' };
 
-// Genshin Impact / Wuthering Waves ergonomic right-thumb fan arc.
 export const TOUCH_BUTTONS: readonly TouchButtonSpec[] = [
   {
     id: 'attack',
@@ -280,12 +279,12 @@ export function buildTouchPanelDom(opts: {
   const root = div(
     'absolute inset-0 z-[15] touch-none overflow-hidden select-none [-webkit-touch-callout:none] [-webkit-user-select:none]',
   );
-  root.dataset.testid = 'touch-controls';
+  root.dataset['testid'] = 'touch-controls';
 
   const stickBase = div(
     'pointer-events-none absolute flex items-center justify-center rounded-full border border-white/28 bg-neutral-950/28 opacity-55 shadow-[inset_0_0_18px_rgba(255,248,220,0.08)] backdrop-blur-[2px] transition-opacity duration-150',
   );
-  stickBase.dataset.testid = 'touch-joystick';
+  stickBase.dataset['testid'] = 'touch-joystick';
   Object.assign(stickBase.style, {
     width: `${opts.stickRingSize}px`,
     height: `${opts.stickRingSize}px`,
@@ -300,7 +299,7 @@ export function buildTouchPanelDom(opts: {
   const buttons = new Map<TouchButtonId, TouchButtonParts>();
   for (const spec of TOUCH_BUTTONS) {
     const btn = div(TOUCH_BTN_BASE);
-    btn.dataset.testid = `touch-btn-${spec.id}`;
+    btn.dataset['testid'] = `touch-btn-${spec.id}`;
     Object.assign(btn.style, {
       width: `${spec.size}px`,
       height: `${spec.size}px`,
@@ -334,11 +333,11 @@ export function buildTouchPanelDom(opts: {
   const weaponBar = div(
     'absolute top-2.5 flex items-center gap-0.5 rounded-full border border-white/20 bg-neutral-950/55 p-1 shadow-lg backdrop-blur-md',
   );
-  weaponBar.dataset.testid = 'touch-weapon-bar';
+  weaponBar.dataset['testid'] = 'touch-weapon-bar';
   weaponBar.style.right = TOUCH_SAFE_R;
   for (const w of TOUCH_WEAPONS) {
     const pill = div(`${TOUCH_PILL_BASE} ${TOUCH_PILL_OFF}`, w.short);
-    pill.dataset.slot = String(w.slot);
+    pill.dataset['slot'] = String(w.slot);
     bindTap(pill, () => opts.onTapCode(`Digit${w.slot}`));
     pills.set(w.slot, pill);
     weaponBar.append(pill);
@@ -346,10 +345,10 @@ export function buildTouchPanelDom(opts: {
   root.append(weaponBar);
 
   const utilBar = div('absolute top-24 flex items-center gap-1.5');
-  utilBar.dataset.testid = 'touch-utility-bar';
+  utilBar.dataset['testid'] = 'touch-utility-bar';
   utilBar.style.left = TOUCH_SAFE_L;
   const qualityBtn = div(TOUCH_UTIL_PILL, '画质·中');
-  qualityBtn.dataset.testid = 'touch-util-quality';
+  qualityBtn.dataset['testid'] = 'touch-util-quality';
   bindTap(qualityBtn, () => opts.onTapCode('F9'));
   utilBar.append(qualityBtn);
   for (const [lbl, code] of [
@@ -371,7 +370,7 @@ export function buildTouchPanelDom(opts: {
   const rotateOverlay = div(
     'fixed inset-0 z-[65] hidden flex-col items-center justify-center gap-3 bg-neutral-950/94 px-6 text-center text-white backdrop-blur-md',
   );
-  rotateOverlay.dataset.testid = 'touch-rotate-overlay';
+  rotateOverlay.dataset['testid'] = 'touch-rotate-overlay';
   const iconWrap = div(
     'flex size-16 items-center justify-center rounded-2xl border border-amber-200/30 bg-amber-100/10 text-amber-200',
   );

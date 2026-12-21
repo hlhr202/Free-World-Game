@@ -6,7 +6,7 @@ import {
   RepeatWrapping,
   RGBAFormat,
   SRGBColorSpace,
-  Texture,
+  type Texture,
   TextureLoader,
   UnsignedByteType,
   type ColorSpace,
@@ -16,6 +16,16 @@ import {
 } from 'three/webgpu';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+
+export interface GltfLoadedAsset {
+  readonly scene: Object3D;
+  readonly scenes?: readonly Object3D[] | undefined;
+  readonly animations: readonly GLTF['animations'][number][];
+}
+
+export interface GltfAssetLoader {
+  loadGltf(url: string): Promise<GltfLoadedAsset>;
+}
 
 export interface AssetLoadProgress {
   loadedBytes: number;
@@ -94,6 +104,11 @@ export function unpackCloudAtlasRGBA8(
   return { data: volume, width: tileSize, height: tileSize, depth };
 }
 
+function releaseCanvasBackingStore(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 function extractRGBA8Pixels(source: CloudAtlasSource): {
   pixels: Uint8Array | Uint8ClampedArray;
   width: number;
@@ -119,9 +134,7 @@ function extractRGBA8Pixels(source: CloudAtlasSource): {
     const imageData = ctx.getImageData(0, 0, width, height);
     return { pixels: imageData.data, width, height };
   } finally {
-    // Release backing 2D canvas IOSurface immediately to keep WebKit.GPU peak memory low.
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvasBackingStore(canvas);
   }
 }
 
@@ -165,7 +178,7 @@ function disposeObjectSubtree(root: Object3D): void {
   });
 }
 
-export class AssetRegistry {
+export class AssetRegistry implements GltfAssetLoader {
   private readonly loadingManager: LoadingManager;
   private readonly ktx2Loader: KTX2Loader;
   private readonly gltfLoader: GLTFLoader;

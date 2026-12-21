@@ -6,6 +6,10 @@ import { COLLISION_GROUPS, PhysicsWorld } from './physics-world';
 import { ProjectileManager } from '../gameplay/weapons/projectiles';
 import type { PhysicsQueryAdapter } from '../gameplay/weapons/weapon-types';
 
+function evaluateAnalyticSlopeHeight(x: number, z: number): number {
+  return 0.37 * x - 0.83 * z + 5.0;
+}
+
 describe('physics-world challenger probes', () => {
   const worlds: PhysicsWorld[] = [];
 
@@ -26,12 +30,11 @@ describe('physics-world challenger probes', () => {
     const ex = 80;
     const ez = 48;
     const h = new Float32Array(sx * sz);
-    const fn = (x: number, z: number) => 0.37 * x - 0.83 * z + 5.0;
     for (let z = 0; z < sz; z++) {
       const wz = -ez / 2 + (ez * z) / (sz - 1);
       for (let x = 0; x < sx; x++) {
         const wx = -ex / 2 + (ex * x) / (sx - 1);
-        h[z * sx + x] = fn(wx, wz);
+        h[z * sx + x] = evaluateAnalyticSlopeHeight(wx, wz);
       }
     }
     pw.setTerrainHeightfield(h, sx, sz, ex, ez);
@@ -45,11 +48,11 @@ describe('physics-world challenger probes', () => {
       [-15.1, 15.1],
     ] as const) {
       const hit = pw.castRay([x, 200, z], [0, -1, 0], 400, COLLISION_GROUPS.TERRAIN);
-      expect(hit).not.toBeNull();
-      expect(hit!.point.y).toBeCloseTo(fn(x, z), 2);
+      if (!hit) throw new Error('Expected analytic terrain ray hit');
+      expect(hit.point.y).toBeCloseTo(evaluateAnalyticSlopeHeight(x, z), 2);
     }
 
-    const recipe = DEFAULT_TERRAIN_RECIPE_CATALOG.recipes['showcase/cdlod']!;
+    const recipe = DEFAULT_TERRAIN_RECIPE_CATALOG.recipes['showcase/cdlod'];
     const payload = buildTerrainWorkerPayload({ requestId: 1, recipe });
     const ts = new TerrainSystem();
     ts.applyWorkerResponse(payload);
@@ -68,8 +71,8 @@ describe('physics-world challenger probes', () => {
       [-380.6, 175.2],
     ] as const) {
       const hit = pw.castRay([x, 600, z], [0, -1, 0], 1200, COLLISION_GROUPS.TERRAIN);
-      expect(hit).not.toBeNull();
-      expect(Math.abs(hit!.point.y - ts.sampleHeightAt(x, z))).toBeLessThan(0.15);
+      if (!hit) throw new Error('Expected 513x513 terrain ray hit');
+      expect(Math.abs(hit.point.y - ts.sampleHeightAt(x, z))).toBeLessThan(0.15);
     }
     ts.dispose();
   });
@@ -254,7 +257,8 @@ describe('physics-world challenger probes', () => {
     ];
     for (let f = 0; f < 60; f++) {
       const prev = pw.getActiveTreeColliderCount();
-      pw.syncTreeTrunkPool(locations[Math.floor(f / 3) % locations.length]!, trees, total);
+      const loc = locations[Math.floor(f / 3) % locations.length] ?? { x: 0, y: 0, z: 0 };
+      pw.syncTreeTrunkPool(loc, trees, total);
       const cur = pw.getActiveTreeColliderCount();
       expect(cur).toBeLessThanOrEqual(64);
       expect(Math.abs(cur - prev)).toBeLessThanOrEqual(8);

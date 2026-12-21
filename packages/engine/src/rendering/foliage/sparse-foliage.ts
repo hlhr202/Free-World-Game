@@ -3,7 +3,7 @@ import {
   Group,
   InstancedMesh,
   Matrix4,
-  MeshStandardNodeMaterial,
+  type MeshStandardNodeMaterial,
   NoColorSpace,
   Quaternion,
   Sphere,
@@ -16,9 +16,8 @@ import {
 } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import type { AssetRegistry } from '../../core/asset-registry';
-import { DEFAULT_VEGETATION_CATALOG } from '@free-world/shared';
+import { DEFAULT_VEGETATION_CATALOG, type VegetationProfile } from '@free-world/shared';
 import type { TerrainWorkerSuccess } from '../../workers/terrain.worker';
-import type { VegetationProfile } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
 import type { GrassTerrainInput } from './grass-compute';
 import type { CloudShadowNodeInput } from './grass-material';
@@ -54,8 +53,7 @@ const FOLIAGE_FAR_DIST_SQ = 96 * 96;
 const REBIN_MOVE_SQ = 2.5 * 2.5;
 const REBIN_COS_THRESH = 0.994;
 
-// Height & spread multipliers so shrubs, ferns, and seed plumes stand visibly above ~52cm 3D grass
-const SPECIES_SCALE_BOOST: Readonly<Record<number, readonly [number, number]>> = {
+const ABOVE_GRASS_SPECIES_SCALE_BOOST: Readonly<Record<number, readonly [number, number]>> = {
   0: [1.28, 1.42],
   1: [1.34, 1.38],
   2: [1.48, 1.66],
@@ -138,8 +136,7 @@ export class SparseFoliageSystem {
     if (this.disposed || this.loaded) return;
     const artifacts = DEFAULT_VEGETATION_CATALOG.familyArtifacts;
 
-    for (let sIdx = 0; sIdx < SPARSE_SPECIES_ORDER.length; sIdx++) {
-      const familyId = SPARSE_SPECIES_ORDER[sIdx]!;
+    for (const [sIdx, familyId] of SPARSE_SPECIES_ORDER.entries()) {
       const art = artifacts[familyId];
       if (!art) continue;
       const base = `/assets/environment/vegetation/families/${familyId}/${art.fingerprint}`;
@@ -240,20 +237,20 @@ export class SparseFoliageSystem {
     }
   }
 
-  private extractRockMetadataOnly(data: Float32Array, count: number): void {
+  private extractRockMetadataOnly(placements: Float32Array, count: number): void {
     this.rockMetadata.length = 0;
     for (let i = 0; i < count; i++) {
       const o = i * SPARSE_STRIDE;
-      if (Math.round(data[o + 6]!) !== 4) continue;
-      const [sXZ, sY] = [data[o + 4]!, data[o + 5]!];
-      const vr = Math.min(VARIANT_COUNT - 1, Math.max(0, Math.round(data[o + 7]!)));
+      if (Math.round(placements[o + 6] ?? -1) !== 4) continue;
+      const [sXZ, sY] = [placements[o + 4] ?? 1, placements[o + 5] ?? 1];
+      const vr = Math.min(VARIANT_COUNT - 1, Math.max(0, Math.round(placements[o + 7] ?? 0)));
       this.rockMetadata.push(
         makeRockMeta(
           i,
-          data[o]!,
-          data[o + 1]!,
-          data[o + 2]!,
-          data[o + 3]!,
+          placements[o] ?? 0,
+          placements[o + 1] ?? 0,
+          placements[o + 2] ?? 0,
+          placements[o + 3] ?? 0,
           sXZ,
           sY,
           vr,
@@ -266,7 +263,7 @@ export class SparseFoliageSystem {
     this.rockCount = this.rockMetadata.length;
   }
 
-  private rebuildInstances(data: Float32Array, count: number): void {
+  private rebuildInstances(placements: Float32Array, count: number): void {
     this.rockMetadata.length = 0;
     this.foliageCount = 0;
     this.rockCount = 0;
@@ -277,9 +274,11 @@ export class SparseFoliageSystem {
     );
     for (let i = 0; i < count; i++) {
       const o = i * SPARSE_STRIDE;
-      const sp = Math.round(data[o + 6]!);
-      const vr = Math.min(VARIANT_COUNT - 1, Math.max(0, Math.round(data[o + 7]!)));
-      if (sp >= 0 && sp < SPARSE_SPECIES_ORDER.length) buckets[sp * VARIANT_COUNT + vr]!.push(i);
+      const sp = Math.round(placements[o + 6] ?? -1);
+      const vr = Math.min(VARIANT_COUNT - 1, Math.max(0, Math.round(placements[o + 7] ?? 0)));
+      if (sp >= 0 && sp < SPARSE_SPECIES_ORDER.length) {
+        buckets[sp * VARIANT_COUNT + vr]?.push(i);
+      }
     }
 
     const [mat4, pos, quat, scale, up] = [
@@ -292,9 +291,8 @@ export class SparseFoliageSystem {
 
     for (const fam of this.families) {
       const sp = fam.speciesIndex;
-      const boost = SPECIES_SCALE_BOOST[sp] ?? [1.0, 1.0];
-      for (let vr = 0; vr < fam.variants.length; vr++) {
-        const variant = fam.variants[vr]!;
+      const boost = ABOVE_GRASS_SPECIES_SCALE_BOOST[sp] ?? [1.0, 1.0];
+      for (const [vr, variant] of fam.variants.entries()) {
         for (const old of [variant.instancedMesh, variant.farInstancedMesh]) {
           if (old) {
             this.group.remove(old);
@@ -306,14 +304,19 @@ export class SparseFoliageSystem {
         variant.matrices.length = 0;
         variant.positions.length = 0;
 
-        const indices = buckets[sp * VARIANT_COUNT + vr]!;
-        if (indices.length === 0) continue;
+        const indices = buckets[sp * VARIANT_COUNT + vr];
+        if (!indices || indices.length === 0) continue;
 
-        for (let k = 0; k < indices.length; k++) {
-          const o = indices[k]! * SPARSE_STRIDE;
-          const [x, y, z, yaw] = [data[o]!, data[o + 1]!, data[o + 2]!, data[o + 3]!];
-          const sXZ = data[o + 4]! * boost[0];
-          const sY = data[o + 5]! * boost[1];
+        for (const placementIdx of indices) {
+          const o = placementIdx * SPARSE_STRIDE;
+          const [x, y, z, yaw] = [
+            placements[o] ?? 0,
+            placements[o + 1] ?? 0,
+            placements[o + 2] ?? 0,
+            placements[o + 3] ?? 0,
+          ];
+          const sXZ = (placements[o + 4] ?? 1) * boost[0];
+          const sY = (placements[o + 5] ?? 1) * boost[1];
           pos.set(x, y, z);
           quat.setFromAxisAngle(up, yaw);
           scale.set(sXZ, sY, sXZ);
@@ -328,7 +331,7 @@ export class SparseFoliageSystem {
               variant.baseHalfExtents[2] * sXZ,
             ];
             this.rockMetadata.push(
-              makeRockMeta(indices[k]!, x, y, z, yaw, sXZ, sY, vr, hx, hy, hz),
+              makeRockMeta(placementIdx, x, y, z, yaw, sXZ, sY, vr, hx, hy, hz),
             );
             this.rockCount++;
           } else {
@@ -384,12 +387,14 @@ export class SparseFoliageSystem {
         let [nearCnt, farCnt] = [0, 0];
 
         for (let i = 0; i < limit; i++) {
-          const p = v.positions[i]!;
+          const p = v.positions[i];
+          const matrix = v.matrices[i];
+          if (!p || !matrix) continue;
           const dSq = p.distanceToSquared(camPos);
           if (dSq > farSq) continue;
-          if (fam.isRock && dSq <= nearSq) {
-            // Keep all rocks within 64m active so close off-screen rocks still cast sun shadows
-            v.instancedMesh.setMatrixAt(nearCnt++, v.matrices[i]!);
+          const keepOffscreenRockShadowCaster = fam.isRock && dSq <= nearSq;
+          if (keepOffscreenRockShadowCaster) {
+            v.instancedMesh.setMatrixAt(nearCnt++, matrix);
             continue;
           }
           if (camera) {
@@ -397,8 +402,8 @@ export class SparseFoliageSystem {
             this.testSphere.radius = guardR;
             if (!this.frustum.intersectsSphere(this.testSphere)) continue;
           }
-          if (dSq <= nearSq) v.instancedMesh.setMatrixAt(nearCnt++, v.matrices[i]!);
-          else v.farInstancedMesh.setMatrixAt(farCnt++, v.matrices[i]!);
+          if (dSq <= nearSq) v.instancedMesh.setMatrixAt(nearCnt++, matrix);
+          else v.farInstancedMesh.setMatrixAt(farCnt++, matrix);
         }
 
         v.instancedMesh.count = nearCnt;

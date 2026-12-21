@@ -119,7 +119,8 @@ function VariantIcon({ variant }: { variant: StudioToastVariant | undefined }) {
       return <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-sky-400" />;
     case 'info':
       return <Info className="mt-0.5 size-3.5 shrink-0 text-sky-400" />;
-    default:
+    case 'default':
+    case undefined:
       return null;
   }
 }
@@ -153,12 +154,12 @@ function StudioToastViewportList({ className }: { className?: string | undefined
             >
               <VariantIcon variant={variant} />
               <ToastPrimitive.Content className="flex min-w-0 flex-1 flex-col gap-0.5">
-                {toast.title != null && (
+                {toast.title !== undefined && toast.title !== null && (
                   <ToastPrimitive.Title className="text-xs font-medium text-foreground">
                     {toast.title}
                   </ToastPrimitive.Title>
                 )}
-                {toast.description != null && (
+                {toast.description !== undefined && toast.description !== null && (
                   <ToastPrimitive.Description className="text-[11px] leading-snug text-muted-foreground">
                     {toast.description}
                   </ToastPrimitive.Description>

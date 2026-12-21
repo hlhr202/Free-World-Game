@@ -12,9 +12,9 @@ import type { ViewAxisDirection } from '../state/studio-types';
 
 export interface EditorCameraControllerOptions {
   camera: PerspectiveCamera;
-  engineHost?: EngineHost;
-  onFlySpeedChange?: (speedMps: number) => void;
-  onProjectionChange?: (isOrthographic: boolean) => void;
+  engineHost?: EngineHost | undefined;
+  onFlySpeedChange?: ((speedMps: number) => void) | undefined;
+  onProjectionChange?: ((isOrthographic: boolean) => void) | undefined;
 }
 
 interface SmoothTransition {

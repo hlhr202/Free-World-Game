@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { Swords } from 'lucide-react';
 import {
   deepEqual,
-  type DeepPartial,
   type EnemyArchetype,
   type GameplayCatalog,
   type GameplayProfile,
@@ -30,7 +29,7 @@ import { WeaponFeelPanel } from './weapon-feel-panel';
 function getPathVal(root: unknown, path: readonly (string | number)[]): unknown {
   let cur: unknown = root;
   for (const seg of path) {
-    if (cur == null || typeof cur !== 'object') return undefined;
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
     cur = (cur as Record<string, unknown>)[String(seg)];
   }
   return cur;
@@ -96,9 +95,7 @@ export function CombatFeelInspector({ store, engineHost, mode, onLog }: StudioIn
       const target =
         nextCatalog.profiles[nextCatalog.activeProfile] ?? Object.values(nextCatalog.profiles)[0];
       if (target) mutator(target);
-      store
-        .getState()
-        .setSessionOverride('gameplay', nextCatalog as unknown as DeepPartial<GameplayCatalog>);
+      store.getState().setSessionOverride('gameplay', nextCatalog);
       return;
     }
     store.getState().updateDraft(

@@ -7,8 +7,13 @@ export type StudioBottomTab = 'assets' | 'console' | 'profiler';
 export type StudioSelection =
   | { kind: 'instances'; ids: string[]; primaryId: string }
   | { kind: 'group'; groupId: string }
-  | { kind: 'constraint'; constraintIndex: number; pointIndex?: number }
-  | { kind: 'mountainChain'; operatorIndex: number; chainIndex: number; pointIndex?: number }
+  | { kind: 'constraint'; constraintIndex: number; pointIndex?: number | undefined }
+  | {
+      kind: 'mountainChain';
+      operatorIndex: number;
+      chainIndex: number;
+      pointIndex?: number | undefined;
+    }
   | { kind: 'world'; section: 'terrain' | 'combat' | 'sky' }
   | null;
 
@@ -25,14 +30,14 @@ export interface StudioLogEntry {
 
 export interface StudioInspectorProps {
   store: DocumentStore;
-  engineHost?: EngineHost;
+  engineHost?: EngineHost | undefined;
   mode: 'edit' | 'play';
   activeTab: StudioInspectorTab;
   onTabChange: (tab: StudioInspectorTab) => void;
   selection: StudioSelection;
   onSelect: (selection: StudioSelection) => void;
-  onSnapInstancesToGround?: (instanceIds: string[]) => void;
-  onFocusSelection?: () => void;
-  onActivateSplineTool?: () => void;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onSnapInstancesToGround?: ((instanceIds: string[]) => void) | undefined;
+  onFocusSelection?: (() => void) | undefined;
+  onActivateSplineTool?: (() => void) | undefined;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }

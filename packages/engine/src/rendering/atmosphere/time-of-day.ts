@@ -8,6 +8,8 @@ const MAX_ARTISTIC_ILLUMINANCE_MULTIPLIER = 2.0;
 const HORIZON_FADE_END_DEG = 3.0;
 const ANCHOR_MATCH_EPSILON = 1e-4;
 const DEG_TO_RAD = Math.PI / 180;
+const CLEAN_AIR_MIE_ANISOTROPY_G = 0.92;
+const BRUNETON_EV100_LUMINANCE_SCALE = (1 / 75480) * 5.2;
 
 export const DEFAULT_ATMOSPHERE_SCATTERING = {
   rayleighScattering: [0.000005802, 0.000013558, 0.0000331] as Vec3Tuple,
@@ -20,8 +22,8 @@ export interface AtmosphereParametersLike {
   bottomRadius: number;
   topRadius: number;
   sunAngularRadius: number;
-  miePhaseFunctionG?: number;
-  luminanceScale?: number;
+  miePhaseFunctionG?: number | undefined;
+  luminanceScale?: number | undefined;
   groundAlbedo: { setScalar(s: number): unknown };
   rayleighScattering: { set(x: number, y: number, z: number): unknown };
   mieScattering: { set(x: number, y: number, z: number): unknown };
@@ -32,22 +34,22 @@ export interface AtmosphereParametersLike {
 
 export interface EnvironmentLookOverride {
   enabled: boolean;
-  sunIlluminanceMultiplier?: number;
-  sunTintMultiplier?: Vec3Tuple;
-  sunElevationOffsetDeg?: number;
-  sunAzimuthOffsetDeg?: number;
-  moonIlluminanceMultiplier?: number;
-  moonTintMultiplier?: Vec3Tuple;
-  moonElevationOffsetDeg?: number;
-  moonAzimuthOffsetDeg?: number;
-  iblIntensityMultiplier?: number;
-  ambientIntensityMultiplier?: number;
-  fogDensityMultiplier?: number;
-  exposureCompensationEv?: number;
-  gradingTemperatureOffset?: number;
-  gradingTintOffset?: number;
-  gradingSaturationMultiplier?: number;
-  bloomIntensityMultiplier?: number;
+  sunIlluminanceMultiplier?: number | undefined;
+  sunTintMultiplier?: Vec3Tuple | undefined;
+  sunElevationOffsetDeg?: number | undefined;
+  sunAzimuthOffsetDeg?: number | undefined;
+  moonIlluminanceMultiplier?: number | undefined;
+  moonTintMultiplier?: Vec3Tuple | undefined;
+  moonElevationOffsetDeg?: number | undefined;
+  moonAzimuthOffsetDeg?: number | undefined;
+  iblIntensityMultiplier?: number | undefined;
+  ambientIntensityMultiplier?: number | undefined;
+  fogDensityMultiplier?: number | undefined;
+  exposureCompensationEv?: number | undefined;
+  gradingTemperatureOffset?: number | undefined;
+  gradingTintOffset?: number | undefined;
+  gradingSaturationMultiplier?: number | undefined;
+  bloomIntensityMultiplier?: number | undefined;
 }
 
 export interface CelestialLightingState {
@@ -83,23 +85,23 @@ export interface CelestialLightingState {
 }
 
 export interface DeriveCelestialOptions {
-  cloudFillMultiplier?: number;
-  ambientCompensation?: number;
-  terrainHorizonVisibility?: number;
-  lookOverride?: Partial<EnvironmentLookOverride>;
+  cloudFillMultiplier?: number | undefined;
+  ambientCompensation?: number | undefined;
+  terrainHorizonVisibility?: number | undefined;
+  lookOverride?: Partial<EnvironmentLookOverride> | undefined;
 }
 
 export const clamp = (v: number, min: number, max: number): number =>
   Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
 export function wrapNormalizedTime(t: number): number {
   if (!Number.isFinite(t)) return 0.25;
-  const w = ((t % 1) + 1) % 1;
-  return w >= 1 || Object.is(w, -0) ? 0 : w;
+  const wrapped = ((t % 1) + 1) % 1;
+  return wrapped >= 1 || Object.is(wrapped, -0) ? 0 : wrapped;
 }
 export function wrapAzimuthDeg(deg: number): number {
   if (!Number.isFinite(deg)) return 0;
-  const w = ((deg % 360) + 360) % 360;
-  return w >= 360 || Object.is(w, -0) ? 0 : w;
+  const wrapped = ((deg % 360) + 360) % 360;
+  return wrapped >= 360 || Object.is(wrapped, -0) ? 0 : wrapped;
 }
 export const applySmoothStep = (t: number): number => {
   const x = clamp(t, 0, 1);
@@ -148,28 +150,28 @@ export function interpolateTimeOfDaySample(
   amount: number,
 ): TimeOfDaySample {
   const t = clamp(amount, 0, 1);
-  const f = (x: number, y: number) => x + (y - x) * t;
+  const blendScalar = (x: number, y: number) => x + (y - x) * t;
   return {
-    sunElevationDeg: f(a.sunElevationDeg, b.sunElevationDeg),
+    sunElevationDeg: blendScalar(a.sunElevationDeg, b.sunElevationDeg),
     sunAzimuthDeg: lerpAngleDeg(a.sunAzimuthDeg, b.sunAzimuthDeg, t),
-    illuminanceMultiplier: f(a.illuminanceMultiplier, b.illuminanceMultiplier),
+    illuminanceMultiplier: blendScalar(a.illuminanceMultiplier, b.illuminanceMultiplier),
     solarTint: lerpVec3Tuple(a.solarTint, b.solarTint, t),
     moon: {
-      elevationDeg: f(a.moon.elevationDeg, b.moon.elevationDeg),
+      elevationDeg: blendScalar(a.moon.elevationDeg, b.moon.elevationDeg),
       azimuthDeg: lerpAngleDeg(a.moon.azimuthDeg, b.moon.azimuthDeg, t),
-      illuminanceLux: f(a.moon.illuminanceLux, b.moon.illuminanceLux),
+      illuminanceLux: blendScalar(a.moon.illuminanceLux, b.moon.illuminanceLux),
       tint: lerpVec3Tuple(a.moon.tint, b.moon.tint, t),
-      phase: f(a.moon.phase, b.moon.phase),
+      phase: blendScalar(a.moon.phase, b.moon.phase),
     },
-    exposureEv100: f(a.exposureEv100, b.exposureEv100),
-    iblIntensity: f(a.iblIntensity, b.iblIntensity),
-    ambientIntensity: f(a.ambientIntensity, b.ambientIntensity),
-    fogDensity: f(a.fogDensity, b.fogDensity),
-    farBoundaryTransmittance: f(a.farBoundaryTransmittance, b.farBoundaryTransmittance),
-    bloomIntensity: f(a.bloomIntensity, b.bloomIntensity),
-    gradingTemperature: f(a.gradingTemperature, b.gradingTemperature),
-    gradingTint: f(a.gradingTint, b.gradingTint),
-    gradingSaturation: f(a.gradingSaturation, b.gradingSaturation),
+    exposureEv100: blendScalar(a.exposureEv100, b.exposureEv100),
+    iblIntensity: blendScalar(a.iblIntensity, b.iblIntensity),
+    ambientIntensity: blendScalar(a.ambientIntensity, b.ambientIntensity),
+    fogDensity: blendScalar(a.fogDensity, b.fogDensity),
+    farBoundaryTransmittance: blendScalar(a.farBoundaryTransmittance, b.farBoundaryTransmittance),
+    bloomIntensity: blendScalar(a.bloomIntensity, b.bloomIntensity),
+    gradingTemperature: blendScalar(a.gradingTemperature, b.gradingTemperature),
+    gradingTint: blendScalar(a.gradingTint, b.gradingTint),
+    gradingSaturation: blendScalar(a.gradingSaturation, b.gradingSaturation),
   };
 }
 
@@ -177,7 +179,7 @@ export function sampleTimeOfDay(
   profile: TimeOfDayProfile,
   normalizedTime: number,
 ): TimeOfDaySample {
-  const sorted = [...profile.keyframes].sort((a, b) => a.normalizedTime - b.normalizedTime);
+  const sorted = profile.keyframes.toSorted((a, b) => a.normalizedTime - b.normalizedTime);
   const first = sorted[0];
   if (!first) throw new Error('TimeOfDayProfile must contain at least one keyframe.');
   if (sorted.length === 1) return interpolateTimeOfDaySample(first.sample, first.sample, 0);
@@ -185,8 +187,11 @@ export function sampleTimeOfDay(
   const t = wrapNormalizedTime(normalizedTime);
   let rightIndex = sorted.findIndex((kf) => kf.normalizedTime > t);
   if (rightIndex === -1) rightIndex = 0;
-  const left = sorted[rightIndex === 0 ? sorted.length - 1 : rightIndex - 1]!;
-  const right = sorted[rightIndex]!;
+  const left = sorted[rightIndex === 0 ? sorted.length - 1 : rightIndex - 1];
+  const right = sorted[rightIndex];
+  if (!left || !right) {
+    throw new Error('TimeOfDayProfile keyframe lookup out of bounds.');
+  }
 
   const leftTime = left.normalizedTime;
   const rightTime = rightIndex === 0 ? right.normalizedTime + 1 : right.normalizedTime;
@@ -199,6 +204,14 @@ export function sampleTimeOfDay(
   );
 }
 
+function setScaledVec3(
+  target: { set(x: number, y: number, z: number): unknown },
+  base: Vec3Tuple,
+  scale: number,
+): void {
+  target.set(base[0] * scale, base[1] * scale, base[2] * scale);
+}
+
 export function applySkyProfileToAtmosphereParameters(
   sky: SkyProfile,
   parameters: AtmosphereParametersLike,
@@ -209,27 +222,20 @@ export function applySkyProfileToAtmosphereParameters(
   const density = clamp(sky.mediumDensityMultiplier, 0, 4);
   const rayleigh = clamp(sky.rayleighMultiplier, 0, 4) * density;
   const mie = clamp(sky.mieMultiplier, 0, 4) * density;
-  const setScaled = (
-    v: { set(x: number, y: number, z: number): unknown },
-    t: Vec3Tuple,
-    s: number,
-  ) => v.set(t[0] * s, t[1] * s, t[2] * s);
 
   parameters.bottomRadius = innerRadiusKm * 1000;
   parameters.topRadius = outerRadiusKm * 1000;
   parameters.groundAlbedo.setScalar(clamp(sky.groundAlbedo, 0, 1));
   parameters.sunAngularRadius = clamp(sky.sunDiskAngularSize, 0.0001, 0.1) * 0.5;
-  setScaled(parameters.rayleighScattering, defaults.rayleighScattering, rayleigh);
-  setScaled(parameters.mieScattering, defaults.mieScattering, mie);
-  setScaled(parameters.mieExtinction, defaults.mieExtinction, mie);
-  setScaled(parameters.absorptionExtinction, defaults.absorptionExtinction, density);
+  setScaledVec3(parameters.rayleighScattering, defaults.rayleighScattering, rayleigh);
+  setScaledVec3(parameters.mieScattering, defaults.mieScattering, mie);
+  setScaledVec3(parameters.mieExtinction, defaults.mieExtinction, mie);
+  setScaledVec3(parameters.absorptionExtinction, defaults.absorptionExtinction, density);
   if ('miePhaseFunctionG' in parameters) {
-    // High-altitude clean-air Mie anisotropy tightens solar corona and prevents wide milky sun glare
-    parameters.miePhaseFunctionG = 0.92;
+    parameters.miePhaseFunctionG = CLEAN_AIR_MIE_ANISOTROPY_G;
   }
   if ('luminanceScale' in parameters) {
-    // Match Bruneton sky & aerial-perspective radiance to EV100=13.5 (exposure=1.0, sunLight~3.2)
-    parameters.luminanceScale = (1 / 75480) * 5.2;
+    parameters.luminanceScale = BRUNETON_EV100_LUMINANCE_SCALE;
   }
   parameters.update();
 }
@@ -247,12 +253,14 @@ function coupledExposureEv100(
       profile.baseIlluminanceLux *
       clamp(kf.sample.illuminanceMultiplier, 0, MAX_ARTISTIC_ILLUMINANCE_MULTIPLIER) *
       geometricHorizonVisibility(kf.sample.sunElevationDeg);
-    const val = kLux * Math.pow(2, -kf.sample.exposureEv100);
-    if (Number.isFinite(val) && val > cap) cap = val;
+    const exposureNormalizedLux = kLux * Math.pow(2, -kf.sample.exposureEv100);
+    if (Number.isFinite(exposureNormalizedLux) && exposureNormalizedLux > cap) {
+      cap = exposureNormalizedLux;
+    }
   }
   if (cap <= 1e-6) return ev;
-  const cur = lux * Math.pow(2, -ev);
-  return cur <= cap ? ev : ev + Math.log2(cur / cap);
+  const currentNormalizedLux = lux * Math.pow(2, -ev);
+  return currentNormalizedLux <= cap ? ev : ev + Math.log2(currentNormalizedLux / cap);
 }
 
 interface AnchorTransition {
@@ -272,9 +280,15 @@ interface ProfileBlend {
   easing: 'Linear' | 'CubicInOut';
 }
 
-const c04 = (v: number | undefined, fb = 1): number => clamp(v ?? fb, 0, 4);
+const clampZeroToFour = (v: number | undefined, fallback = 1): number => clamp(v ?? fallback, 0, 4);
 const scaleTint = (base: Vec3Tuple, mult: Vec3Tuple | undefined): Vec3Tuple =>
-  mult ? [base[0] * c04(mult[0]), base[1] * c04(mult[1]), base[2] * c04(mult[2])] : [...base];
+  mult
+    ? [
+        base[0] * clampZeroToFour(mult[0]),
+        base[1] * clampZeroToFour(mult[1]),
+        base[2] * clampZeroToFour(mult[2]),
+      ]
+    : [...base];
 
 export class TimeOfDayController {
   private profile: TimeOfDayProfile;
@@ -284,7 +298,7 @@ export class TimeOfDayController {
   private anchorTransition: AnchorTransition | null = null;
   private profileBlend: ProfileBlend | null = null;
 
-  constructor(profile: TimeOfDayProfile = DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day!) {
+  constructor(profile: TimeOfDayProfile = DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day) {
     this.profile = profile;
     this.normalizedTime = wrapNormalizedTime(profile.startNormalizedTime);
     this.cycleEnabled = profile.cycleEnabled;
@@ -351,14 +365,15 @@ export class TimeOfDayController {
       if (this.profileBlend.elapsed >= this.profileBlend.duration) this.profileBlend = null;
     }
     if (this.anchorTransition) {
-      const tr = this.anchorTransition;
-      tr.elapsed += dt;
-      const progress = clamp(tr.elapsed / tr.duration, 0, 1);
+      const transition = this.anchorTransition;
+      transition.elapsed += dt;
+      const progress = clamp(transition.elapsed / transition.duration, 0, 1);
       this.normalizedTime = wrapNormalizedTime(
-        tr.start + tr.delta * applyEasing(this.profile.transitionPolicy.easing, progress),
+        transition.start +
+          transition.delta * applyEasing(this.profile.transitionPolicy.easing, progress),
       );
       if (progress >= 1) {
-        this.normalizedTime = tr.target;
+        this.normalizedTime = transition.target;
         this.anchorTransition = null;
       }
       return;
@@ -476,20 +491,29 @@ export class TimeOfDayController {
       ambientIntensity: clamp(sample.ambientIntensity * ambientScale, 0, 4),
       ambientFallbackColor: ambientColor,
       ambientFallbackBrightness: clamp(
-        ambientBrightness * c04(sample.ambientIntensity) * (1 + ambientComp) * ambientScale,
+        ambientBrightness *
+          clampZeroToFour(sample.ambientIntensity) *
+          (1 + ambientComp) *
+          ambientScale,
         0,
         1000,
       ),
-      fogDensity: clamp(sample.fogDensity * c04(look?.fogDensityMultiplier), 0, 1),
+      fogDensity: clamp(sample.fogDensity * clampZeroToFour(look?.fogDensityMultiplier), 0, 1),
       farBoundaryTransmittance: clamp(sample.farBoundaryTransmittance, 0, 1),
-      bloomIntensity: c04(sample.bloomIntensity * c04(look?.bloomIntensityMultiplier), 0),
+      bloomIntensity: clampZeroToFour(
+        sample.bloomIntensity * clampZeroToFour(look?.bloomIntensityMultiplier),
+        0,
+      ),
       gradingTemperature: clamp(
         sample.gradingTemperature + clamp(look?.gradingTemperatureOffset ?? 0, -1, 1),
         -1,
         1,
       ),
       gradingTint: clamp(sample.gradingTint + clamp(look?.gradingTintOffset ?? 0, -1, 1), -1, 1),
-      gradingSaturation: c04(sample.gradingSaturation * c04(look?.gradingSaturationMultiplier), 0),
+      gradingSaturation: clampZeroToFour(
+        sample.gradingSaturation * clampZeroToFour(look?.gradingSaturationMultiplier),
+        0,
+      ),
     };
   }
 }

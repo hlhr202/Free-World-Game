@@ -18,15 +18,26 @@ const BASAL_LEAF_START = 13;
 const EMERGING_LEAF_START = 17;
 const FOOTPRINT_RADII_M = [0.336507, 0.343466, 0.350427, 0.357389, 0.364352, 0.371317] as const;
 
+type Vec3Point = readonly [number, number, number];
+type TriangleIndices = readonly [number, number, number];
+
 interface TuftGeometryData {
-  positions: Float32Array;
-  indices: Uint16Array;
+  vertices: readonly Vec3Point[];
+  triangles: readonly TriangleIndices[];
 }
 
 export interface MeadowCanopyMip {
   width: number;
   height: number;
   data: Uint8Array;
+}
+
+function readAt<T>(items: ArrayLike<T>, index: number): T {
+  const value = items[index];
+  if (value === undefined) {
+    throw new Error(`Meadow canopy buffer access out of bounds at index ${index}.`);
+  }
+  return value;
 }
 
 function bladeRandom(variant: number, blade: number, channel: number): number {
@@ -62,8 +73,8 @@ function rotateAroundAxis(
 }
 
 function buildMeadowTuftGeometry(variant: number): TuftGeometryData {
-  const rawPositions: number[] = [];
-  const rawIndices: number[] = [];
+  const rawVertices: Vec3Point[] = [];
+  const triangles: TriangleIndices[] = [];
   let maxRadius = 0;
 
   for (let blade = 0; blade < 22; blade++) {
@@ -110,7 +121,7 @@ function buildMeadowTuftGeometry(variant: number): TuftGeometryData {
         ? 4 + (ageBand >= 6 ? 1 : 0) + (ageBand >= 9 ? 1 : 0)
         : 5 + (ageBand >= 5 ? 1 : 0) + (ageBand >= 9 ? 1 : 0);
     const spacing = emerging ? 1.2 : basalLeaf ? 1.1 : rows === 5 ? 1.15 : 1.0;
-    const startVertex = (rawPositions.length / 3) | 0;
+    const startVertex = rawVertices.length;
 
     for (let row = 0; row <= rows; row++) {
       const t = (row / rows) ** spacing;
@@ -154,7 +165,7 @@ function buildMeadowTuftGeometry(variant: number): TuftGeometryData {
         const px = midX + latX * latOff + faceX * faceOff;
         const py = midY + latY * latOff + faceY * faceOff;
         const pz = midZ + latZ * latOff + faceZ * faceOff;
-        rawPositions.push(px, py, pz);
+        rawVertices.push([px, py, pz]);
         const r = Math.hypot(px, pz);
         if (r > maxRadius) maxRadius = r;
       }
@@ -165,9 +176,9 @@ function buildMeadowTuftGeometry(variant: number): TuftGeometryData {
       const b = a + columns;
       for (let col = 0; col < columns - 1; col++) {
         if (row + 1 === rows) {
-          rawIndices.push(a + col, b, a + col + 1);
+          triangles.push([a + col, b, a + col + 1]);
         } else {
-          rawIndices.push(a + col, b + col, a + col + 1, a + col + 1, b + col, b + col + 1);
+          triangles.push([a + col, b + col, a + col + 1], [a + col + 1, b + col, b + col + 1]);
         }
       }
     }
@@ -175,13 +186,8 @@ function buildMeadowTuftGeometry(variant: number): TuftGeometryData {
 
   const horizontal =
     (FOOTPRINT_RADII_M[variant] ?? FOOTPRINT_RADII_M[0]) / Math.max(maxRadius, 1e-6);
-  const positions = new Float32Array(rawPositions.length);
-  for (let i = 0; i < rawPositions.length; i += 3) {
-    positions[i] = rawPositions[i]! * horizontal;
-    positions[i + 1] = rawPositions[i + 1]!;
-    positions[i + 2] = rawPositions[i + 2]! * horizontal;
-  }
-  return { positions, indices: new Uint16Array(rawIndices) };
+  const vertices = rawVertices.map(([x, y, z]): Vec3Point => [x * horizontal, y, z * horizontal]);
+  return { vertices, triangles };
 }
 
 function crownShearUpXZ(rootX: number, rootZ: number): [number, number] {
@@ -248,7 +254,7 @@ function rasterizeTriangle(
       const idx = rowOff + (((x % BAKE_RES) + BAKE_RES) & (BAKE_RES - 1));
       if (covered) {
         if (h > 0) covered[idx] = 1;
-      } else if (heights && leanX && leanZ && h > heights[idx]!) {
+      } else if (heights && leanX && leanZ && h > readAt(heights, idx)) {
         heights[idx] = h;
         const dx = px * invScale - rootX;
         const dz = py * invScale - rootZ;
@@ -265,6 +271,17 @@ function rasterizeTriangle(
   }
 }
 
+function encodeMeadowCanopyMip(accum: Float32Array, size: number): MeadowCanopyMip {
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = Math.round(Math.min(1, Math.max(0, readAt(accum, i))) * 255);
+    data[i + 1] = Math.round(Math.min(1, Math.max(0, readAt(accum, i + 1))) * 255);
+    data[i + 2] = Math.round(Math.min(1, Math.max(0, readAt(accum, i + 2) * 0.5 + 0.5)) * 255);
+    data[i + 3] = Math.round(Math.min(1, Math.max(0, readAt(accum, i + 3) * 0.5 + 0.5)) * 255);
+  }
+  return { width: size, height: size, data };
+}
+
 export function bakeMeadowCanopyMips(): MeadowCanopyMip[] {
   const templates = Array.from({ length: 6 }, (_, variant) => buildMeadowTuftGeometry(variant));
   const pixelCount = BAKE_RES * BAKE_RES;
@@ -276,41 +293,40 @@ export function bakeMeadowCanopyMips(): MeadowCanopyMip[] {
   const slopeCot = 1 / Math.tan((20 * Math.PI) / 180);
 
   let rng = 7919 >>> 0;
-  const uniform = (): number => {
+  const nextUniform = (): number => {
     rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
     return (rng >>> 8) / 16777216.0;
   };
 
   for (let i = 0; i < 96; i++) {
-    const plant = templates[i % 6]!;
-    const angle = uniform() * Math.PI * 2;
+    const plant = readAt(templates, i % 6);
+    const angle = nextUniform() * Math.PI * 2;
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
-    const rootX = uniform() * TILE_METRES;
-    const rootZ = uniform() * TILE_METRES;
+    const rootX = nextUniform() * TILE_METRES;
+    const rootZ = nextUniform() * TILE_METRES;
     const [shearX, shearZ] = crownShearUpXZ(rootX, rootZ);
 
-    const pos = plant.positions;
-    const idx = plant.indices;
-    for (let t = 0; t < idx.length; t += 3) {
-      const i0 = idx[t]! * 3;
-      const i1 = idx[t + 1]! * 3;
-      const i2 = idx[t + 2]! * 3;
-      const p0x = pos[i0]! * CROWN_SPREAD;
-      const p0y = pos[i0 + 1]!;
-      const p0z = pos[i0 + 2]! * CROWN_SPREAD;
+    for (const [v0Idx, v1Idx, v2Idx] of plant.triangles) {
+      const v0 = readAt(plant.vertices, v0Idx);
+      const v1 = readAt(plant.vertices, v1Idx);
+      const v2 = readAt(plant.vertices, v2Idx);
+
+      const p0x = v0[0] * CROWN_SPREAD;
+      const p0y = v0[1];
+      const p0z = v0[2] * CROWN_SPREAD;
       const aX = rootX + p0x * cosA + p0z * sinA + shearX * p0y;
       const aZ = rootZ - p0x * sinA + p0z * cosA + shearZ * p0y;
 
-      const p1x = pos[i1]! * CROWN_SPREAD;
-      const p1y = pos[i1 + 1]!;
-      const p1z = pos[i1 + 2]! * CROWN_SPREAD;
+      const p1x = v1[0] * CROWN_SPREAD;
+      const p1y = v1[1];
+      const p1z = v1[2] * CROWN_SPREAD;
       const bX = rootX + p1x * cosA + p1z * sinA + shearX * p1y;
       const bZ = rootZ - p1x * sinA + p1z * cosA + shearZ * p1y;
 
-      const p2x = pos[i2]! * CROWN_SPREAD;
-      const p2y = pos[i2 + 1]!;
-      const p2z = pos[i2 + 2]! * CROWN_SPREAD;
+      const p2x = v2[0] * CROWN_SPREAD;
+      const p2y = v2[1];
+      const p2z = v2[2] * CROWN_SPREAD;
       const cX = rootX + p2x * cosA + p2z * sinA + shearX * p2y;
       const cZ = rootZ - p2x * sinA + p2z * cosA + shearZ * p2y;
 
@@ -384,13 +400,13 @@ export function bakeMeadowCanopyMips(): MeadowCanopyMip[] {
         const rowOff = r * BAKE_RES;
         for (let c = x * step0; c < (x + 1) * step0; c++) {
           const p = rowOff + c;
-          sumGrazing += (lowViewX[p]! + lowViewZ[p]!) * 0.5;
-          const h = heights[p]!;
+          sumGrazing += (readAt(lowViewX, p) + readAt(lowViewZ, p)) * 0.5;
+          const h = readAt(heights, p);
           if (h > 0) {
             sumCover += 1;
             const normH = Math.min(h / HEIGHT_METRES, 1.0);
-            sumLx += leanX[p]! * normH;
-            sumLz += leanZ[p]! * normH;
+            sumLx += readAt(leanX, p) * normH;
+            sumLz += readAt(leanZ, p) * normH;
           }
         }
       }
@@ -402,18 +418,7 @@ export function bakeMeadowCanopyMips(): MeadowCanopyMip[] {
     }
   }
 
-  const encodeMip = (accum: Float32Array, size: number): MeadowCanopyMip => {
-    const data = new Uint8Array(size * size * 4);
-    for (let i = 0; i < data.length; i += 4) {
-      data[i] = Math.round(Math.min(1, Math.max(0, accum[i]!)) * 255);
-      data[i + 1] = Math.round(Math.min(1, Math.max(0, accum[i + 1]!)) * 255);
-      data[i + 2] = Math.round(Math.min(1, Math.max(0, accum[i + 2]! * 0.5 + 0.5)) * 255);
-      data[i + 3] = Math.round(Math.min(1, Math.max(0, accum[i + 3]! * 0.5 + 0.5)) * 255);
-    }
-    return { width: size, height: size, data };
-  };
-
-  mips.push(encodeMip(curAccum, curSize));
+  mips.push(encodeMeadowCanopyMip(curAccum, curSize));
   while (curSize > 1) {
     const nextSize = curSize >> 1;
     const nextAccum = new Float32Array(nextSize * nextSize * 4);
@@ -427,20 +432,23 @@ export function bakeMeadowCanopyMips(): MeadowCanopyMip[] {
         for (let c = 0; c < 4; c++) {
           nextAccum[o + c] =
             0.25 *
-            (curAccum[i00 + c]! + curAccum[i10 + c]! + curAccum[i01 + c]! + curAccum[i11 + c]!);
+            (readAt(curAccum, i00 + c) +
+              readAt(curAccum, i10 + c) +
+              readAt(curAccum, i01 + c) +
+              readAt(curAccum, i11 + c));
         }
       }
     }
     curSize = nextSize;
     curAccum = nextAccum;
-    mips.push(encodeMip(curAccum, curSize));
+    mips.push(encodeMeadowCanopyMip(curAccum, curSize));
   }
   return mips;
 }
 
 export function createMeadowCanopyTexture(): DataTexture {
   const mips = bakeMeadowCanopyMips();
-  const base = mips[0]!;
+  const base = readAt(mips, 0);
   const tex = new DataTexture(base.data, base.width, base.height, RGBAFormat, UnsignedByteType);
   tex.mipmaps = mips.map((m) => ({ data: m.data, width: m.width, height: m.height }));
   tex.wrapS = RepeatWrapping;

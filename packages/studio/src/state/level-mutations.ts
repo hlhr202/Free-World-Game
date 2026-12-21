@@ -153,7 +153,7 @@ export function duplicateInstances(store: DocumentStore, instanceIds: readonly s
     clones.push({
       ...structuredClone(src),
       id: nextId,
-      name: src.name ? `${src.name} 副本` : `${nextId}`,
+      name: src.name ? `${src.name} 副本` : nextId,
       locked: false,
       transform: {
         translation: [roundNum(tx + 0.8, 3), ty, roundNum(tz + 0.8, 3)],

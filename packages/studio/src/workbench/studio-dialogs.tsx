@@ -144,7 +144,7 @@ export function ResetDomainDefaultDialog({
           <Select
             value={target}
             onValueChange={(v) => {
-              if (v) setTarget(v as AuthoringDomain | 'all');
+              if (v) setTarget(v);
             }}
           >
             <SelectTrigger>

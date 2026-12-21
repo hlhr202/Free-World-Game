@@ -26,6 +26,7 @@ import {
   dualLobePhaseTSL,
   evalCloudSelfShadowTSL,
   sphereIntervalTSL,
+  unwrapCloudSampleableTextureNode,
   type CloudRaymarchUniforms,
   type CloudTextures,
 } from './cloud-textures';
@@ -47,8 +48,8 @@ export class CloudRaymarcher {
   private readonly textures: CloudTextures;
   private readonly raymarchMaterial = new NodeMaterial();
   private temporalMaterial: NodeMaterial | null = null;
-  private depthNode: Node<'float'> | null = null;
-  private velocityNode: Node<'vec2'> | null = null;
+  private depthNode: TextureNode | Node<'float'> | null = null;
+  private velocityNode: TextureNode | Node<'vec2'> | null = null;
   private materialsBuilt = false;
   private readonly prevCamPos = new Vector3();
   private readonly tempViewProj = new Matrix4();
@@ -93,8 +94,8 @@ export class CloudRaymarcher {
   }
 
   bindSceneInputs(
-    depthNode: Node<'float'>,
-    velocityNode: Node<'vec2'> | null,
+    depthNode: TextureNode | Node<'float'>,
+    velocityNode: TextureNode | Node<'vec2'> | null,
     sharedContext: Record<string, unknown>,
   ): void {
     this.depthNode = depthNode;
@@ -142,14 +143,13 @@ export class CloudRaymarcher {
     _quadMesh.render(renderer);
     renderer.setRenderTarget(null);
 
-    renderer.copyTextureToTexture(
-      this.resolvedTarget.textures[0]!,
-      this.historyTarget.textures[0]!,
-    );
-    renderer.copyTextureToTexture(
-      this.resolvedTarget.textures[1]!,
-      this.historyTarget.textures[1]!,
-    );
+    const [resolvedColor, resolvedMeta] = this.resolvedTarget.textures;
+    const [historyColor, historyMeta] = this.historyTarget.textures;
+    if (!resolvedColor || !resolvedMeta || !historyColor || !historyMeta) {
+      throw new Error('Cloud render targets must allocate two MRT color attachments.');
+    }
+    renderer.copyTextureToTexture(resolvedColor, historyColor);
+    renderer.copyTextureToTexture(resolvedMeta, historyMeta);
     RendererUtils.restoreRendererState(renderer, _rendererState);
 
     if (this.activeCamera) {
@@ -168,6 +168,7 @@ export class CloudRaymarcher {
     const metaOut = tsl.property('vec4');
     const u = this.uniforms;
     const tex = this.textures;
+    const depthTex = this.depthNode ? unwrapCloudSampleableTextureNode(this.depthNode) : null;
 
     const raymarchFn = Fn(() => {
       const uvNode = tsl.uv();
@@ -185,9 +186,8 @@ export class CloudRaymarcher {
           .or(pixelPhase.equal(tsl.uint(u.temporalJitter.w)));
 
         If(activeTexel, () => {
-          const bnDims = vec2(
-            tsl.textureSize(tex.blueNoiseNode, int(0)) as unknown as Node<'uvec2'>,
-          );
+          const rawBlueNoiseSize = tsl.textureSize(tex.blueNoiseNode, int(0));
+          const bnDims = vec2(rawBlueNoiseSize as typeof rawBlueNoiseSize & Node<'uvec2'>);
           const pixF = tsl.floor(uvNode.mul(u.targetSize.xy));
           const bnCoordX = tsl.ivec2(pixF.add(u.blueNoiseWindDt.xy).mod(bnDims));
           const bnCoordY = tsl.ivec2(pixF.add(u.blueNoiseWindDt.xy).add(vec2(47, 79)).mod(bnDims));
@@ -219,11 +219,7 @@ export class CloudRaymarcher {
             outer.y,
           );
 
-          // Do not truncate low-res cloud rays at foreground scene silhouettes when below the cloud deck;
-          // full-resolution CloudCompositeNode handles exact per-pixel depth occlusion without low-res stair-step flicker.
-          const sDepth = this.depthNode
-            ? (this.depthNode as unknown as TextureNode<'vec4'>).sample(uvNode).r
-            : float(1.0);
+          const sDepth = depthTex ? depthTex.sample(uvNode).r : float(1.0);
           const rawOpaqueDist = select(
             tsl.isBackgroundDepth(sDepth),
             float(1e12),

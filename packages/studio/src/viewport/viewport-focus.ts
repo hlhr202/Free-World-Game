@@ -8,8 +8,8 @@ import type { EditorSplineSystem } from './spline-handles';
 
 export function bindViewportSubscriptions(params: {
   store: DocumentStore;
-  engineHost?: EngineHost;
-  gameplaySession?: GameplaySession;
+  engineHost?: EngineHost | undefined;
+  gameplaySession?: GameplaySession | undefined;
   isEditActive: () => boolean;
   onSync: (opts: { levelChanged: boolean; terrainChanged: boolean }) => void;
 }): () => void {

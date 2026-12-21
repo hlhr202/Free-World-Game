@@ -17,9 +17,13 @@ import {
 import type { CloudShadowNodeInput } from './grass-material';
 import {
   buildTreeMaterial,
+  type ForestShadowCascadeUniforms,
   type ForestUniformBag,
+  type StorageU32,
+  type StorageV4,
   type TreeRole,
   type TreeStandardNodeMaterial,
+  type UniformV4,
 } from './tree-material';
 
 export const [TREE_RESIDENT_CAP, TREE_VARIANT_COUNT, TREE_LOD_COUNT] = [6144, 6, 4] as const;
@@ -27,17 +31,19 @@ export { TREE_LOD_ERRORS_M, selectTreeLodCpu };
 const [BUCKET_COUNT, DRAWS_PER_VARIANT, TREE_WORKGROUP_SIZE] = [24, 7, 64] as const;
 const TOTAL_BUCKETS = BUCKET_COUNT + MAX_SHADOW_CASCADES * TREE_VARIANT_COUNT;
 const TOTAL_DRAWS = TREE_VARIANT_COUNT * DRAWS_PER_VARIANT;
-// Shadow proxies: one (trunk, foliage) draw pair per variant per CSM cascade, each on its own layer
-const SHADOW_DRAWS = MAX_SHADOW_CASCADES * TREE_VARIANT_COUNT * 2;
-const ALL_INDIRECT_DRAWS = TOTAL_DRAWS + SHADOW_DRAWS;
+const CASCADE_SHADOW_PROXY_DRAWS = MAX_SHADOW_CASCADES * TREE_VARIANT_COUNT * 2;
+const ALL_INDIRECT_DRAWS = TOTAL_DRAWS + CASCADE_SHADOW_PROXY_DRAWS;
 const BASE =
   '/assets/environment/trees/families/evergreen_broadleaf_v1/b388bf77c0d7f53d936f421c292b1bc741e01ba2069482073b43df70cacb090b';
+
+type FrustumPlaneUniformTuple = [UniformV4, UniformV4, UniformV4, UniformV4, UniformV4, UniformV4];
 
 interface ManifestVariant {
   id: string;
   impostor: { glb: { path: string } };
   lods: Array<{ level: 'Lod0' | 'Lod1' | 'Lod2'; geometry_error_m: number; glb: { path: string } }>;
 }
+
 export interface ForestSystemDiagnostics {
   loaded: boolean;
   treeCount: number;
@@ -45,8 +51,9 @@ export interface ForestSystemDiagnostics {
   totalDraws: number;
   densityScale: number;
   projectedErrorTargetPx: number;
-  directInstancing?: boolean;
+  directInstancing?: boolean | undefined;
 }
+
 type NU = THREE.Node<'uint'>;
 
 const mkBuf = (len: number, sz: number) =>
@@ -63,9 +70,18 @@ const prepWrap = (
 const { Fn, If, dot, float: F, floor: flr, fract: frc } = tsl;
 const { instanceIndex, max, min, select: sel, uint: U, vec2: V2, vec3: V3, vec4: V4 } = tsl;
 
-function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
-  const indAtom = u.indAtom!;
-  const lodBuf = u.lodBuf!;
+function buildForestCullCompute(params: {
+  bag: ForestUniformBag;
+  planes: FrustumPlaneUniformTuple;
+  sunDir: UniformV4;
+  shadowCtl: UniformV4;
+  shadowCasc: readonly ForestShadowCascadeUniforms[];
+  indAtom: StorageU32;
+  lodBuf: StorageV4;
+}): THREE.ComputeNode {
+  const { bag: u, planes, sunDir, shadowCtl, shadowCasc, indAtom, lodBuf } = params;
+  const [p0, p1, p2, p3, p4, p5] = planes;
+
   const push = (v: NU, lod: NU, tid: NU, dither: THREE.Node<'float'>): void => {
     const bBase = v.mul(U(TREE_LOD_COUNT)).add(lod).mul(U(TREE_RESIDENT_CAP));
     const dBase = v.mul(U(DRAWS_PER_VARIANT));
@@ -84,6 +100,7 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
       });
     });
   };
+
   const pushShadow = (c: number, v: NU, tid: NU): void => {
     const bBase = U(BUCKET_COUNT + c * TREE_VARIANT_COUNT)
       .add(v)
@@ -95,10 +112,12 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
       tsl.atomicAdd(indAtom.element(td.add(U(1)).mul(5).add(1)), U(1));
     });
   };
+
   const inFrustum = (pt: THREE.Node<'vec3'>, guard: THREE.Node<'float'>) => {
-    let ok = dot(u.planes[0]!.xyz, pt).add(u.planes[0]!.w).greaterThanEqual(guard.negate());
-    for (let p = 1; p < 6; p++)
-      ok = ok.and(dot(u.planes[p]!.xyz, pt).add(u.planes[p]!.w).greaterThanEqual(guard.negate()));
+    let ok = dot(p0.xyz, pt).add(p0.w).greaterThanEqual(guard.negate());
+    for (const plane of [p1, p2, p3, p4, p5]) {
+      ok = ok.and(dot(plane.xyz, pt).add(plane.w).greaterThanEqual(guard.negate()));
+    }
     return ok;
   };
 
@@ -114,12 +133,8 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
       const visMain = inFrustum(center, rad);
 
       If(densOk, () => {
-        // Per-cascade CSM shadow proxies: tree sphere vs each cascade's (previous-frame, guard-expanded)
-        // light-space ortho rect, so near cascades no longer redraw every tree out to the CSM range.
-        const sun = u.sunDir!;
-        If(sun.w.greaterThan(0.01), () => {
-          for (let c = 0; c < MAX_SHADOW_CASCADES; c++) {
-            const sc = u.shadowCasc![c]!;
+        If(sunDir.w.greaterThan(0.01), () => {
+          for (const [c, sc] of shadowCasc.entries()) {
             const lx = dot(sc.rowX.xyz, center).add(sc.rowX.w);
             const ly = dot(sc.rowY.xyz, center).add(sc.rowY.w);
             const inRect = lx
@@ -128,11 +143,10 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
               .and(lx.sub(rad).lessThanEqual(sc.rect.y))
               .and(ly.add(rad).greaterThanEqual(sc.rect.z))
               .and(ly.sub(rad).lessThanEqual(sc.rect.w));
-            If(inRect.and(F(c).lessThan(u.shadowCtl!.y)), () => pushShadow(c, variant, i));
+            If(inRect.and(F(c).lessThan(shadowCtl.y)), () => pushShadow(c, variant, i));
           }
         });
 
-        // Layer-0 main camera visual LODs: culled strictly to camera view frustum
         If(visMain, () => {
           const proj = u.cam.w.mul(scale).div(max(camDist, 0.5));
           const st = lodBuf.element(i).toVar();
@@ -174,14 +188,18 @@ function buildForestCullCompute(u: ForestUniformBag): THREE.ComputeNode {
   })().compute(TREE_RESIDENT_CAP, [TREE_WORKGROUP_SIZE]);
 }
 
+function makePlaneUniform(): UniformV4 {
+  return tsl.uniform(new THREE.Vector4(0, 1, 0, 1000));
+}
+
 export class ForestSystem {
   readonly group = new THREE.Group();
   readonly avoidIndirect: boolean;
   private readonly treeDataAttr = mkBuf(TREE_RESIDENT_CAP * 8, 4);
-  private readonly treeLodStateAttr: THREE.StorageBufferAttribute | null;
   private readonly bucketSlotsAttr: THREE.StorageBufferAttribute;
   private readonly indirectAttr: THREE.IndirectStorageBufferAttribute | null;
   private readonly cpuCuller: ForestCpuCuller | null;
+  private readonly planeUniforms: FrustumPlaneUniformTuple;
   private readonly bag: ForestUniformBag;
   private readonly resetCompute: THREE.ComputeNode | null;
   private readonly cullCompute: THREE.ComputeNode | null;
@@ -204,15 +222,31 @@ export class ForestSystem {
   };
   private disposed = false;
 
-  constructor(options?: { avoidIndirect?: boolean }) {
+  constructor(options?: { avoidIndirect?: boolean | undefined }) {
     this.group.name = 'ForestSystem';
     this.avoidIndirect = options?.avoidIndirect ?? shouldAvoidIndirectDraws();
     const slotCount = this.avoidIndirect
       ? (2 + MAX_SHADOW_CASCADES) * TREE_RESIDENT_CAP
       : TOTAL_BUCKETS * TREE_RESIDENT_CAP;
     this.bucketSlotsAttr = mkBuf(slotCount * 2, 2);
+    this.planeUniforms = [
+      makePlaneUniform(),
+      makePlaneUniform(),
+      makePlaneUniform(),
+      makePlaneUniform(),
+      makePlaneUniform(),
+      makePlaneUniform(),
+    ];
+    const sunDir = tsl.uniform(new THREE.Vector4(0.45, 0.8, 0.38, 1.0));
+    const shadowCtl = tsl.uniform(new THREE.Vector4(0, 0, 0, 0));
+    const shadowCasc = Array.from({ length: MAX_SHADOW_CASCADES }, () => ({
+      rowX: tsl.uniform(new THREE.Vector4(1, 0, 0, 0)),
+      rowY: tsl.uniform(new THREE.Vector4(0, 1, 0, 0)),
+      rect: tsl.uniform(new THREE.Vector4(1, -1, 1, -1)),
+    }));
+    const slotNode = tsl.storage<'vec2'>(this.bucketSlotsAttr, 'vec2', this.bucketSlotsAttr.count);
+
     if (this.avoidIndirect) {
-      this.treeLodStateAttr = null;
       this.indirectAttr = null;
       this.cpuCuller = new ForestCpuCuller({
         residentCap: TREE_RESIDENT_CAP,
@@ -220,62 +254,85 @@ export class ForestSystem {
         lodCount: TREE_LOD_COUNT,
         maxShadowCascades: MAX_SHADOW_CASCADES,
       });
-    } else {
-      this.treeLodStateAttr = mkBuf(TREE_RESIDENT_CAP * 4, 4);
-      for (let i = 0; i < TREE_RESIDENT_CAP; i++)
-        this.treeLodStateAttr.array.set([3, 3, 15, 0], i * 4);
-      this.indirectAttr = new THREE.IndirectStorageBufferAttribute(
-        new Uint32Array(ALL_INDIRECT_DRAWS * 5),
-        1,
-      );
-      this.cpuCuller = null;
-    }
-    const indAtom = this.indirectAttr
-      ? tsl.storage<'uint'>(this.indirectAttr, 'uint', ALL_INDIRECT_DRAWS * 5).toAtomic()
-      : undefined;
-    const slotNode = tsl.storage<'vec2'>(this.bucketSlotsAttr, 'vec2', this.bucketSlotsAttr.count);
-    this.bag = {
-      cnt: tsl.uniform(0),
-      cam: tsl.uniform(new THREE.Vector4(0, 0, 0, 1040)),
-      lod: tsl.uniform(new THREE.Vector4(0.5, 0.55, 0.4, 1.0)),
-      wind: tsl.uniform(new THREE.Vector4(0.32, 0.85, 0.18, 0.1)),
-      sunDir: tsl.uniform(new THREE.Vector4(0.45, 0.8, 0.38, 1.0)),
-      time: tsl.uniform(0),
-      prevTime: tsl.uniform(0),
-      dt: tsl.uniform(0.5),
-      err: tsl.uniform(new THREE.Vector4(...TREE_LOD_ERRORS_M)),
-      planes: Array.from({ length: 6 }, () => tsl.uniform(new THREE.Vector4(0, 1, 0, 1000))),
-      shadowCasc: Array.from({ length: MAX_SHADOW_CASCADES }, () => ({
-        rowX: tsl.uniform(new THREE.Vector4(1, 0, 0, 0)),
-        rowY: tsl.uniform(new THREE.Vector4(0, 1, 0, 0)),
-        rect: tsl.uniform(new THREE.Vector4(1, -1, 1, -1)),
-      })),
-      shadowCtl: tsl.uniform(new THREE.Vector4(0, 0, 0, 0)),
-      treeBuf: tsl.storage<'vec4'>(this.treeDataAttr, 'vec4', this.treeDataAttr.count).toReadOnly(),
-      lodBuf: this.treeLodStateAttr
-        ? tsl.storage<'vec4'>(this.treeLodStateAttr, 'vec4', this.treeLodStateAttr.count)
-        : undefined,
-      slotBuf: this.avoidIndirect ? slotNode.toReadOnly() : slotNode,
-      indAtom,
-    };
-    if (this.avoidIndirect) {
+      this.bag = {
+        cnt: tsl.uniform(0),
+        cam: tsl.uniform(new THREE.Vector4(0, 0, 0, 1040)),
+        lod: tsl.uniform(new THREE.Vector4(0.5, 0.55, 0.4, 1.0)),
+        wind: tsl.uniform(new THREE.Vector4(0.32, 0.85, 0.18, 0.1)),
+        sunDir,
+        time: tsl.uniform(0),
+        prevTime: tsl.uniform(0),
+        dt: tsl.uniform(0.5),
+        err: tsl.uniform(new THREE.Vector4(...TREE_LOD_ERRORS_M)),
+        planes: this.planeUniforms,
+        shadowCasc,
+        shadowCtl,
+        treeBuf: tsl
+          .storage<'vec4'>(this.treeDataAttr, 'vec4', this.treeDataAttr.count)
+          .toReadOnly(),
+        slotBuf: slotNode.toReadOnly(),
+      };
       this.resetCompute = null;
       this.cullCompute = null;
     } else {
+      const lodStateAttr = mkBuf(TREE_RESIDENT_CAP * 4, 4);
+      for (let i = 0; i < TREE_RESIDENT_CAP; i++) {
+        lodStateAttr.array.set([3, 3, 15, 0], i * 4);
+      }
+      const indirectAttr = new THREE.IndirectStorageBufferAttribute(
+        new Uint32Array(ALL_INDIRECT_DRAWS * 5),
+        1,
+      );
+      this.indirectAttr = indirectAttr;
+      this.cpuCuller = null;
+      const indAtom = tsl.storage<'uint'>(indirectAttr, 'uint', ALL_INDIRECT_DRAWS * 5).toAtomic();
+      const lodBuf = tsl.storage<'vec4'>(lodStateAttr, 'vec4', lodStateAttr.count);
+      this.bag = {
+        cnt: tsl.uniform(0),
+        cam: tsl.uniform(new THREE.Vector4(0, 0, 0, 1040)),
+        lod: tsl.uniform(new THREE.Vector4(0.5, 0.55, 0.4, 1.0)),
+        wind: tsl.uniform(new THREE.Vector4(0.32, 0.85, 0.18, 0.1)),
+        sunDir,
+        time: tsl.uniform(0),
+        prevTime: tsl.uniform(0),
+        dt: tsl.uniform(0.5),
+        err: tsl.uniform(new THREE.Vector4(...TREE_LOD_ERRORS_M)),
+        planes: this.planeUniforms,
+        shadowCasc,
+        shadowCtl,
+        treeBuf: tsl
+          .storage<'vec4'>(this.treeDataAttr, 'vec4', this.treeDataAttr.count)
+          .toReadOnly(),
+        lodBuf,
+        slotBuf: slotNode,
+        indAtom,
+      };
       this.resetCompute = Fn(() => {
         If(instanceIndex.lessThan(U(ALL_INDIRECT_DRAWS)), () => {
-          tsl.atomicStore(indAtom!.element(instanceIndex.mul(5).add(1)), U(0));
+          tsl.atomicStore(indAtom.element(instanceIndex.mul(5).add(1)), U(0));
         });
       })().compute(ALL_INDIRECT_DRAWS, [TREE_WORKGROUP_SIZE]);
-      this.cullCompute = buildForestCullCompute(this.bag);
+      this.cullCompute = buildForestCullCompute({
+        bag: this.bag,
+        planes: this.planeUniforms,
+        sunDir,
+        shadowCtl,
+        shadowCasc,
+        indAtom,
+        lodBuf,
+      });
     }
+  }
+
+  getUniformBag(): ForestUniformBag {
+    return this.bag;
   }
 
   async loadAssets(assets: AssetRegistry): Promise<void> {
     if (this.disposed || this.loaded) return;
-    const res = await fetch(`${BASE}/tree-family-manifest.json`);
-    if (!res.ok) throw new Error(`Failed to fetch tree manifest: HTTP ${res.status}`);
-    const manifest = (await res.json()) as { variants: ManifestVariant[] };
+    const response = await fetch(`${BASE}/tree-family-manifest.json`);
+    if (!response.ok) throw new Error(`Failed to fetch tree manifest: HTTP ${response.status}`);
+    const manifest = (await response.json()) as { variants: ManifestVariant[] };
     const [bA, bN, lA, lN] = await Promise.all([
       assets.loadKtx2(`${BASE}/textures/bark_albedo.ktx2`, THREE.SRGBColorSpace),
       assets.loadKtx2(`${BASE}/textures/bark_normal_roughness.ktx2`, THREE.NoColorSpace),
@@ -301,13 +358,16 @@ export class ForestSystem {
       }),
     );
     if (this.disposed) return;
-    for (let v = 0; v < loadedVariants.length; v++) {
-      const { glbs, iA, iN } = loadedVariants[v]!;
+    for (const [v, { glbs, iA, iN }] of loadedVariants.entries()) {
       prepWrap(iA, THREE.ClampToEdgeWrapping);
       prepWrap(iN, THREE.ClampToEdgeWrapping);
-      const prims = [0, 1, 2].map((lod) => extractTreePrims(glbs[lod]!.scene));
+      const prims = [0, 1, 2].map((lod) => {
+        const glb = glbs[lod];
+        return glb ? extractTreePrims(glb.scene) : {};
+      });
       for (let lod = 0; lod < 3; lod++) {
-        const p = prims[lod]!;
+        const p = prims[lod];
+        if (!p) continue;
         const b = v * TREE_LOD_COUNT + lod;
         const d = v * DRAWS_PER_VARIANT + lod * 2;
         if (p.trunk) this.addMesh(`tree_v${v}_l${lod}_t`, p.trunk, b, d, 'trunk', bA, bN, false, 0);
@@ -315,7 +375,8 @@ export class ForestSystem {
           this.addMesh(`tree_v${v}_l${lod}_f`, p.foliage, b, d + 1, 'foliage', lA, lN, false, 0);
       }
       for (let c = 0; c < MAX_SHADOW_CASCADES; c++) {
-        const p = prims[c < 2 ? 1 : 2]!;
+        const p = prims[c < 2 ? 1 : 2];
+        if (!p) continue;
         const sb = BUCKET_COUNT + c * TREE_VARIANT_COUNT + v;
         const sd = TOTAL_DRAWS + (c * TREE_VARIANT_COUNT + v) * 2;
         const layer = CASCADE_SHADOW_LAYER_BASE + c;
@@ -334,7 +395,8 @@ export class ForestSystem {
             layer,
           );
       }
-      const impGeo = extractTreePrims(glbs[3]!.scene).first;
+      const impGlb = glbs[3];
+      const impGeo = impGlb ? extractTreePrims(impGlb.scene).first : undefined;
       if (impGeo) {
         const [b, d] = [v * TREE_LOD_COUNT + 3, v * DRAWS_PER_VARIANT + 6];
         this.addMesh(`tree_v${v}_imp`, impGeo, b, d, 'impostor', iA, iN, false, 0);
@@ -358,16 +420,16 @@ export class ForestSystem {
     this.materials.push(mat);
     let geo: THREE.BufferGeometry;
     let instGeo: THREE.InstancedBufferGeometry | null = null;
-    if (this.avoidIndirect) {
+    if (this.avoidIndirect || !this.indirectAttr) {
       instGeo = toInstancedGeometry(srcGeo);
       instGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000);
       geo = instGeo;
     } else {
       const cloned = srcGeo.clone();
       const idxCount = cloned.index ? cloned.index.count : cloned.getAttribute('position').count;
-      this.indirectAttr!.array[dIdx * 5] = idxCount;
-      this.indirectAttr!.needsUpdate = true;
-      cloned.setIndirect(this.indirectAttr!, dIdx * 20);
+      this.indirectAttr.array[dIdx * 5] = idxCount;
+      this.indirectAttr.needsUpdate = true;
+      cloned.setIndirect(this.indirectAttr, dIdx * 20);
       cloned.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000);
       geo = cloned;
     }
@@ -393,8 +455,12 @@ export class ForestSystem {
     this.bag.cnt.value = count;
     const dst = this.treeDataAttr.array as Float32Array;
     dst.set(trees.subarray(0, count * 8));
-    for (let i = 0; i < count; i++)
-      dst[i * 8 + 6] = Math.min(TREE_VARIANT_COUNT - 1, Math.max(0, Math.round(dst[i * 8 + 6]!)));
+    for (let i = 0; i < count; i++) {
+      dst[i * 8 + 6] = Math.min(
+        TREE_VARIANT_COUNT - 1,
+        Math.max(0, Math.round(dst[i * 8 + 6] ?? 0)),
+      );
+    }
     this.treeDataAttr.needsUpdate = true;
     this.cpuCuller?.resetLodState();
   }
@@ -446,9 +512,11 @@ export class ForestSystem {
     camera.updateMatrixWorld();
     this.projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
-    for (let i = 0; i < 6; i++) {
-      const pl = this.frustum.planes[i]!;
-      this.bag.planes[i]!.value.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
+    for (const i of [0, 1, 2, 3, 4, 5] as const) {
+      const pl = this.frustum.planes[i];
+      if (pl) {
+        this.planeUniforms[i].value.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
+      }
     }
     if (this.cpuCuller) {
       syncDirectForestBatches(
@@ -460,9 +528,9 @@ export class ForestSystem {
         this.bag,
         this.frustum.planes,
       );
-    } else {
-      renderer.compute(this.resetCompute!);
-      renderer.compute(this.cullCompute!);
+    } else if (this.resetCompute && this.cullCompute) {
+      void renderer.compute(this.resetCompute);
+      void renderer.compute(this.cullCompute);
     }
   }
 

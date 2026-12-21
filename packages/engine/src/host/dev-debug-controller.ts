@@ -6,10 +6,24 @@ import type {
   M2RuntimeSnapshot,
   SceneRuntimeSnapshot,
 } from '../core/editor-host';
+import {
+  createLiveDebugBridge,
+  type LiveDebugBridge,
+  type LiveDebugSnapshot,
+} from '../core/live-debug-bridge';
+import { buildLiveDebugSnapshot, type DeferredScreenshotCapturer } from '../core/runtime-sync';
+import type { GameplayDiagnosticsSnapshot } from '../gameplay/gameplay-session';
+import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
+import type { CelestialLightingState } from '../rendering/atmosphere/time-of-day';
+import type { CloudSystem } from '../rendering/clouds/cloud-system';
+import type { ForestSystem } from '../rendering/foliage/forest-system';
+import type { GrassSystem, GrassSystemDiagnostics } from '../rendering/foliage/grass-compute';
+import type { SparseFoliageSystem } from '../rendering/foliage/sparse-foliage';
 import type { PostProcessingSystem } from '../rendering/post-processing';
-import type { ResolvedQualityPolicy } from '../rendering/quality';
+import type { QualityTier, ResolvedQualityPolicy } from '../rendering/quality';
+import type { CdlodSelectionResult } from '../rendering/terrain/cdlod-quadtree';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
-import type { GrassSystem } from '../rendering/foliage/grass-compute';
+import type { EngineHostController } from './engine-host';
 
 export function updateWorldRenderSystems(params: {
   renderer: WebGPURenderer;
@@ -71,22 +85,31 @@ export function updateWorldRenderSystems(params: {
   return celestial;
 }
 
+function requireFirstCatalogEntry<T>(entries: Record<string, T>, domainName: string): T {
+  const firstEntry = Object.values(entries)[0];
+  if (firstEntry === undefined) {
+    throw new Error(`Expected at least one entry in ${domainName} catalog`);
+  }
+  return firstEntry;
+}
+
 export function resolveInitialCatalogProfiles(store: DocumentStore) {
-  const s = store.getState();
-  const envCatalog = s.getEffectiveState('environment');
-  const terrainRecipeCatalog = s.getEffectiveState('terrainRecipe');
-  const terrainMaterialCatalog = s.getEffectiveState('terrainMaterial');
-  const vegetationCatalog = s.getEffectiveState('vegetation');
+  const storeState = store.getState();
+  const envCatalog = storeState.getEffectiveState('environment');
+  const terrainRecipeCatalog = storeState.getEffectiveState('terrainRecipe');
+  const terrainMaterialCatalog = storeState.getEffectiveState('terrainMaterial');
+  const vegetationCatalog = storeState.getEffectiveState('vegetation');
   return {
     envCatalog,
     terrainRecipe:
       terrainRecipeCatalog.recipes['showcase/cdlod'] ??
-      Object.values(terrainRecipeCatalog.recipes)[0]!,
+      requireFirstCatalogEntry(terrainRecipeCatalog.recipes, 'terrainRecipe'),
     terrainMaterial:
-      terrainMaterialCatalog.materials.default ??
-      Object.values(terrainMaterialCatalog.materials)[0]!,
+      terrainMaterialCatalog.materials['default'] ??
+      requireFirstCatalogEntry(terrainMaterialCatalog.materials, 'terrainMaterial'),
     vegetationProfile:
-      vegetationCatalog.profiles.default ?? Object.values(vegetationCatalog.profiles)[0]!,
+      vegetationCatalog.profiles['default'] ??
+      requireFirstCatalogEntry(vegetationCatalog.profiles, 'vegetation'),
   };
 }
 
@@ -130,22 +153,6 @@ export function createStudioLazyMountController(
     destroyEditor: () => editorHandle?.destroy(),
   };
 }
-import {
-  createLiveDebugBridge,
-  type LiveDebugBridge,
-  type LiveDebugSnapshot,
-} from '../core/live-debug-bridge';
-import { buildLiveDebugSnapshot, type DeferredScreenshotCapturer } from '../core/runtime-sync';
-import type { GameplayDiagnosticsSnapshot } from '../gameplay/gameplay-session';
-import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
-import type { CelestialLightingState } from '../rendering/atmosphere/time-of-day';
-import type { CloudSystem } from '../rendering/clouds/cloud-system';
-import type { ForestSystem } from '../rendering/foliage/forest-system';
-import type { GrassSystemDiagnostics } from '../rendering/foliage/grass-compute';
-import type { SparseFoliageSystem } from '../rendering/foliage/sparse-foliage';
-import type { QualityTier } from '../rendering/quality';
-import type { CdlodSelectionResult } from '../rendering/terrain/cdlod-quadtree';
-import type { EngineHostController } from './engine-host';
 
 export function publishFrameRuntimeSnapshots(params: {
   qualityTier: QualityTier;

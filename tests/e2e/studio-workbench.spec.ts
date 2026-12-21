@@ -1,9 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   attachErrorCollectors,
   BANNED_JARGON_PATTERN,
   saveOptionalScreenshot,
   waitForRuntimeReady,
+  type DebugEngineHostView,
+  type EditorCameraPoseView,
 } from './e2e-helpers';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -15,6 +17,42 @@ async function bootStandaloneStudio(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="studio-editor-root"]')).toBeVisible();
   await expect(page.locator('[data-testid="studio-viewport-mount"] > #game-canvas')).toBeVisible();
   await expect(page.locator('[data-testid="player-hud"]')).toBeHidden();
+}
+
+async function readCombatGizmosVisibility(page: Page): Promise<boolean | undefined> {
+  return page.evaluate(() =>
+    (
+      window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined
+    )?.isCombatGizmosVisible(),
+  );
+}
+
+async function readEditorCameraPose(page: Page): Promise<EditorCameraPoseView> {
+  return page.evaluate(() => {
+    const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
+    if (!host) {
+      throw new Error('Missing window.__DEBUG_CTRL__.engineHost');
+    }
+    return host.getEditorCameraPose();
+  });
+}
+
+async function orbitAndZoomViewportCanvas(page: Page, viewportCanvas: Locator): Promise<void> {
+  const box = await viewportCanvas.boundingBox();
+  if (!box) {
+    throw new Error('Missing studio viewport canvas bounding box');
+  }
+  const centerX = box.x + box.width * 0.5;
+  const centerY = box.y + box.height * 0.5;
+
+  await page.keyboard.down('Alt');
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down({ button: 'left' });
+  await page.mouse.move(centerX + 150, centerY - 65, { steps: 10 });
+  await page.mouse.up({ button: 'left' });
+  await page.keyboard.up('Alt');
+  await page.mouse.wheel(0, -180);
+  await page.waitForTimeout(120);
 }
 
 test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
@@ -29,24 +67,17 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
 
     await saveOptionalScreenshot(page, 'studio-01-workbench-default.png');
 
-    // Exercise @basecn/menubar dropdown interaction on 视图 menu
     const menubar = editorRoot.locator('[data-testid="studio-menubar"]');
     await menubar.getByRole('menuitem', { name: '视图', exact: true }).click();
     const combatGizmoItem = page.getByRole('menuitemcheckbox', { name: /攻击与受击判定框/ });
     await expect(combatGizmoItem).toBeVisible();
     await combatGizmoItem.click();
-    await expect
-      .poll(() => page.evaluate(() => window.__DEBUG_CTRL__?.engineHost.isCombatGizmosVisible()))
-      .toBe(true);
+    await expect.poll(() => readCombatGizmosVisibility(page)).toBe(true);
 
-    // Toggle combat gizmo back off via F2 and close open Menubar popup before opening Command dialog
     await page.keyboard.press('Escape');
     await page.keyboard.press('F2');
-    await expect
-      .poll(() => page.evaluate(() => window.__DEBUG_CTRL__?.engineHost.isCombatGizmosVisible()))
-      .toBe(false);
+    await expect.poll(() => readCombatGizmosVisibility(page)).toBe(false);
 
-    // Open Cmd/Ctrl+K Command search dialog
     await page.keyboard.press('Control+KeyK');
     const cmdInput = page.getByPlaceholder('输入关键字定位场景节点、预制体、属性页或执行命令...');
     await expect(cmdInput).toBeVisible();
@@ -60,7 +91,6 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     await terrainCmdItem.click();
     await expect(cmdInput).toBeHidden();
 
-    // Verify inspector switched to 地形环境 tab and has zero banned jargon
     const inspector = editorRoot.locator('[data-testid="editor-inspector"]');
     await expect(inspector.getByText('地形实时更新', { exact: true })).toBeVisible();
     expect(await inspector.innerText()).not.toMatch(BANNED_JARGON_PATTERN);
@@ -75,28 +105,11 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     const { consoleErrors, pageErrors } = attachErrorCollectors(page);
     await bootStandaloneStudio(page);
 
-    const initialPose = await page.evaluate(() =>
-      window.__DEBUG_CTRL__!.engineHost.getEditorCameraPose(),
-    );
-
-    // Adjust EditorCamera pose in Edit mode via Alt+LMB orbit drag + wheel zoom in 3D viewport
+    const initialPose = await readEditorCameraPose(page);
     const viewportCanvas = page.locator('[data-testid="studio-viewport-mount"] > #game-canvas');
-    const box = (await viewportCanvas.boundingBox())!;
-    const cx = box.x + box.width * 0.5;
-    const cy = box.y + box.height * 0.5;
+    await orbitAndZoomViewportCanvas(page, viewportCanvas);
 
-    await page.keyboard.down('Alt');
-    await page.mouse.move(cx, cy);
-    await page.mouse.down({ button: 'left' });
-    await page.mouse.move(cx + 150, cy - 65, { steps: 10 });
-    await page.mouse.up({ button: 'left' });
-    await page.keyboard.up('Alt');
-    await page.mouse.wheel(0, -180);
-    await page.waitForTimeout(120);
-
-    const editedPose = await page.evaluate(() =>
-      window.__DEBUG_CTRL__!.engineHost.getEditorCameraPose(),
-    );
+    const editedPose = await readEditorCameraPose(page);
     const editMoveDelta = Math.hypot(
       editedPose.position[0] - initialPose.position[0],
       editedPose.position[1] - initialPose.position[1],
@@ -104,7 +117,6 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     );
     expect(editMoveDelta).toBeGreaterThan(2.0);
 
-    // F5 -> Enter Play mode and move player away from spawn (0, y, -14)
     await page.keyboard.press('F5');
     const toolbar = page.locator('[data-testid="studio-toolbar"]');
     await expect(toolbar.getByText('试玩中', { exact: true })).toBeVisible();
@@ -115,27 +127,38 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     await page.keyboard.up('KeyW');
 
     const playDistFromSpawn = await page.evaluate(() => {
-      const p = window.__SCENE_STATE__!.gameplay.playerPosition;
+      const state = window.__SCENE_STATE__;
+      if (!state) {
+        throw new Error('Missing window.__SCENE_STATE__');
+      }
+      const p = state.gameplay.playerPosition;
       return Math.hypot(p[0], p[2] + 14);
     });
     expect(playDistFromSpawn).toBeGreaterThan(2.0);
 
     const playCamDistFromEdit = await page.evaluate((ep) => {
-      const c = window.__DEBUG_CTRL__!.engineHost.getCamera().position;
+      const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
+      if (!host) {
+        throw new Error('Missing window.__DEBUG_CTRL__.engineHost');
+      }
+      const c = host.getCamera().position;
       return Math.hypot(c.x - ep[0], c.y - ep[1], c.z - ep[2]);
     }, editedPose.position);
     expect(playCamDistFromEdit).toBeGreaterThan(3.0);
 
-    // F5 -> Stop Play mode: assert EditorCamera pose preserved & player reset to spawn
     await page.keyboard.press('F5');
     await expect(toolbar.getByText('编辑模式', { exact: true })).toBeVisible();
     await expect(page.locator('[data-testid="player-hud"]')).toBeHidden();
 
     const restored = await page.evaluate(() => {
-      const host = window.__DEBUG_CTRL__!.engineHost;
+      const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
+      const state = window.__SCENE_STATE__;
+      if (!host || !state) {
+        throw new Error('Missing debug engineHost or __SCENE_STATE__');
+      }
       const pose = host.getEditorCameraPose();
       const cam = host.getCamera();
-      const gp = window.__SCENE_STATE__!.gameplay;
+      const gp = state.gameplay;
       return {
         pose,
         camPos: [cam.position.x, cam.position.y, cam.position.z] as [number, number, number],
@@ -150,12 +173,12 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
       };
     });
 
-    for (let i = 0; i < 3; i++) {
-      expect(restored.pose.position[i]).toBeCloseTo(editedPose.position[i]!, 2);
-      expect(restored.camPos[i]).toBeCloseTo(editedPose.position[i]!, 2);
+    for (const axisIndex of [0, 1, 2] as const) {
+      expect(restored.pose.position[axisIndex]).toBeCloseTo(editedPose.position[axisIndex], 2);
+      expect(restored.camPos[axisIndex]).toBeCloseTo(editedPose.position[axisIndex], 2);
     }
-    for (let i = 0; i < 4; i++) {
-      expect(restored.camQuat[i]).toBeCloseTo(editedPose.quaternion[i]!, 3);
+    for (const quatIndex of [0, 1, 2, 3] as const) {
+      expect(restored.camQuat[quatIndex]).toBeCloseTo(editedPose.quaternion[quatIndex], 3);
     }
     expect(restored.playerSpawnDist).toBeLessThan(0.6);
     expect(restored.encounterPhase).toBe('Pending');
@@ -174,9 +197,8 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     await inspector.getByRole('tab', { name: '地形环境', exact: true }).click();
     await expect(inspector.getByText('地形实时更新', { exact: true })).toBeVisible();
 
-    // Turn off auto-rebuild first so clicking 立即重新生成 deterministically drives the worker run
-    const autoSwitch = inspector.getByRole('switch').first();
-    await autoSwitch.click();
+    const manualRebuildToggle = inspector.getByRole('switch').first();
+    await manualRebuildToggle.click();
 
     const seedInput = inspector.getByRole('textbox', { name: '地形随机种子' });
     await expect(seedInput).toBeVisible();
@@ -188,13 +210,16 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     await expect(rebuildBtn).toBeEnabled();
 
     await page.evaluate(() => {
-      (window as unknown as { __TERRAIN_REBUILT__?: boolean }).__TERRAIN_REBUILT__ = false;
-      const host = window.__DEBUG_CTRL__!.engineHost;
+      window.__TERRAIN_REBUILT__ = false;
+      const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
+      if (!host) {
+        throw new Error('Missing window.__DEBUG_CTRL__.engineHost');
+      }
       let sawBuilding = false;
       const unsub = host.subscribeTerrainBuildState((st) => {
         if (st.status === 'building') sawBuilding = true;
         else if (sawBuilding && st.status === 'idle' && st.error === null) {
-          (window as unknown as { __TERRAIN_REBUILT__?: boolean }).__TERRAIN_REBUILT__ = true;
+          window.__TERRAIN_REBUILT__ = true;
           unsub();
         }
       });
@@ -203,7 +228,7 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     await rebuildBtn.click();
     await page.waitForFunction(
       () =>
-        Boolean((window as unknown as { __TERRAIN_REBUILT__?: boolean }).__TERRAIN_REBUILT__) &&
+        Boolean(window.__TERRAIN_REBUILT__) &&
         window.__SCENE_STATE__?.terrainReady === true &&
         (window.__SCENE_STATE__?.activePatches ?? 0) > 0,
       { timeout: 30_000 },
@@ -233,7 +258,6 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     const originalSpeed = await speedInput.inputValue();
     expect(originalSpeed).not.toBe('13.6');
 
-    // Enter Play mode (F5) and verify compact docked HUD has zero overlap between vitals & hotbar
     await page.keyboard.press('F5');
     await expect(page.locator('[data-testid="studio-toolbar"]').getByText('试玩中')).toBeVisible();
     await expect(inspector.getByText('试玩实时调参中', { exact: true })).toBeVisible();
@@ -255,7 +279,6 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
     });
     expect(hudNonOverlapping).toBe(true);
 
-    // Edit locomotion speed live in Play mode -> creates session override
     await speedInput.click();
     await speedInput.fill('13.6');
     await speedInput.press('Enter');
@@ -266,11 +289,9 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
 
     await saveOptionalScreenshot(page, 'studio-04-combat-feel-play.png');
 
-    // Promote session override to draft
     await promoteBtn.click();
     await expect(promoteBtn).toBeDisabled();
 
-    // Exit Play mode (F5) -> assert promoted value persists in draft
     await page.keyboard.press('F5');
     await expect(
       page.locator('[data-testid="studio-toolbar"]').getByText('编辑模式'),
@@ -328,11 +349,12 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
 
     await page.waitForFunction(
       (targetId) => {
-        const scene = window.__DEBUG_CTRL__?.engineHost.getScene();
+        const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
+        const scene = host?.getScene();
         if (!scene) return false;
         let meshCount = 0;
         scene.traverse((obj) => {
-          if (obj.userData?.levelInstanceId === targetId && obj.isMesh) {
+          if (obj.userData?.['levelInstanceId'] === targetId && obj.isMesh) {
             meshCount++;
           }
         });

@@ -115,41 +115,40 @@ function normalizeNumericOnly(segments: readonly string[]): string {
   return segments.map((s) => (s === '*' || /^\d+$/.test(s) ? '*' : s)).join('.');
 }
 
-/**
- * Normalizes concrete array indices (`0`, `'2'`) and dynamic record map keys
- * (such as profile IDs, `'showcase/cdlod'`, `'scene/pillar'`, or weapon IDs)
- * into canonical `'*'` wildcard dot-paths used by the field metadata registry.
- */
 export function resolveWildcardPath(path: string | readonly (string | number)[]): string {
-  const raw = toSegments(path);
-  const out: string[] = [];
+  const rawSegments = toSegments(path);
+  const normalizedSegments: string[] = [];
 
-  for (let i = 0; i < raw.length; i += 1) {
-    const seg = raw[i]!;
-    if (seg === '*' || /^\d+$/.test(seg)) {
-      out.push('*');
+  for (const [index, segment] of rawSegments.entries()) {
+    if (segment === '*' || /^\d+$/.test(segment)) {
+      normalizedSegments.push('*');
       continue;
     }
-    if (i === 1 && TOP_RECORD_CONTAINERS.has(out[0]!)) {
-      out.push('*');
-      continue;
-    }
-    if (i === 2 && out[0] === 'weaponAssets' && out[1] === 'animationPacks') {
-      out.push('*');
+    const rootSegment = normalizedSegments[0];
+    if (index === 1 && rootSegment !== undefined && TOP_RECORD_CONTAINERS.has(rootSegment)) {
+      normalizedSegments.push('*');
       continue;
     }
     if (
-      i === 3 &&
-      out[0] === 'profiles' &&
-      out[1] === '*' &&
-      (out[2] === 'weaponArchetypes' || out[2] === 'enemyArchetypes')
+      index === 2 &&
+      rootSegment === 'weaponAssets' &&
+      normalizedSegments[1] === 'animationPacks'
     ) {
-      out.push('*');
+      normalizedSegments.push('*');
       continue;
     }
-    out.push(seg);
+    if (
+      index === 3 &&
+      rootSegment === 'profiles' &&
+      normalizedSegments[1] === '*' &&
+      (normalizedSegments[2] === 'weaponArchetypes' || normalizedSegments[2] === 'enemyArchetypes')
+    ) {
+      normalizedSegments.push('*');
+      continue;
+    }
+    normalizedSegments.push(segment);
   }
-  return out.join('.');
+  return normalizedSegments.join('.');
 }
 
 function matchInRegistry(
@@ -164,10 +163,14 @@ function matchInRegistry(
   const numericWildcard = normalizeNumericOnly(segments);
   if (Object.hasOwn(registry, numericWildcard)) return registry[numericWildcard];
 
-  // Also check top-level record wildcard while keeping nested named keys (e.g. weaponArchetypes.one_hand_melee)
-  if (segments.length >= 2 && TOP_RECORD_CONTAINERS.has(segments[0]!)) {
-    const partialSegments = [segments[0]!, '*', ...segments.slice(2)].map((s) =>
-      s === '*' || /^\d+$/.test(s) ? '*' : s,
+  const firstSegment = segments[0];
+  if (
+    segments.length >= 2 &&
+    firstSegment !== undefined &&
+    TOP_RECORD_CONTAINERS.has(firstSegment)
+  ) {
+    const partialSegments = [firstSegment, '*', ...segments.slice(2)].map((segment) =>
+      segment === '*' || /^\d+$/.test(segment) ? '*' : segment,
     );
     const partialKey = partialSegments.join('.');
     if (Object.hasOwn(registry, partialKey)) return registry[partialKey];
@@ -176,7 +179,6 @@ function matchInRegistry(
   const fullWildcard = resolveWildcardPath(segments);
   if (Object.hasOwn(registry, fullWildcard)) return registry[fullWildcard];
 
-  // Fallback for vector tuple element queries (e.g. translation.0 -> translation)
   if (fullWildcard.endsWith('.*')) {
     const parentKey = fullWildcard.slice(0, -2);
     const parentMeta = registry[parentKey];

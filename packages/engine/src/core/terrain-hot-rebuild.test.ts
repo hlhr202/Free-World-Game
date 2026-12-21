@@ -61,21 +61,22 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
       const abortedSignals: AbortSignal[] = [];
       const pendingResolvers: Array<{
         seed: number;
-        signal?: AbortSignal;
+        signal?: AbortSignal | undefined;
         resolve: (res: TerrainWorkerSuccess) => void;
       }> = [];
 
       const workerRunner: TerrainWorkerRunner = (recipe, _veg, _mat, opts) =>
         new Promise<TerrainWorkerSuccess>((resolve, reject) => {
-          opts?.signal?.addEventListener(
+          const signal = opts?.signal;
+          signal?.addEventListener(
             'abort',
             () => {
-              abortedSignals.push(opts.signal!);
+              abortedSignals.push(signal);
               reject(new Error('Terrain worker request aborted'));
             },
             { once: true },
           );
-          pendingResolvers.push({ seed: recipe.rootSeed, signal: opts?.signal, resolve });
+          pendingResolvers.push({ seed: recipe.rootSeed, signal, resolve });
         });
 
       const terrainSystem = {
@@ -149,13 +150,13 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
         isEditMode: () => true,
       });
 
-      // 3 rapid terrainRecipe updates within 300ms -> coalesced into 1 worker call
       for (const nextSeed of [101, 102, 103]) {
         store.getState().updateDraft(
           'terrainRecipe',
           (draft) => {
-            const key = Object.keys(draft.recipes)[0]!;
-            draft.recipes[key]!.rootSeed = nextSeed;
+            const firstRecipe = Object.values(draft.recipes)[0];
+            if (!firstRecipe) throw new Error('Expected default terrain recipe');
+            firstRecipe.rootSeed = nextSeed;
           },
           `seed ${nextSeed}`,
         );
@@ -163,18 +164,17 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
       }
       expect(pendingResolvers).toHaveLength(0);
 
-      // Advance remaining 200ms -> triggers 1 worker call for seed 103
       vi.advanceTimersByTime(210);
       expect(pendingResolvers).toHaveLength(1);
       expect(pendingResolvers[0]?.seed).toBe(103);
       expect(controller.getState().status).toBe('building');
 
-      // Trigger another edit while seed 103 is still running -> immediately aborts seed 103!
       store.getState().updateDraft(
         'terrainRecipe',
         (draft) => {
-          const key = Object.keys(draft.recipes)[0]!;
-          draft.recipes[key]!.rootSeed = 204;
+          const firstRecipe = Object.values(draft.recipes)[0];
+          if (!firstRecipe) throw new Error('Expected default terrain recipe');
+          firstRecipe.rootSeed = 204;
         },
         'seed 204',
       );
@@ -184,7 +184,9 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
       expect(pendingResolvers).toHaveLength(2);
       expect(pendingResolvers[1]?.seed).toBe(204);
 
-      pendingResolvers[1]!.resolve(makeDummyWorkerSuccess(204, 65.2));
+      const secondPending = pendingResolvers[1];
+      if (!secondPending) throw new Error('Expected second terrain worker request');
+      secondPending.resolve(makeDummyWorkerSuccess(204, 65.2));
       await Promise.resolve();
       await Promise.resolve();
 
@@ -197,7 +199,6 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
         error: null,
       });
 
-      // Moving a level marker in edit mode triggers syncEditModeActorsFromLevel
       store.getState().updateDraft(
         'level',
         (draft) => {

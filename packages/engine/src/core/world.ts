@@ -54,7 +54,7 @@ export const PrefabInstanceId = trait({
 });
 
 export const LocomotionStateTrait = trait({
-  state: 'Idle' as LocomotionState,
+  state: 'Idle',
   vx: 0,
   vy: 0,
   vz: 0,
@@ -65,7 +65,7 @@ export const LocomotionStateTrait = trait({
 });
 
 export const CombatActionTrait = trait({
-  upperAction: 'None' as UpperActionState,
+  upperAction: 'None',
   comboIndex: 0,
   phaseTimer: 0,
   comboWindowTimer: 0,
@@ -97,7 +97,7 @@ export const WeaponLoadoutTrait = trait({
 
 export const EnemyAiTrait = trait({
   archetypeId: 'placeholder_grunt',
-  state: 'Idle' as EnemyAiState,
+  state: 'Idle',
   stateTimer: 0,
   attackCooldownTimer: 0,
   spawnX: 0,
@@ -126,7 +126,7 @@ export const ProjectileTrait = trait({
 });
 
 export const ObjectiveStateTrait = trait({
-  phase: 'Pending' as ObjectivePhase,
+  phase: 'Pending',
   objectiveId: 'ruins_guardian',
   label: '目标：击败遗迹守卫',
   enemiesRemaining: 0,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import * as THREE from 'three/webgpu';
+import * as tsl from 'three/tsl';
 import { estimateRingMaxInstances } from './foliage-direct-instancing';
 import { ForestCpuCuller } from './forest-cpu-cull';
 import {
@@ -22,28 +23,25 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
   it('selects stable LODs across hysteresis band without boundary oscillation', () => {
     const focalPx = 1040;
     const scale = 1.0;
+    const farImpostorDistanceM = 650;
+    const nearHeroDistanceM = 25;
+    const lod2ToLod3HysteresisDistanceM = 480;
 
-    // Far tree stays at impostor LOD 3
-    expect(selectTreeLodCpu(650, scale, focalPx, 3)).toBe(3);
-    // Near tree stays at hero LOD 0
-    expect(selectTreeLodCpu(25, scale, focalPx, 0)).toBe(0);
-
-    // At the LOD2 <-> LOD3 hysteresis zone (proj * 0.22 between 0.40 and 0.55 => dist ~416..572m),
-    // current LOD 3 remains 3 instead of oscillating with LOD 2.
-    const hysteresisDistM = 480;
-    expect(selectTreeLodCpu(hysteresisDistM, scale, focalPx, 3)).toBe(3);
-    expect(selectTreeLodCpu(hysteresisDistM, scale, focalPx, 2)).toBe(2);
+    expect(selectTreeLodCpu(farImpostorDistanceM, scale, focalPx, 3)).toBe(3);
+    expect(selectTreeLodCpu(nearHeroDistanceM, scale, focalPx, 0)).toBe(0);
+    expect(selectTreeLodCpu(lod2ToLod3HysteresisDistanceM, scale, focalPx, 3)).toBe(3);
+    expect(selectTreeLodCpu(lod2ToLod3HysteresisDistanceM, scale, focalPx, 2)).toBe(2);
   });
 
   it('clamps tree counts and quantizes variant indices in ForestSystem.applyTrees', () => {
     const forest = new ForestSystem();
     const raw = new Float32Array(3 * 8);
-    // Tree 0: valid variant 2
-    raw.set([10, 0, -20, 0.5, 1.0, 1.0, 2.2, 101], 0);
-    // Tree 1: out-of-range variant 99 -> clamped to TREE_VARIANT_COUNT - 1
-    raw.set([-15, 2, 30, 1.1, 0.95, 1.05, 99, 202], 8);
-    // Tree 2: negative variant -4 -> clamped to 0
-    raw.set([40, 1, 12, 2.4, 1.02, 0.98, -4, 303], 16);
+    const validVariantPlacement = [10, 0, -20, 0.5, 1.0, 1.0, 2.2, 101];
+    const aboveMaxVariantPlacement = [-15, 2, 30, 1.1, 0.95, 1.05, 99, 202];
+    const negativeVariantPlacement = [40, 1, 12, 2.4, 1.02, 0.98, -4, 303];
+    raw.set(validVariantPlacement, 0);
+    raw.set(aboveMaxVariantPlacement, 8);
+    raw.set(negativeVariantPlacement, 16);
 
     forest.applyTrees(raw, 3);
     const diag = forest.getDiagnostics();
@@ -58,7 +56,7 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
   it('configures previousPositionNode on trunk/foliage TreeStandardNodeMaterial for TRAA velocity', () => {
     const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     const forest = new ForestSystem();
-    const bag = (forest as unknown as { bag: Parameters<typeof buildTreeMaterial>[5] }).bag;
+    const bag = forest.getUniformBag();
 
     const trunkMat = buildTreeMaterial(0, TREE_RESIDENT_CAP, 'trunk', tex, tex, bag);
     const foliageMat = buildTreeMaterial(0, TREE_RESIDENT_CAP, 'foliage', tex, tex, bag);
@@ -68,7 +66,6 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     expect(trunkMat.previousPositionNode).not.toBeNull();
     expect(foliageMat.previousPositionNode).not.toBeNull();
     expect(impostorMat.previousPositionNode).toBeNull();
-    // Shadow-aware diffuse transmission replaces unshadowed emissiveNode to prevent Golden Hour neon leaf oversaturation
     expect(trunkMat.transmissionStrength).toBe(0);
     expect(foliageMat.transmissionStrength).toBeGreaterThan(0);
     expect(impostorMat.transmissionStrength).toBeGreaterThan(0);
@@ -86,23 +83,23 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     const shared = createGrassSharedUniformState();
     const bank = buildGrassTemplateBank(0);
     const instStorage = new THREE.StorageBufferAttribute(new Float32Array(16), 4);
-    const handle = createGrassMaterial({
+    const grassMaterial = createGrassMaterial({
       templateBank: bank,
       instanceStorage: instStorage,
       sharedState: shared,
     });
 
-    // First update initializes both current and previous time to avoid a frame-0 jump
-    handle.update(1.25);
-    expect(shared.params.x).toBeCloseTo(1.25, 6);
-    expect(shared.motion.x).toBeCloseTo(1.25, 6);
+    const initialFrameTimeSec = 1.25;
+    grassMaterial.update(initialFrameTimeSec);
+    expect(shared.params.x).toBeCloseTo(initialFrameTimeSec, 6);
+    expect(shared.motion.x).toBeCloseTo(initialFrameTimeSec, 6);
 
-    // Subsequent update advances current time while preserving previous frame time in motion.x
-    handle.update(1.266);
-    expect(shared.params.x).toBeCloseTo(1.266, 6);
-    expect(shared.motion.x).toBeCloseTo(1.25, 6);
+    const nextFrameTimeSec = 1.266;
+    grassMaterial.update(nextFrameTimeSec);
+    expect(shared.params.x).toBeCloseTo(nextFrameTimeSec, 6);
+    expect(shared.motion.x).toBeCloseTo(initialFrameTimeSec, 6);
 
-    handle.dispose();
+    grassMaterial.dispose();
     bank.geometry.dispose();
   });
 
@@ -113,9 +110,9 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
 
     const sparse = new SparseFoliageSystem();
     const placements = new Float32Array(2 * 8);
-    // Species 4 = rock_moss_set_01_v1 (one near at 20m, one far at 300m)
-    placements.set([10, 0, -10, 0.3, 1.1, 1.0, 4, 1], 0);
-    placements.set([200, 5, -220, 1.2, 0.9, 1.05, 4, 2], 8);
+    const rockSpeciesIdx = 4;
+    placements.set([10, 0, -10, 0.3, 1.1, 1.0, rockSpeciesIdx, 1], 0);
+    placements.set([200, 5, -220, 1.2, 0.9, 1.05, rockSpeciesIdx, 2], 8);
     sparse.applyTerrainData({ sparseFoliage: placements, sparseCount: 2 });
 
     const rocks = sparse.getRockMetadata();
@@ -148,11 +145,8 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     );
     stemGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 1, 0, 1], 2));
     stemGeo.setIndex([0, 1, 2]);
-    const uWind = { value: new THREE.Vector4(1, 0, 0.4, 1) } as unknown as THREE.UniformNode<
-      'vec4',
-      THREE.Vector4
-    >;
-    const uTime = { value: 0 } as unknown as THREE.UniformNode<'float', number>;
+    const uWind = tsl.uniform(new THREE.Vector4(1, 0, 0.4, 1));
+    const uTime = tsl.uniform(0);
     wildflowers.initAssets(tex, tex, [stemGeo], [stemGeo], uWind, uTime, uTime);
     for (const child of wildflowers.group.children) {
       const mesh = child as THREE.Mesh;
@@ -189,12 +183,12 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     );
 
     const treeData = new Float32Array(3 * 8);
-    // Tree 0: close in front (z = -22, variant 1) -> transitions from initial LOD 3 to LOD 0 (cross-fade emits 2 slots!)
-    treeData.set([0, 0, -22, 0.2, 1.0, 1.0, 1, 100], 0);
-    // Tree 1: far in front (z = -700, variant 4) -> stays at LOD 3 (single slot, dither = 31)
-    treeData.set([5, 0, -700, 0.8, 1.0, 1.0, 4, 200], 8);
-    // Tree 2: behind camera (z = +80, variant 2) -> culled from main frustum, but inside ortho shadow cascade 0
-    treeData.set([0, 0, 80, 0.0, 1.0, 1.0, 2, 300], 16);
+    const closeCrossFadingTree = [0, 0, -22, 0.2, 1.0, 1.0, 1, 100];
+    const farSteadyImpostorTree = [5, 0, -700, 0.8, 1.0, 1.0, 4, 200];
+    const behindCameraShadowOnlyTree = [0, 0, 80, 0.0, 1.0, 1.0, 2, 300];
+    treeData.set(closeCrossFadingTree, 0);
+    treeData.set(farSteadyImpostorTree, 8);
+    treeData.set(behindCameraShadowOnlyTree, 16);
 
     const outSlots = new Float32Array(64 * 6 * 2);
     const total = culler.cull({
@@ -222,8 +216,6 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
       outSlots,
     });
 
-    // Tree 0 emits 2 main cross-fade slots (v1 lod0 incoming + v1 lod3 outgoing) + 1 shadow slot (3);
-    // Tree 1 emits 1 main slot (v4 lod3) (1); Tree 2 emits 0 main slots + 1 shadow slot (1) => 5 slots total.
     expect(total).toBe(5);
     expect(culler.bucketCounts[1 * 4 + 0]).toBe(1);
     expect(culler.bucketCounts[1 * 4 + 3]).toBe(1);
@@ -231,9 +223,8 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     expect(culler.bucketCounts[24 + 1]).toBe(1);
     expect(culler.bucketCounts[24 + 2]).toBe(1);
 
-    // Verify incoming vs outgoing dither values for cross-fading Tree 0
-    const offIncoming = culler.bucketOffsets[1 * 4 + 0]!;
-    const offOutgoing = culler.bucketOffsets[1 * 4 + 3]!;
+    const offIncoming = culler.bucketOffsets[1 * 4 + 0] ?? 0;
+    const offOutgoing = culler.bucketOffsets[1 * 4 + 3] ?? 0;
     expect(outSlots[offIncoming * 2]).toBe(0);
     expect(outSlots[offIncoming * 2 + 1]).toBe(16);
     expect(outSlots[offOutgoing * 2]).toBe(0);

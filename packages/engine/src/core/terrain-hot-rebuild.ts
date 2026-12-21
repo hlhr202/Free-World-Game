@@ -35,13 +35,13 @@ export interface TerrainHotRebuildOptions {
   store: DocumentStore;
   terrainSystem: TerrainSystem;
   grassSystem: GrassSystem;
-  forestSystem?: ForestSystem | null;
+  forestSystem?: ForestSystem | null | undefined;
   sparseFoliageSystem: SparseFoliageSystem;
   atmosphere: AtmosphereSystem;
   gameplaySession: GameplaySession;
-  debounceMs?: number;
-  workerRunner?: TerrainWorkerRunner;
-  onTerrainApplied?: (res: TerrainWorkerSuccess) => void;
+  debounceMs?: number | undefined;
+  workerRunner?: TerrainWorkerRunner | undefined;
+  onTerrainApplied?: ((res: TerrainWorkerSuccess) => void) | undefined;
 }
 
 export interface TerrainHotRebuildController {
@@ -55,30 +55,38 @@ export interface TerrainHotRebuildController {
   dispose(): void;
 }
 
+function requireCatalogEntry<T>(entries: Record<string, T>, domainName: string): T {
+  const firstEntry = Object.values(entries)[0];
+  if (firstEntry === undefined) {
+    throw new Error(`Missing default entry in ${domainName} catalog`);
+  }
+  return firstEntry;
+}
+
 function resolveActiveTerrainInputs(store: DocumentStore): {
   recipe: TerrainRecipe;
   vegetation: VegetationProfile;
   material: TerrainMaterial;
 } {
-  const s = store.getState();
-  const recipeCat = s.getEffectiveState('terrainRecipe');
+  const storeState = store.getState();
+  const recipeCat = storeState.getEffectiveState('terrainRecipe');
   const activeRecipeKey = (recipeCat as { activeRecipe?: string }).activeRecipe;
   const recipe =
     (activeRecipeKey ? recipeCat.recipes[activeRecipeKey] : undefined) ??
     recipeCat.recipes['showcase/cdlod'] ??
-    Object.values(recipeCat.recipes)[0]!;
+    requireCatalogEntry(recipeCat.recipes, 'terrainRecipe');
 
-  const vegCat = s.getEffectiveState('vegetation');
+  const vegCat = storeState.getEffectiveState('vegetation');
   const vegetation =
     vegCat.profiles[vegCat.activeProfile] ??
-    vegCat.profiles.default ??
-    Object.values(vegCat.profiles)[0]!;
+    vegCat.profiles['default'] ??
+    requireCatalogEntry(vegCat.profiles, 'vegetation');
 
-  const matCat = s.getEffectiveState('terrainMaterial');
+  const matCat = storeState.getEffectiveState('terrainMaterial');
   const material =
     matCat.materials[matCat.activeMaterial] ??
-    matCat.materials.default ??
-    Object.values(matCat.materials)[0]!;
+    matCat.materials['default'] ??
+    requireCatalogEntry(matCat.materials, 'terrainMaterial');
 
   return { recipe, vegetation, material };
 }

@@ -50,7 +50,9 @@ export function TerrainEnvInspector({
   );
 
   useEffect(() => {
-    if (!engineHost) return;
+    if (!engineHost) {
+      return undefined;
+    }
     setAutoRebuild(engineHost.isAutoTerrainRebuildEnabled());
     return engineHost.subscribeTerrainBuildState((next) => setBuildState(next));
   }, [engineHost]);
@@ -283,7 +285,7 @@ export function TerrainEnvInspector({
                           value={c.radiusM}
                           onChange={(v) =>
                             updateRecipe((r) => {
-                              if (r.constraints[idx]) r.constraints[idx]!.radiusM = v;
+                              if (r.constraints[idx]) r.constraints[idx].radiusM = v;
                             }, '调整路面半宽')
                           }
                           onScrubStart={() => beginTx('调整路面半宽')}
@@ -298,7 +300,7 @@ export function TerrainEnvInspector({
                           value={c.blendM}
                           onChange={(v) =>
                             updateRecipe((r) => {
-                              if (r.constraints[idx]) r.constraints[idx]!.blendM = v;
+                              if (r.constraints[idx]) r.constraints[idx].blendM = v;
                             }, '调整边坡过渡')
                           }
                           onScrubStart={() => beginTx('调整边坡过渡')}
@@ -313,7 +315,7 @@ export function TerrainEnvInspector({
                           value={c.targetHeightM}
                           onChange={(v) =>
                             updateRecipe((r) => {
-                              if (r.constraints[idx]) r.constraints[idx]!.targetHeightM = v;
+                              if (r.constraints[idx]) r.constraints[idx].targetHeightM = v;
                             }, '调整目标高度')
                           }
                           onScrubStart={() => beginTx('调整目标高度')}

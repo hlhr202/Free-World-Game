@@ -7,7 +7,6 @@ export interface AccordionProps extends Omit<
   AccordionPrimitive.Root.Props<string>,
   'value' | 'defaultValue'
 > {
-  /** Supports both Base UI `multiple` and shadcn-style `type="single" | "multiple"`. */
   type?: 'single' | 'multiple' | undefined;
   collapsible?: boolean | undefined;
   value?: string | readonly string[] | undefined;

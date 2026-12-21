@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { AUTHORED_DOMAINS, handleAuthoringEndpoint } from './authoring-endpoints.ts';
 import {
   DEFAULT_COMMANDS_WAIT_MS,
@@ -11,9 +11,17 @@ import {
   sendJson,
   sendRawJson,
   waitWithTimeout,
+  type HttpResponseWriter,
 } from './http-helpers.ts';
 
-export { AUTHORED_DOMAINS, handleAuthoringEndpoint, resolveSafeSubpath, sendJson, sendRawJson };
+export {
+  AUTHORED_DOMAINS,
+  handleAuthoringEndpoint,
+  resolveSafeSubpath,
+  sendJson,
+  sendRawJson,
+  type HttpResponseWriter,
+};
 
 const MAX_COMMAND_QUEUE = 128;
 const MAX_COMMAND_RESULTS = 256;
@@ -27,11 +35,17 @@ export interface DebugCommand {
 
 export interface DebugCommandResult {
   id: number;
-  type?: string;
+  type?: string | undefined;
   ok: boolean;
   result?: unknown;
-  error?: string;
+  error?: string | undefined;
   completedAt: number;
+}
+
+export interface ScreenshotMetadata {
+  width?: number | undefined;
+  height?: number | undefined;
+  capturedAt: number;
 }
 
 export interface DebugState {
@@ -40,7 +54,7 @@ export interface DebugState {
   lastSnapshot: unknown;
   lastSnapshotAt: number | null;
   lastScreenshotPng: Buffer | null;
-  lastScreenshotMeta: { width?: number; height?: number; capturedAt: number } | null;
+  lastScreenshotMeta: ScreenshotMetadata | null;
   commandQueue: DebugCommand[];
   commandResults: Map<number, DebugCommandResult>;
   commandWaiters: Set<() => void>;
@@ -67,14 +81,14 @@ export function createDebugState(mode = 'dev'): DebugState {
 }
 
 function waitForCommandResult(
-  req: IncomingMessage,
+  request: IncomingMessage,
   state: DebugState,
   commandId: number,
   timeoutMs: number,
 ): Promise<DebugCommandResult | null> {
   const existing = state.commandResults.get(commandId);
   if (existing) return Promise.resolve(existing);
-  return waitWithTimeout<DebugCommandResult | null>(req, timeoutMs, null, (finish) => {
+  return waitWithTimeout<DebugCommandResult | null>(request, timeoutMs, null, (finish) => {
     const bucket = state.resultWaiters.get(commandId) ?? new Set();
     state.resultWaiters.set(commandId, bucket);
     bucket.add(finish);
@@ -96,71 +110,89 @@ function recordCommandResult(state: DebugState, result: DebugCommandResult): voi
   const waiters = state.resultWaiters.get(result.id);
   if (waiters) {
     state.resultWaiters.delete(result.id);
-    for (const w of waiters) w(result);
+    for (const waiter of waiters) waiter(result);
   }
 }
 
 async function handleScreenshotEndpoint(
-  req: IncomingMessage,
-  res: ServerResponse,
+  request: IncomingMessage,
+  response: HttpResponseWriter,
   params: URLSearchParams,
   state: DebugState,
 ): Promise<void> {
-  if (req.method === 'GET') {
-    if (!state.lastScreenshotPng) return sendError(res, 404, 'No screenshot captured yet');
-    res.writeHead(200, {
+  if (request.method === 'GET') {
+    if (!state.lastScreenshotPng) {
+      sendError(response, 404, 'No screenshot captured yet');
+      return;
+    }
+    response.writeHead(200, {
       'Content-Type': 'image/png',
       'Content-Length': String(state.lastScreenshotPng.length),
       'Cache-Control': 'no-cache',
     });
-    return void res.end(state.lastScreenshotPng);
+    response.end(state.lastScreenshotPng);
+    return;
   }
-  if (req.method !== 'POST') return sendError(res, 405, 'Method Not Allowed');
-  const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+  if (request.method !== 'POST') {
+    sendError(response, 405, 'Method Not Allowed');
+    return;
+  }
+  const contentType = (request.headers['content-type'] ?? '').toLowerCase();
   let decoded: Buffer;
   let width: number | undefined;
   let height: number | undefined;
-  if (ct.startsWith('image/png') || ct.startsWith('application/octet-stream')) {
+  if (contentType.startsWith('image/png') || contentType.startsWith('application/octet-stream')) {
     try {
-      decoded = await readRawBody(req, 32 * 1024 * 1024);
-    } catch (err) {
-      return sendError(res, 400, String(err));
+      decoded = await readRawBody(request, 32 * 1024 * 1024);
+    } catch (error) {
+      sendError(response, 400, String(error));
+      return;
     }
-    const [w, h] = [Number(params.get('width')), Number(params.get('height'))];
-    if (Number.isFinite(w) && w > 0) width = w;
-    if (Number.isFinite(h) && h > 0) height = h;
+    const [parsedWidth, parsedHeight] = [Number(params.get('width')), Number(params.get('height'))];
+    if (Number.isFinite(parsedWidth) && parsedWidth > 0) width = parsedWidth;
+    if (Number.isFinite(parsedHeight) && parsedHeight > 0) height = parsedHeight;
   } else {
-    const body = (await readJsonOr400(req, res, 32 * 1024 * 1024)) as Record<
-      string,
-      unknown
-    > | null;
+    const body = await readJsonOr400(request, response, 32 * 1024 * 1024);
     if (body === null) return;
-    const rawB64 =
-      typeof body.base64 === 'string'
-        ? body.base64
-        : typeof body.dataUrl === 'string'
-          ? body.dataUrl.replace(/^data:image\/png;base64,/, '')
+    if (typeof body !== 'object') {
+      sendError(response, 400, 'Expected JSON screenshot object');
+      return;
+    }
+    const record = body as Record<string, unknown>;
+    const base64Field = record['base64'];
+    const dataUrlField = record['dataUrl'];
+    const rawBase64 =
+      typeof base64Field === 'string'
+        ? base64Field
+        : typeof dataUrlField === 'string'
+          ? dataUrlField.replace(/^data:image\/png;base64,/, '')
           : null;
-    if (!rawB64) return sendError(res, 400, 'Expected base64 or dataUrl PNG payload');
-    decoded = Buffer.from(rawB64, 'base64');
-    if (typeof body.width === 'number') width = body.width;
-    if (typeof body.height === 'number') height = body.height;
+    if (!rawBase64) {
+      sendError(response, 400, 'Expected base64 or dataUrl PNG payload');
+      return;
+    }
+    decoded = Buffer.from(rawBase64, 'base64');
+    if (typeof record['width'] === 'number') width = record['width'];
+    if (typeof record['height'] === 'number') height = record['height'];
   }
-  if (decoded.length === 0) return sendError(res, 400, 'Empty PNG payload');
+  if (decoded.length === 0) {
+    sendError(response, 400, 'Empty PNG payload');
+    return;
+  }
   state.lastScreenshotPng = decoded;
   state.lastScreenshotMeta = { width, height, capturedAt: Date.now() };
-  sendJson(res, 200, { ok: true, bytes: decoded.length, ...state.lastScreenshotMeta });
+  sendJson(response, 200, { ok: true, bytes: decoded.length, ...state.lastScreenshotMeta });
 }
 
 export async function handleDebugEndpoint(
-  req: IncomingMessage,
-  res: ServerResponse,
+  request: IncomingMessage,
+  response: HttpResponseWriter,
   state: DebugState,
 ): Promise<boolean> {
-  const [pathname = '/', query = ''] = (req.url ?? '/').split('?');
+  const [pathname = '/', query = ''] = (request.url ?? '/').split('?');
   const params = new URLSearchParams(query);
   if (pathname === '/__debug/health') {
-    sendJson(res, 200, {
+    sendJson(response, 200, {
       ok: true,
       status: 'ready',
       mode: state.mode,
@@ -175,126 +207,134 @@ export async function handleDebugEndpoint(
     return true;
   }
   if (pathname === '/__debug/snapshot') {
-    if (req.method === 'POST') {
-      const body = await readJsonOr400(req, res);
+    if (request.method === 'POST') {
+      const body = await readJsonOr400(request, response);
       if (body !== null) {
         state.lastSnapshot = body;
         state.lastSnapshotAt = Date.now();
-        sendJson(res, 200, { ok: true, recordedAt: state.lastSnapshotAt });
+        sendJson(response, 200, { ok: true, recordedAt: state.lastSnapshotAt });
       }
-    } else if (req.method === 'GET') {
-      sendJson(res, 200, {
+    } else if (request.method === 'GET') {
+      sendJson(response, 200, {
         ok: true,
         snapshot: state.lastSnapshot,
         recordedAt: state.lastSnapshotAt,
       });
-    } else sendError(res, 405, 'Method Not Allowed');
+    } else {
+      sendError(response, 405, 'Method Not Allowed');
+    }
     return true;
   }
   if (pathname === '/__debug/screenshot') {
-    await handleScreenshotEndpoint(req, res, params, state);
+    await handleScreenshotEndpoint(request, response, params, state);
     return true;
   }
-  if (pathname === '/__debug/command' && req.method === 'POST') {
-    const body = (await readJsonOr400(req, res)) as { type?: unknown; payload?: unknown } | null;
+  if (pathname === '/__debug/command' && request.method === 'POST') {
+    const body = await readJsonOr400(request, response);
     if (body === null) return true;
-    if (!body || typeof body.type !== 'string' || body.type.length === 0) {
-      sendError(res, 400, 'Command requires non-empty string type');
+    const record = typeof body === 'object' ? (body as Record<string, unknown>) : null;
+    const commandType = record?.['type'];
+    if (typeof commandType !== 'string' || commandType.length === 0) {
+      sendError(response, 400, 'Command requires non-empty string type');
       return true;
     }
+    const commandId = state.nextCommandId;
+    state.nextCommandId += 1;
     const command: DebugCommand = {
-      id: state.nextCommandId++,
-      type: body.type,
-      payload: body.payload,
+      id: commandId,
+      type: commandType,
+      payload: record?.['payload'],
       createdAt: Date.now(),
     };
     state.commandQueue.push(command);
     while (state.commandQueue.length > MAX_COMMAND_QUEUE) state.commandQueue.shift();
-    for (const w of Array.from(state.commandWaiters)) w();
+    for (const waiter of Array.from(state.commandWaiters)) waiter();
     state.commandWaiters.clear();
     if (params.get('wait') !== 'true') {
-      sendJson(res, 200, { ok: true, command });
+      sendJson(response, 200, { ok: true, command });
       return true;
     }
-    const resWait = await waitForCommandResult(
-      req,
+    const resultWait = await waitForCommandResult(
+      request,
       state,
       command.id,
       parseWaitTimeoutMs(params, DEFAULT_WAIT_MS),
     );
-    if (!resWait) sendJson(res, 408, { ok: false, timedOut: true, command });
-    else sendJson(res, 200, { ok: resWait.ok, command, result: resWait });
+    if (!resultWait) sendJson(response, 408, { ok: false, timedOut: true, command });
+    else sendJson(response, 200, { ok: resultWait.ok, command, result: resultWait });
     return true;
   }
   if (
     (pathname === '/__debug/commands' || pathname === '/__debug/command') &&
-    req.method === 'GET'
+    request.method === 'GET'
   ) {
     if (state.commandQueue.length === 0 && params.get('wait') === 'true') {
-      await waitWithTimeout<void>(
-        req,
+      await waitWithTimeout<undefined>(
+        request,
         parseWaitTimeoutMs(params, DEFAULT_COMMANDS_WAIT_MS),
         undefined,
-        (f) => {
-          const cb = () => f(undefined);
-          state.commandWaiters.add(cb);
-          return () => state.commandWaiters.delete(cb);
+        (finish) => {
+          const callback = () => finish(undefined);
+          state.commandWaiters.add(callback);
+          return () => state.commandWaiters.delete(callback);
         },
       );
     }
-    sendJson(res, 200, { ok: true, commands: state.commandQueue.splice(0) });
+    sendJson(response, 200, { ok: true, commands: state.commandQueue.splice(0) });
     return true;
   }
-  if (pathname === '/__debug/command-result' && req.method === 'POST') {
-    const body = (await readJsonOr400(req, res)) as Partial<DebugCommandResult> | null;
+  if (pathname === '/__debug/command-result' && request.method === 'POST') {
+    const body = await readJsonOr400(request, response);
     if (body === null) return true;
-    if (typeof body.id !== 'number' || !Number.isInteger(body.id) || body.id <= 0) {
-      sendError(res, 400, 'Command result requires positive integer id');
+    const record = typeof body === 'object' ? (body as Record<string, unknown>) : null;
+    const rawId = record?.['id'];
+    if (typeof rawId !== 'number' || !Number.isInteger(rawId) || rawId <= 0) {
+      sendError(response, 400, 'Command result requires positive integer id');
       return true;
     }
     const entry: DebugCommandResult = {
-      id: body.id,
-      type: typeof body.type === 'string' ? body.type : undefined,
-      ok: typeof body.ok === 'boolean' ? body.ok : body.error === undefined,
-      result: body.result,
-      error: typeof body.error === 'string' ? body.error : undefined,
-      completedAt: typeof body.completedAt === 'number' ? body.completedAt : Date.now(),
+      id: rawId,
+      type: typeof record?.['type'] === 'string' ? record['type'] : undefined,
+      ok: typeof record?.['ok'] === 'boolean' ? record['ok'] : record?.['error'] === undefined,
+      result: record?.['result'],
+      error: typeof record?.['error'] === 'string' ? record['error'] : undefined,
+      completedAt: typeof record?.['completedAt'] === 'number' ? record['completedAt'] : Date.now(),
     };
     recordCommandResult(state, entry);
-    sendJson(res, 200, { ok: true, id: entry.id });
+    sendJson(response, 200, { ok: true, id: entry.id });
     return true;
   }
   if (
     (pathname === '/__debug/command-result' || pathname.startsWith('/__debug/command-result/')) &&
-    req.method === 'GET'
+    request.method === 'GET'
   ) {
     const rawId = pathname.startsWith('/__debug/command-result/')
       ? pathname.slice(23)
       : params.get('id');
-    const commandId = rawId ? Number(rawId) : NaN;
+    const commandId = rawId ? Number(rawId) : Number.NaN;
     if (!Number.isInteger(commandId) || commandId <= 0) {
-      sendError(res, 400, 'Valid positive integer command id required');
+      sendError(response, 400, 'Valid positive integer command id required');
       return true;
     }
     const found =
       state.commandResults.get(commandId) ??
       (params.get('wait') === 'true'
         ? await waitForCommandResult(
-            req,
+            request,
             state,
             commandId,
             parseWaitTimeoutMs(params, DEFAULT_WAIT_MS),
           )
         : null);
     if (!found) {
-      sendJson(res, 404, {
+      sendJson(response, 404, {
         ok: false,
         found: false,
-        pending: state.commandQueue.some((c) => c.id === commandId),
+        pending: state.commandQueue.some((queued) => queued.id === commandId),
         id: commandId,
       });
     } else {
-      sendJson(res, 200, { ok: true, found: true, result: found });
+      sendJson(response, 200, { ok: true, found: true, result: found });
     }
     return true;
   }

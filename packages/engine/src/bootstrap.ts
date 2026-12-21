@@ -32,6 +32,7 @@ import { BootLoadingScreen, orchestrateWorldBoot } from './ui/loading-screen';
 
 const TOD_ANCHOR_CYCLE = ['day', 'golden_hour', 'night'] as const;
 const CLOUD_PRESET_CYCLE = ['fair', 'overcast', 'clear', 'best'] as const;
+const FOLIAGE_FOCUS_MAX_DISTANCE_METERS = 28;
 
 export interface BootstrapOptions {
   autoOpenStudio?: boolean;
@@ -74,7 +75,8 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
   } catch (err) {
     bootLoader.abortForFatalError();
     renderWebGPUFailureOverlay(appEl, err);
-    return void console.error('[WebGPU Gate]', err);
+    console.error('[WebGPU Gate]', err);
+    return;
   }
 
   const assets = new AssetRegistry(pipeline.renderer, '/basis/');
@@ -322,7 +324,9 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     const camToPlayerSq =
       (camera.position.x - px) ** 2 + (camera.position.y - py) ** 2 + (camera.position.z - pz) ** 2;
     const foliageFocus =
-      playMode && !debugCameraPose && camToPlayerSq <= 28 * 28 ? gameplaySnap.playerPosition : null;
+      playMode && !debugCameraPose && camToPlayerSq <= FOLIAGE_FOCUS_MAX_DISTANCE_METERS ** 2
+        ? gameplaySnap.playerPosition
+        : null;
 
     const celestial = updateWorldRenderSystems({
       renderer: pipeline.renderer,

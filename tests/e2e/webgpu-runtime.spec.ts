@@ -1,12 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   attachErrorCollectors,
   BANNED_JARGON_PATTERN,
   saveOptionalScreenshot,
   waitForRuntimeReady,
+  type SceneStateView,
 } from './e2e-helpers';
+
+async function readSceneState(page: Page): Promise<SceneStateView> {
+  return page.evaluate(() => {
+    const state = window.__SCENE_STATE__;
+    if (!state) {
+      throw new Error('Missing window.__SCENE_STATE__');
+    }
+    return state;
+  });
+}
+
+async function readPlayerDistanceFromSpawnOrigin(page: Page): Promise<number> {
+  const state = await readSceneState(page);
+  const [playerX, , playerZ] = state.gameplay.playerPosition;
+  return Math.hypot(playerX, playerZ + 14);
+}
 
 test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
   test('a/b) boots WebGPU without errors and lazy-loads F3 Studio Editor only on demand', async ({
@@ -27,9 +44,11 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     const canvas = page.locator('#game-canvas');
     await expect(canvas).toBeVisible();
     const box = await canvas.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.width).toBeGreaterThanOrEqual(1280);
-    expect(box!.height).toBeGreaterThanOrEqual(720);
+    if (!box) {
+      throw new Error('Missing #game-canvas bounding box');
+    }
+    expect(box.width).toBeGreaterThanOrEqual(1280);
+    expect(box.height).toBeGreaterThanOrEqual(720);
 
     await expect(page.locator('[data-testid="webgpu-diagnostic-banner"]')).toHaveCount(0);
 
@@ -65,20 +84,17 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     expect(postF3Urls.some((u) => /editor-shell|packages\/studio/i.test(u))).toBe(true);
     expect(await editorRoot.innerText()).not.toMatch(BANNED_JARGON_PATTERN);
 
-    // Canvas is docked inside Studio viewport and game HUD is hidden in Edit mode
     await expect(
       page.locator('[data-testid="studio-viewport-mount"] > #game-canvas'),
     ).toBeVisible();
     await expect(playerHud).toBeHidden();
 
-    // Chinese BaseCN Menubar
     const menubar = editorRoot.locator('[data-testid="studio-menubar"]');
     await expect(menubar).toBeVisible();
     for (const menuLabel of ['文件', '编辑', '创建', '视图', '布局']) {
       await expect(menubar.getByRole('menuitem', { name: menuLabel, exact: true })).toBeVisible();
     }
 
-    // Chinese Toolbar
     const toolbar = editorRoot.locator('[data-testid="studio-toolbar"]');
     await expect(toolbar).toBeVisible();
     await expect(toolbar.getByText('编辑模式', { exact: true })).toBeVisible();
@@ -87,7 +103,6 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await expect(toolbar.getByRole('button', { name: '重做', exact: true })).toBeVisible();
     await expect(toolbar.getByRole('button', { name: /试玩 \(F5\)/ })).toBeVisible();
 
-    // Hierarchy, Inspector, and Bottom Dock
     const hierarchy = editorRoot.locator('[data-testid="studio-hierarchy"]');
     await expect(hierarchy).toBeVisible();
     await expect(hierarchy.getByText('层级', { exact: true })).toBeVisible();
@@ -107,7 +122,6 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
 
     await saveOptionalScreenshot(page, '02-studio-editor-open.png');
 
-    // F5 toggles Play mode (showing HUD) and F5 returns to Edit mode (hiding HUD)
     await page.keyboard.press('F5');
     await expect(toolbar.getByText('试玩中', { exact: true })).toBeVisible();
     await expect(toolbar.getByRole('button', { name: /停止试玩 \(F5\)/ })).toBeVisible();
@@ -117,7 +131,6 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await expect(toolbar.getByText('编辑模式', { exact: true })).toBeVisible();
     await expect(playerHud).toBeHidden();
 
-    // F3 closes Studio and restores #game-canvas to #app
     await page.keyboard.press('F3');
     await expect(editorRoot).toHaveCount(0);
     await expect(page.locator('#app > #game-canvas')).toBeVisible();
@@ -137,10 +150,10 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
 
     const tiersSeen: string[] = [];
     for (let i = 0; i < 3; i++) {
-      const prevTier = await page.evaluate(() => window.__SCENE_STATE__!.qualityTier);
+      const prevTier = (await readSceneState(page)).qualityTier;
       await page.keyboard.press('F9');
       await page.waitForFunction((prev) => window.__SCENE_STATE__?.qualityTier !== prev, prevTier);
-      const tier = await page.evaluate(() => window.__SCENE_STATE__!.qualityTier);
+      const tier = (await readSceneState(page)).qualityTier;
       tiersSeen.push(tier);
     }
     expect(new Set(tiersSeen)).toEqual(new Set(['high', 'low', 'balanced']));
@@ -214,19 +227,13 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
       }
     }
 
-    // Move away from spawn (0, y, -14) using KeyW (camera-forward is (-sin(yaw), -cos(yaw))).
     await page.keyboard.down('KeyW');
     await page.waitForTimeout(1100);
     await page.keyboard.up('KeyW');
 
-    const movedState = await page.evaluate(() => window.__SCENE_STATE__!.gameplay);
-    const movedDistFromSpawn = Math.hypot(
-      movedState.playerPosition[0],
-      movedState.playerPosition[2] + 14,
-    );
+    const movedDistFromSpawn = await readPlayerDistanceFromSpawnOrigin(page);
     expect(movedDistFromSpawn).toBeGreaterThan(2.5);
 
-    // Switch to Bow (5), shoot once with left mouse, then press R (reload) and ensure no reset.
     await page.keyboard.press('Digit5');
     await page.mouse.down({ button: 'left' });
     await page.waitForTimeout(80);
@@ -234,14 +241,9 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await page.keyboard.press('KeyR');
     await page.waitForTimeout(200);
 
-    const afterReload = await page.evaluate(() => window.__SCENE_STATE__!.gameplay);
-    const afterReloadDist = Math.hypot(
-      afterReload.playerPosition[0],
-      afterReload.playerPosition[2] + 14,
-    );
+    const afterReloadDist = await readPlayerDistanceFromSpawnOrigin(page);
     expect(afterReloadDist).toBeGreaterThan(2.5);
 
-    // Toggle F2 combat gizmos, F4 perf HUD, and F7 physics wireframes cleanly.
     const perfOverlay = page.locator('[data-testid="perf-debug-overlay"]');
     await expect(perfOverlay).toBeHidden();
     await page.keyboard.press('F4');
@@ -257,7 +259,6 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await page.keyboard.press('F2');
     await page.keyboard.press('F7');
 
-    // F8 resets player back to spawn (0, y, -14) and encounter back to Pending.
     await page.keyboard.press('F8');
     await page.waitForFunction(() => {
       const gp = window.__SCENE_STATE__?.gameplay;
@@ -266,23 +267,16 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
       return gp.encounterPhase === 'Pending' && dist < 0.6;
     });
 
-    // Move again and verify long-press Backspace (>= 0.8s) resets player back to spawn.
     await page.keyboard.down('KeyW');
     await page.waitForTimeout(700);
     await page.keyboard.up('KeyW');
-    const beforeBackspaceDist = await page.evaluate(() => {
-      const p = window.__SCENE_STATE__!.gameplay.playerPosition;
-      return Math.hypot(p[0], p[2] + 14);
-    });
+    const beforeBackspaceDist = await readPlayerDistanceFromSpawnOrigin(page);
     expect(beforeBackspaceDist).toBeGreaterThan(1.5);
 
     await page.keyboard.down('Backspace');
     await page.waitForTimeout(250);
     await page.keyboard.up('Backspace');
-    const afterShortBackspaceDist = await page.evaluate(() => {
-      const p = window.__SCENE_STATE__!.gameplay.playerPosition;
-      return Math.hypot(p[0], p[2] + 14);
-    });
+    const afterShortBackspaceDist = await readPlayerDistanceFromSpawnOrigin(page);
     expect(afterShortBackspaceDist).toBeGreaterThan(1.5);
 
     await page.keyboard.down('Backspace');
@@ -341,7 +335,7 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     expect(pngBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(
       true,
     );
-    const shotDir = process.env.E2E_SCREENSHOT_DIR;
+    const shotDir = process.env['E2E_SCREENSHOT_DIR'];
     if (shotDir) {
       fs.mkdirSync(shotDir, { recursive: true });
       fs.writeFileSync(path.join(shotDir, '05-debug-capture-screenshot.png'), pngBytes);
@@ -375,39 +369,41 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
       const stats = { drawIndexedIndirectCalls: 0, instancedDrawIndexedCalls: 0 };
       window.__GPU_DRAW_STATS__ = stats;
 
-      const proto = (
-        globalThis as { GPURenderPassEncoder?: { prototype: Record<string, unknown> } }
-      ).GPURenderPassEncoder?.prototype;
+      const proto =
+        typeof GPURenderPassEncoder !== 'undefined' ? GPURenderPassEncoder.prototype : undefined;
       if (proto) {
-        const origIndirect = proto.drawIndexedIndirect as (buf: unknown, off: number) => unknown;
-        proto.drawIndexedIndirect = function (buf: unknown, off: number) {
-          stats.drawIndexedIndirectCalls++;
-          return origIndirect.call(this, buf, off);
-        };
-        const origIndexed = proto.drawIndexed as (
-          indexCount: number,
-          instanceCount?: number,
-          firstIndex?: number,
-          baseVertex?: number,
-          firstInstance?: number,
-        ) => unknown;
-        proto.drawIndexed = function (
-          indexCount: number,
-          instanceCount?: number,
-          firstIndex?: number,
-          baseVertex?: number,
-          firstInstance?: number,
-        ) {
-          if ((instanceCount ?? 1) > 1) stats.instancedDrawIndexedCalls++;
-          return origIndexed.call(
-            this,
-            indexCount,
-            instanceCount,
-            firstIndex,
-            baseVertex,
-            firstInstance,
-          );
-        };
+        type EncoderInstance = typeof proto;
+        type IndirectDrawFn = (
+          this: EncoderInstance,
+          ...args: Parameters<EncoderInstance['drawIndexedIndirect']>
+        ) => ReturnType<EncoderInstance['drawIndexedIndirect']>;
+        type IndexedDrawFn = (
+          this: EncoderInstance,
+          ...args: Parameters<EncoderInstance['drawIndexed']>
+        ) => ReturnType<EncoderInstance['drawIndexed']>;
+
+        const origIndirect = Object.getOwnPropertyDescriptor(proto, 'drawIndexedIndirect')
+          ?.value as IndirectDrawFn | undefined;
+        if (origIndirect) {
+          proto.drawIndexedIndirect = function (
+            ...args: Parameters<EncoderInstance['drawIndexedIndirect']>
+          ) {
+            stats.drawIndexedIndirectCalls += 1;
+            return origIndirect.apply(this, args);
+          };
+        }
+
+        const origIndexed = Object.getOwnPropertyDescriptor(proto, 'drawIndexed')?.value as
+          | IndexedDrawFn
+          | undefined;
+        if (origIndexed) {
+          proto.drawIndexed = function (...args: Parameters<EncoderInstance['drawIndexed']>) {
+            if ((args[1] ?? 1) > 1) {
+              stats.instancedDrawIndexedCalls += 1;
+            }
+            return origIndexed.apply(this, args);
+          };
+        }
       }
     });
 
@@ -416,7 +412,6 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     expect(readyState.grass.directInstancing).toBe(true);
     expect(readyState.forest.directInstancing).toBe(true);
 
-    // Exercise CSM cascades under Golden Hour + quality preset cycling (balanced -> high -> low)
     await page.keyboard.press('KeyN');
     await page.waitForFunction(() => window.__SCENE_STATE__?.activeAnchor === 'golden_hour');
     await page.keyboard.press('F9');
@@ -426,7 +421,13 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await page.waitForFunction(() => window.__SCENE_STATE__?.qualityTier === 'low');
     await page.waitForTimeout(300);
 
-    const drawStats = await page.evaluate(() => window.__GPU_DRAW_STATS__!);
+    const drawStats = await page.evaluate(() => {
+      const stats = window.__GPU_DRAW_STATS__;
+      if (!stats) {
+        throw new Error('Missing window.__GPU_DRAW_STATS__');
+      }
+      return stats;
+    });
     expect(drawStats.drawIndexedIndirectCalls).toBe(0);
     expect(drawStats.instancedDrawIndexedCalls).toBeGreaterThan(20);
 

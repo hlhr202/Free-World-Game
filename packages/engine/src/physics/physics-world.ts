@@ -77,7 +77,7 @@ export function transposeHeightsRowMajorToRapierColMajor(
   const out = new Float32Array(samplesX * samplesZ);
   for (let z = 0; z < samplesZ; z++) {
     const row = z * samplesX;
-    for (let x = 0; x < samplesX; x++) out[z + x * samplesZ] = heights513[row + x]!;
+    for (let x = 0; x < samplesX; x++) out[z + x * samplesZ] = heights513[row + x] ?? 0;
   }
   return out;
 }
@@ -104,17 +104,18 @@ export function computeTrunkPoolDiff(
   const candidates: Array<{ index: number; dist: number }> = [];
   for (let i = 0; i < count; i++) {
     const b = i * TREE_STRIDE;
-    const dist = Math.hypot(
-      trees[b]! - playerPos.x,
-      trees[b + 1]! - playerPos.y,
-      trees[b + 2]! - playerPos.z,
-    );
+    const treeX = trees[b] ?? 0;
+    const treeY = trees[b + 1] ?? 0;
+    const treeZ = trees[b + 2] ?? 0;
+    const dist = Math.hypot(treeX - playerPos.x, treeY - playerPos.y, treeZ - playerPos.z);
     if (dist <= (activeSet.has(i) ? exitDist : enterDist)) candidates.push({ index: i, dist });
   }
   candidates.sort((a, b) => a.dist - b.dist || a.index - b.index);
   const desiredIndices = candidates.slice(0, Math.max(0, cap)).map((c) => c.index);
   const desiredSet = new Set(desiredIndices);
-  const pendingRemovals = [...activeSet].filter((i) => !desiredSet.has(i)).sort((a, b) => a - b);
+  const pendingRemovals = [...activeSet]
+    .filter((i) => !desiredSet.has(i))
+    .toSorted((a, b) => a - b);
   const pendingAdditions = desiredIndices.filter((i) => !activeSet.has(i));
   const budget = Math.max(0, maxMutations);
   const removeIndices = pendingRemovals.slice(0, budget);
@@ -230,7 +231,10 @@ export class PhysicsWorld {
     const nextPos = toVec(position);
     const bodyHandle = this.bodyByColliderHandle.get(handle);
     const body = bodyHandle !== undefined ? this.world.getRigidBody(bodyHandle) : undefined;
-    if (body?.isValid()) return this.syncBodyTranslation(body, nextPos);
+    if (body?.isValid()) {
+      this.syncBodyTranslation(body, nextPos);
+      return;
+    }
     const col = this.world.getCollider(handle);
     if (col?.isValid()) {
       col.setTranslation(nextPos);
@@ -285,11 +289,14 @@ export class PhysicsWorld {
         radiusM: 0.65,
       };
       const [sXZ, sY] = [trees[b + 4] ?? 1.0, trees[b + 5] ?? 1.0];
+      const treeX = trees[b] ?? 0;
+      const treeY = trees[b + 1] ?? 0;
+      const treeZ = trees[b + 2] ?? 0;
       const spec: StaticColliderSpec = {
         kind: 'cylinder',
         radius: Math.max(0.1, p.radiusM * trunkRadiusScale * sXZ),
         halfHeight: Math.max(0.25, p.heightM * trunkHeightScale * sY * 0.5),
-        position: [trees[b]!, trees[b + 1]! + p.centerYM * trunkHeightScale * sY, trees[b + 2]!],
+        position: [treeX, treeY + p.centerYM * trunkHeightScale * sY, treeZ],
       };
       this.activeTreeHandles.set(
         idx,

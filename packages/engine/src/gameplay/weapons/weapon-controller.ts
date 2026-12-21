@@ -54,7 +54,7 @@ export class WeaponController {
   private releaseTimer = 0;
 
   constructor(profile?: GameplayProfile) {
-    this.profile = profile ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default!;
+    this.profile = profile ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default;
     this.reset(true);
   }
 
@@ -68,7 +68,7 @@ export class WeaponController {
     return this.activeClass;
   }
   getActiveArchetype(): WeaponArchetype {
-    return this.profile.weaponArchetypes[this.activeClass]!;
+    return this.profile.weaponArchetypes[this.activeClass];
   }
 
   switchSlot(slot: number): boolean {

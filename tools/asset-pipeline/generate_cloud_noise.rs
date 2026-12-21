@@ -1,8 +1,3 @@
-//! Deterministic, dependency-free cloud noise asset generator.
-//!
-//! Compile and run from the workspace root:
-//! `rustc -O tools/generate_cloud_noise.rs -o /tmp/generate_cloud_noise && /tmp/generate_cloud_noise`
-
 use std::{
     env,
     fs,
@@ -61,7 +56,7 @@ fn main() {
     );
     write_png(
         &output.join("blue_noise_128_r8.png"),
-        &build_blue_noise(BLUE_NOISE_SIZE),
+        &build_toroidal_highpass_ranked_blue_noise(BLUE_NOISE_SIZE),
     );
 }
 
@@ -146,11 +141,7 @@ fn curl_pixel(x: f32, y: f32) -> [u8; 4] {
     [encode(curl_x), encode(curl_y), 128, 255]
 }
 
-/// Builds a deterministic ranked blue-noise texture. A toroidal zero-sum
-/// high-pass kernel removes the low spatial frequencies from a fixed white
-/// field, then a stable rank transform produces an exactly uniform R8
-/// histogram. This keeps generation dependency-free and byte reproducible.
-fn build_blue_noise(size: u32) -> RgbaImage {
+fn build_toroidal_highpass_ranked_blue_noise(size: u32) -> RgbaImage {
     let pixel_count = (size * size) as usize;
     let white = (0..pixel_count)
         .map(|index| {

@@ -38,16 +38,18 @@ export interface StudioViewportControllerOptions {
   canvas: HTMLCanvasElement;
   scene: Scene;
   camera: PerspectiveCamera;
-  engineHost?: EngineHost;
-  gameplaySession?: GameplaySession;
+  engineHost?: EngineHost | undefined;
+  gameplaySession?: GameplaySession | undefined;
   onSelect: (selection: StudioSelection) => void;
-  onToolChange?: (tool: ViewportToolMode) => void;
-  onSpaceChange?: (space: TransformSpace) => void;
-  onSnapToggle?: () => void;
-  onMarqueeChange?: (rect: MarqueeRect | null) => void;
-  onFlySpeedChange?: (speedMps: number) => void;
-  onProjectionChange?: (isOrthographic: boolean) => void;
-  onNotice?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
+  onToolChange?: ((tool: ViewportToolMode) => void) | undefined;
+  onSpaceChange?: ((space: TransformSpace) => void) | undefined;
+  onSnapToggle?: (() => void) | undefined;
+  onMarqueeChange?: ((rect: MarqueeRect | null) => void) | undefined;
+  onFlySpeedChange?: ((speedMps: number) => void) | undefined;
+  onProjectionChange?: ((isOrthographic: boolean) => void) | undefined;
+  onNotice?:
+    | ((message: string, level?: 'info' | 'success' | 'warning' | 'error') => void)
+    | undefined;
 }
 
 export class StudioViewportController {
@@ -122,20 +124,25 @@ export class StudioViewportController {
 
   private bindEvents(add: boolean): void {
     const c = this.opts.canvas;
-    const cFn = (add ? c.addEventListener : c.removeEventListener).bind(c);
-    const wFn = (add ? window.addEventListener : window.removeEventListener).bind(window);
-    cFn('pointerdown', this.onPointerDown as EventListener);
-    cFn('wheel', this.onWheel as EventListener, add ? { passive: false } : undefined);
-    cFn('contextmenu', this.onContextMenu as EventListener);
-    for (const [ev, fn] of [
-      ['pointermove', this.onPointerMove],
-      ['pointerup', this.onPointerUp],
-      ['keydown', this.onKeyDown],
-      ['keyup', this.onKeyUp],
-      ['blur', this.onBlur],
-    ] as const) {
-      wFn(ev, fn as EventListener);
+    if (add) {
+      c.addEventListener('pointerdown', this.onPointerDown);
+      c.addEventListener('wheel', this.onWheel, { passive: false });
+      c.addEventListener('contextmenu', this.onContextMenu);
+      window.addEventListener('pointermove', this.onPointerMove);
+      window.addEventListener('pointerup', this.onPointerUp);
+      window.addEventListener('keydown', this.onKeyDown);
+      window.addEventListener('keyup', this.onKeyUp);
+      window.addEventListener('blur', this.onBlur);
+      return;
     }
+    c.removeEventListener('pointerdown', this.onPointerDown);
+    c.removeEventListener('wheel', this.onWheel);
+    c.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
   }
 
   setState(params: {
@@ -200,7 +207,10 @@ export class StudioViewportController {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (!this.isInteractiveSceneEdit()) return;
     this.lastMouse = { x: e.clientX, y: e.clientY };
-    if (e.button === 2) return void (this.dragMode = 'fly');
+    if (e.button === 2) {
+      this.dragMode = 'fly';
+      return;
+    }
     if (e.button === 1 || (e.button === 0 && this.tool === 'hand' && !e.altKey)) {
       e.preventDefault();
       this.dragMode = 'pan';
@@ -222,9 +232,18 @@ export class StudioViewportController {
     const dy = e.clientY - this.lastMouse.y;
     this.lastMouse = { x: e.clientX, y: e.clientY };
 
-    if (this.dragMode === 'fly') return this.cameraCtrl.freeLook(dx, dy);
-    if (this.dragMode === 'orbit') return this.cameraCtrl.orbit(dx, dy);
-    if (this.dragMode === 'pan') return this.cameraCtrl.pan(dx, dy);
+    if (this.dragMode === 'fly') {
+      this.cameraCtrl.freeLook(dx, dy);
+      return;
+    }
+    if (this.dragMode === 'orbit') {
+      this.cameraCtrl.orbit(dx, dy);
+      return;
+    }
+    if (this.dragMode === 'pan') {
+      this.cameraCtrl.pan(dx, dy);
+      return;
+    }
 
     if (this.pointerDownPos && !this.gizmo.isDragging() && !this.gizmo.hasActiveAxis()) {
       const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
@@ -375,7 +394,10 @@ export class StudioViewportController {
     if (this.rafId !== 0) return;
     this.lastTickMs = performance.now();
     const step = (nowMs: number) => {
-      if (!this.isInteractiveSceneEdit() || this.disposed) return void (this.rafId = 0);
+      if (!this.isInteractiveSceneEdit() || this.disposed) {
+        this.rafId = 0;
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0, (nowMs - this.lastTickMs) / 1000));
       this.lastTickMs = nowMs;
       this.cameraCtrl.tick(nowMs, dt, this.dragMode === 'fly', this.heldKeys);

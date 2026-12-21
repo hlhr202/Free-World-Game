@@ -90,6 +90,10 @@ export interface AssembledWorldSystems {
   touchControls: ReturnType<typeof mountTouchControls>;
 }
 
+function narrowMrtTextureNode<TChannel extends 'float' | 'vec2'>(mrtNode: Node): Node<TChannel> {
+  return mrtNode as Node<TChannel>;
+}
+
 export function assembleWorldSystems(params: {
   appEl: HTMLElement;
   canvas: HTMLCanvasElement;
@@ -151,8 +155,8 @@ export function assembleWorldSystems(params: {
     cloudCompositeHook: (colorNode, ctx) =>
       cloudSystem.createCloudCompositeNode(
         colorNode,
-        ctx.mrt.depthNode as unknown as Node<'float'>,
-        ctx.mrt.velocityNode as unknown as Node<'vec2'>,
+        narrowMrtTextureNode<'float'>(ctx.mrt.depthNode),
+        narrowMrtTextureNode<'vec2'>(ctx.mrt.velocityNode),
       ),
     postAaBloomHook: postProcessing.postAaBloomHook,
   });

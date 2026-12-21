@@ -1,9 +1,16 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 
 export const DEFAULT_WAIT_MS = 5000;
 export const DEFAULT_COMMANDS_WAIT_MS = 15000;
 export const MAX_WAIT_MS = 30000;
+
+export interface HttpResponseWriter {
+  statusCode: number;
+  setHeader(name: string, value: number | string | readonly string[]): unknown;
+  writeHead(statusCode: number, headers?: Record<string, string>): unknown;
+  end(chunk?: string | Uint8Array): unknown;
+}
 
 export function resolveSafeSubpath(rootDir: string, urlSubpath: string): string | null {
   let decoded: string;
@@ -21,78 +28,95 @@ export function resolveSafeSubpath(rootDir: string, urlSubpath: string): string 
     : null;
 }
 
-export function sendRawJson(res: ServerResponse, raw: string, method = 'GET', status = 200): void {
-  res.writeHead(status, {
+export function sendRawJson(
+  response: HttpResponseWriter,
+  rawJson: string,
+  method = 'GET',
+  status = 200,
+): void {
+  response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-cache',
-    'Content-Length': String(Buffer.byteLength(raw, 'utf8')),
+    'Content-Length': String(Buffer.byteLength(rawJson, 'utf8')),
   });
-  res.end(method === 'HEAD' ? undefined : raw);
+  if (method === 'HEAD') {
+    response.end();
+    return;
+  }
+  response.end(rawJson);
 }
 
-export const sendJson = (res: ServerResponse, status: number, body: unknown): void =>
-  sendRawJson(res, JSON.stringify(body), 'GET', status);
+export const sendJson = (response: HttpResponseWriter, status: number, body: unknown): void =>
+  sendRawJson(response, JSON.stringify(body), 'GET', status);
 
-export const sendError = (res: ServerResponse, status: number, error: string): void =>
-  sendJson(res, status, { ok: false, error });
+export const sendError = (
+  response: HttpResponseWriter,
+  status: number,
+  errorMessage: string,
+): void => sendJson(response, status, { ok: false, error: errorMessage });
 
 export async function readRawBody(
-  req: IncomingMessage,
+  request: IncomingMessage,
   maxBytes = 16 * 1024 * 1024,
 ): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if ((total += buf.length) > maxBytes) {
+  let totalBytes = 0;
+  for await (const chunk of request) {
+    const bufferChunk = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    totalBytes += bufferChunk.length;
+    if (totalBytes > maxBytes) {
       throw new Error('Request payload exceeds maximum allowed size');
     }
-    chunks.push(buf);
+    chunks.push(bufferChunk);
   }
   return Buffer.concat(chunks);
 }
 
 export async function readJsonOr400(
-  req: IncomingMessage,
-  res: ServerResponse,
+  request: IncomingMessage,
+  response: HttpResponseWriter,
   maxBytes = 16 * 1024 * 1024,
-): Promise<unknown | null> {
+): Promise<unknown> {
   try {
-    const raw = (await readRawBody(req, maxBytes)).toString('utf8');
-    return raw.length > 0 ? JSON.parse(raw) : {};
-  } catch (err) {
-    sendError(res, 400, String(err));
+    const raw = (await readRawBody(request, maxBytes)).toString('utf8');
+    return raw.length > 0 ? (JSON.parse(raw) as unknown) : {};
+  } catch (error) {
+    sendError(response, 400, String(error));
     return null;
   }
 }
 
 export const parseWaitTimeoutMs = (params: URLSearchParams, fallbackMs: number): number => {
-  const n = Number(params.get('timeoutMs'));
-  return Number.isFinite(n) && n > 0
-    ? Math.min(MAX_WAIT_MS, Math.max(50, Math.round(n)))
+  const parsed = Number(params.get('timeoutMs'));
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.min(MAX_WAIT_MS, Math.max(50, Math.round(parsed)))
     : fallbackMs;
 };
 
+function noopUnsubscribe(): void {
+  return;
+}
+
 export function waitWithTimeout<T>(
-  req: IncomingMessage,
+  request: IncomingMessage,
   timeoutMs: number,
-  fallback: T,
-  subscribe: (resolve: (val: T) => void) => () => void,
+  fallbackValue: T,
+  subscribe: (resolve: (resolvedValue: T) => void) => () => void,
 ): Promise<T> {
   return new Promise((resolve) => {
     let settled = false;
-    let unsub = () => {};
-    const finish = (val: T): void => {
+    let unsubscribe: () => void = noopUnsubscribe;
+    const finish = (resolvedValue: T): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      unsub();
-      req.off('close', onClose);
-      resolve(val);
+      unsubscribe();
+      request.off('close', onClose);
+      resolve(resolvedValue);
     };
-    const onClose = (): void => finish(fallback);
-    const timer = setTimeout(() => finish(fallback), timeoutMs);
-    unsub = subscribe(finish);
-    req.on('close', onClose);
+    const onClose = (): void => finish(fallbackValue);
+    const timer = setTimeout(() => finish(fallbackValue), timeoutMs);
+    unsubscribe = subscribe(finish);
+    request.on('close', onClose);
   });
 }

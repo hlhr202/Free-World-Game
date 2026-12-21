@@ -1,7 +1,7 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
 import type { DocumentStore, LevelDocument } from '@free-world/shared';
-import type { AssetRegistry } from '../core/asset-registry';
-import type { InputManager } from '../core/input';
+import type { GltfAssetLoader } from '../core/asset-registry';
+import type { InputManager, MouseButtonEventLike } from '../core/input';
 import type { ObjectivePhase } from '../core/world';
 import {
   COLLISION_GROUPS,
@@ -11,8 +11,13 @@ import {
 } from '../physics/physics-world';
 import type { RockInstanceMetadata } from '../rendering/foliage/sparse-foliage';
 import type { QualityTier } from '../rendering/quality';
-import type { DebugGizmos, DebugLineGizmo, DebugSphereGizmo } from '../ui/debug-gizmos';
-import type { GameHud } from '../ui/hud';
+import type {
+  DebugGizmos,
+  DebugLineGizmo,
+  DebugOverlayElementLike,
+  DebugSphereGizmo,
+} from '../ui/debug-gizmos';
+import type { GameHud, HudCreateElementFn, HudElementLike } from '../ui/hud';
 import type { CameraRig } from './camera/camera-rig';
 import type { EncounterSystem } from './encounter/encounter-system';
 import { extractYawFromQuaternion } from './enemies/enemy-record-helpers';
@@ -111,28 +116,47 @@ export function applyEnemyAttackHitsToPlayer(
   }
 }
 
-export interface GameplaySessionOptions {
-  container: HTMLElement;
-  canvas: HTMLCanvasElement;
+export interface GameplaySessionCanvasLike {
+  requestPointerLock?: () => unknown;
+  addEventListener(type: 'mousedown', listener: (event: MouseButtonEventLike) => void): void;
+  removeEventListener(type: 'mousedown', listener: (event: MouseButtonEventLike) => void): void;
+}
+
+export interface GameplaySessionDomOptions<
+  TElement extends HudElementLike<TElement> = HTMLElement,
+> {
+  createElement?: HudCreateElementFn<TElement> | undefined;
+  defaultViewportWidth?: number | undefined;
+  defaultViewportHeight?: number | undefined;
+  pointerLockElementGetter?: (() => unknown) | undefined;
+}
+
+export interface GameplaySessionOptions<
+  TElement extends HudElementLike<TElement> = HTMLElement,
+  TCanvas extends GameplaySessionCanvasLike = HTMLCanvasElement,
+> {
+  container: TElement;
+  canvas: TCanvas;
   scene: Scene;
   camera: PerspectiveCamera;
   store: DocumentStore;
-  assets: AssetRegistry;
+  assets: GltfAssetLoader;
+  dom?: GameplaySessionDomOptions<TElement> | undefined;
 }
 
 export interface GameplayTickMetrics {
   drawCalls: number;
-  triangles?: number;
+  triangles?: number | undefined;
   activePatches: number;
   grassCount: number;
   treeCount: number;
   qualityTier: QualityTier;
-  skipCameraRig?: boolean;
-  viewportWidth?: number;
-  viewportHeight?: number;
-  forceSimulationStep?: boolean;
-  simulationPaused?: boolean;
-  frameDt?: number;
+  skipCameraRig?: boolean | undefined;
+  viewportWidth?: number | undefined;
+  viewportHeight?: number | undefined;
+  forceSimulationStep?: boolean | undefined;
+  simulationPaused?: boolean | undefined;
+  frameDt?: number | undefined;
 }
 
 export interface GameplayDiagnosticsSnapshot {
@@ -197,9 +221,11 @@ export function resolvePlayerSpawnFromLevel(level: LevelDocument): ResolvedPlaye
   };
 }
 
-export function renderGameplayViewsAndDiagnostics(params: {
-  hud: GameHud;
-  debugGizmos: DebugGizmos;
+export function renderGameplayViewsAndDiagnostics<
+  TElement extends HudElementLike<TElement> = HTMLElement,
+>(params: {
+  hud: GameHud<TElement>;
+  debugGizmos: DebugGizmos<TElement>;
   physics: PhysicsWorld | null;
   terrainInitialized: boolean;
   player: PlayerController;
@@ -236,15 +262,17 @@ export function renderGameplayViewsAndDiagnostics(params: {
   });
 }
 
-export function updateGameplayHudView(params: {
-  hud: GameHud;
+export function updateGameplayHudView<
+  TElement extends HudElementLike<TElement> = HTMLElement,
+>(params: {
+  hud: GameHud<TElement>;
   player: PlayerController;
   encounterSystem: EncounterSystem;
   enemies: readonly EnemySnapshot[];
   input: InputManager;
   camera: PerspectiveCamera;
-  viewportWidth?: number;
-  viewportHeight?: number;
+  viewportWidth?: number | undefined;
+  viewportHeight?: number | undefined;
 }): void {
   const pHud = params.player.getHudState();
   const w = pHud.weapon;
@@ -280,13 +308,15 @@ export function updateGameplayHudView(params: {
         worldPosition: e.position,
       })),
     camera: params.camera,
-    viewportWidth: params.viewportWidth ?? window.innerWidth,
-    viewportHeight: params.viewportHeight ?? window.innerHeight,
+    viewportWidth: params.viewportWidth,
+    viewportHeight: params.viewportHeight,
   });
 }
 
-export function updateGameplayDebugViews(params: {
-  debugGizmos: DebugGizmos;
+export function updateGameplayDebugViews<
+  TElement extends DebugOverlayElementLike<TElement> = HTMLElement,
+>(params: {
+  debugGizmos: DebugGizmos<TElement>;
   player: PlayerController;
   dt: number;
   metrics: GameplayTickMetrics;

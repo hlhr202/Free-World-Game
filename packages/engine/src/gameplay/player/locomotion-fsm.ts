@@ -81,9 +81,9 @@ export interface LocomotionFrameInput {
   jumpPressed: boolean;
   jumpReleased: boolean;
   dodgePressed: boolean;
-  impulseX?: number;
-  impulseZ?: number;
-  forcedFacingYaw?: number | null;
+  impulseX?: number | undefined;
+  impulseZ?: number | undefined;
+  forcedFacingYaw?: number | null | undefined;
 }
 
 export interface LocomotionTickOutput {

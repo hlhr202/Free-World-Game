@@ -5,9 +5,6 @@ import type { CloudLightingSummary } from '../atmosphere/atmosphere-system';
 export const CLOUD_TEMPORAL_JITTER_PERIOD = 16;
 export const CLOUD_SUMMARY_INTERVAL_SECONDS = 0.25;
 
-/**
- * Centered Halton(2, 3), indices 1..=16, matching `clouds.rs` and `cloud_composite.wgsl`.
- */
 export const CLOUD_TEMPORAL_JITTER_SEQUENCE: readonly (readonly [number, number])[] = [
   [0.0, -1.0 / 6.0],
   [-0.25, 1.0 / 6.0],
@@ -27,16 +24,10 @@ export const CLOUD_TEMPORAL_JITTER_SEQUENCE: readonly (readonly [number, number]
   [-0.46875, 0.092_592_6],
 ];
 
-/**
- * Two balanced eight-phase tours over the rotated determinant-eight sparse lattice.
- */
 export const CLOUD_SPARSE_PHASE_SEQUENCE: readonly number[] = [
   0, 2, 1, 6, 4, 3, 5, 7, 0, 6, 1, 2, 4, 7, 5, 3,
 ];
 
-/**
- * Cranley-Patterson offsets for the 128x128 blue-noise rank texture.
- */
 export const CLOUD_BLUE_NOISE_FRAME_OFFSETS: readonly (readonly [number, number])[] = [
   [5, 11],
   [69, 75],
@@ -65,11 +56,19 @@ export function cloudTemporalJitterIndex(frameIndex: number): number {
 }
 
 export function cloudTemporalJitter(frameIndex: number): readonly [number, number] {
-  return CLOUD_TEMPORAL_JITTER_SEQUENCE[cloudTemporalJitterIndex(frameIndex)]!;
+  const jitter = CLOUD_TEMPORAL_JITTER_SEQUENCE[cloudTemporalJitterIndex(frameIndex)];
+  if (!jitter) {
+    throw new Error('Cloud temporal jitter index out of bounds.');
+  }
+  return jitter;
 }
 
 export function cloudSparsePhase(frameIndex: number): number {
-  return CLOUD_SPARSE_PHASE_SEQUENCE[cloudTemporalJitterIndex(frameIndex)]!;
+  const phase = CLOUD_SPARSE_PHASE_SEQUENCE[cloudTemporalJitterIndex(frameIndex)];
+  if (phase === undefined) {
+    throw new Error('Cloud sparse phase index out of bounds.');
+  }
+  return phase;
 }
 
 export function cloudSparsePixelPhase(x: number, y: number): number {
@@ -77,7 +76,11 @@ export function cloudSparsePixelPhase(x: number, y: number): number {
 }
 
 export function cloudBlueNoiseFrameOffset(frameIndex: number): readonly [number, number] {
-  return CLOUD_BLUE_NOISE_FRAME_OFFSETS[cloudTemporalJitterIndex(frameIndex)]!;
+  const offset = CLOUD_BLUE_NOISE_FRAME_OFFSETS[cloudTemporalJitterIndex(frameIndex)];
+  if (!offset) {
+    throw new Error('Cloud blue-noise offset index out of bounds.');
+  }
+  return offset;
 }
 
 export function cloudBlueNoiseTemporalSample(rank: number, frameIndex: number): number {
@@ -119,7 +122,7 @@ function finiteVec3(
 }
 
 export function sanitizeCloudProfile(profile: CloudProfile): CloudProfile {
-  const defaults = DEFAULT_ENVIRONMENT_CATALOG.clouds.fair!;
+  const defaults = DEFAULT_ENVIRONMENT_CATALOG.clouds.fair;
   const baseHeightM = finiteClamped(profile.baseHeightM, defaults.baseHeightM, 0, 20_000);
   const topHeightM = finiteClamped(
     profile.topHeightM,
@@ -243,13 +246,16 @@ export function interpolateCloudProfile(
   };
 }
 
+function rotateLeft13Uint32(value: number): number {
+  return ((value << 13) | (value >>> 19)) >>> 0;
+}
+
 function seedOffsetXZ(seed: number, salt: number): [number, number] {
-  const rotl13 = (v: number): number => ((v << 13) | (v >>> 19)) >>> 0;
   let value = (seed ^ salt) >>> 0;
-  value = rotl13(Math.imul(value, 0x045d9f3b) >>> 0);
+  value = rotateLeft13Uint32(Math.imul(value, 0x045d9f3b) >>> 0);
   const x = (value & 0x3ff) / 1024;
-  value = rotl13(Math.imul(value, 0x045d9f3b) >>> 0);
-  value = rotl13(Math.imul(value, 0x045d9f3b) >>> 0);
+  value = rotateLeft13Uint32(Math.imul(value, 0x045d9f3b) >>> 0);
+  value = rotateLeft13Uint32(Math.imul(value, 0x045d9f3b) >>> 0);
   const z = (value & 0x3ff) / 1024;
   return [x, z];
 }
@@ -323,7 +329,7 @@ export class CloudWeatherController {
   constructor(
     initialName = 'fair',
     initialProfile: CloudProfile = DEFAULT_ENVIRONMENT_CATALOG.clouds[initialName] ??
-      DEFAULT_ENVIRONMENT_CATALOG.clouds.fair!,
+      DEFAULT_ENVIRONMENT_CATALOG.clouds.fair,
   ) {
     const sanitized = sanitizeCloudProfile(initialProfile);
     this.sourceName = initialName;

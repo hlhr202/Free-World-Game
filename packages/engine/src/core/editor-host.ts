@@ -51,20 +51,20 @@ export type EditorMode = 'edit' | 'play';
 export interface EditorMountContext {
   store: DocumentStore;
   engineHost: EngineHost;
-  container?: HTMLElement;
-  canvas?: HTMLCanvasElement;
-  scene?: Scene;
-  camera?: PerspectiveCamera;
-  gameplaySession?: GameplaySession;
-  atmosphere?: AtmosphereSystem;
-  cloudSystem?: CloudSystem;
-  terrainSystem?: TerrainSystem;
-  grassSystem?: GrassSystem;
-  forestSystem?: ForestSystem;
-  sparseFoliageSystem?: SparseFoliageSystem;
-  qualityTier?: QualityTier;
-  onQualityTierChange?: (tier: QualityTier) => void;
-  onRequestClose?: () => void;
+  container?: HTMLElement | undefined;
+  canvas?: HTMLCanvasElement | undefined;
+  scene?: Scene | undefined;
+  camera?: PerspectiveCamera | undefined;
+  gameplaySession?: GameplaySession | undefined;
+  atmosphere?: AtmosphereSystem | undefined;
+  cloudSystem?: CloudSystem | undefined;
+  terrainSystem?: TerrainSystem | undefined;
+  grassSystem?: GrassSystem | undefined;
+  forestSystem?: ForestSystem | undefined;
+  sparseFoliageSystem?: SparseFoliageSystem | undefined;
+  qualityTier?: QualityTier | undefined;
+  onQualityTierChange?: ((tier: QualityTier) => void) | undefined;
+  onRequestClose?: (() => void) | undefined;
 }
 
 export interface EditorHandle {

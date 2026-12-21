@@ -5,7 +5,7 @@ import {
   type LevelDocument,
   type LevelInstance,
 } from '@free-world/shared';
-import type { AssetRegistry } from '../../core/asset-registry';
+import type { GltfAssetLoader } from '../../core/asset-registry';
 import { isInstanceEffectivelyVisible } from '../world-props-builder';
 import {
   advanceEnemyAttackPhase,
@@ -54,10 +54,10 @@ export type {
 };
 
 export interface DynamicEnemySpawnOptions {
-  id?: string;
+  id?: string | undefined;
   position: [number, number, number];
-  yaw?: number;
-  archetypeId?: string;
+  yaw?: number | undefined;
+  archetypeId?: string | undefined;
 }
 
 export class EnemySystem {
@@ -120,7 +120,7 @@ export class EnemySystem {
     }
   }
 
-  async loadAssets(assets: AssetRegistry): Promise<void> {
+  async loadAssets(assets: GltfAssetLoader): Promise<void> {
     if (this.disposed || this.assetsBundle) return;
     const [w, b, s, g, m, c] = await Promise.all([
       assets.loadGltf(SKELETON_WARRIOR_URL),
@@ -288,10 +288,13 @@ export class EnemySystem {
     rec.attackCooldownTimer = Math.max(0, rec.attackCooldownTimer - stepDt);
     if (rec.hitFlashTimer > 0) {
       rec.hitFlashTimer = Math.max(0, rec.hitFlashTimer - stepDt);
-      for (let i = 0; i < rec.flashMaterials.length; i++) {
-        const mat = rec.flashMaterials[i]!;
-        if (rec.hitFlashTimer > 0) mat.emissive.setRGB(1.8, 0.35, 0.25);
-        else mat.emissive.copy(rec.baseEmissives[i]!);
+      for (const [index, mat] of rec.flashMaterials.entries()) {
+        if (rec.hitFlashTimer > 0) {
+          mat.emissive.setRGB(1.8, 0.35, 0.25);
+        } else {
+          const baseEmissive = rec.baseEmissives[index];
+          if (baseEmissive) mat.emissive.copy(baseEmissive);
+        }
       }
     }
     if (rec.state === 'Dead') {

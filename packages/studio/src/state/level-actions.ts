@@ -39,10 +39,13 @@ export function isEditableElementFocused(): boolean {
   return el.getAttribute('cmdk-input') !== null;
 }
 
+function padTwoDigits(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 export function formatClockLabel(): string {
   const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  return `${padTwoDigits(now.getHours())}:${padTwoDigits(now.getMinutes())}:${padTwoDigits(now.getSeconds())}`;
 }
 
 export function getActiveTerrainRecipeEntry(store: DocumentStore): {

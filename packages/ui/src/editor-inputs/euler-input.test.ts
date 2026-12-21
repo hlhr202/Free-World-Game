@@ -105,7 +105,7 @@ describe('editor-inputs utility helpers', () => {
     expect(clampAndRoundNumber(-0.00001, -10, 10, 2)).toBe(0);
     expect(Object.is(clampAndRoundNumber(-0.00001, -10, 10, 2), -0)).toBe(false);
     expect(clampAndRoundNumber(12.3456, 0, 10, 2)).toBe(10);
-    expect(clampAndRoundNumber(3.14159, 0, 10, 3)).toBe(3.142);
+    expect(clampAndRoundNumber(4.56789, 0, 10, 3)).toBe(4.568);
     expect(formatScrubberNumber(1.5, 3)).toBe('1.5');
   });
 

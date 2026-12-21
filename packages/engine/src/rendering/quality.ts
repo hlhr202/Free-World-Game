@@ -2,6 +2,11 @@ export type QualityTier = 'low' | 'balanced' | 'high';
 
 export const QUALITY_TIERS: readonly QualityTier[] = ['low', 'balanced', 'high'];
 
+const MIN_OVERRIDDEN_PIXEL_RATIO = 0.5;
+const MAX_OVERRIDDEN_PIXEL_RATIO = 3;
+const BALANCED_GRASS_LOD2_TRIMMED_CULL_DISTANCE_M = 112;
+const BALANCED_HIDPI_NATIVE_MAX_PIXEL_RATIO = 1.0;
+
 export interface ResolvedQualityPolicy {
   tier: QualityTier;
   cdlod: {
@@ -58,26 +63,35 @@ export interface ResolvedQualityPolicy {
     antiAliasing: 'fxaa' | 'traa';
     bloom: boolean;
     aerialPerspective: boolean;
-    /** Moon in-scattering doubles the full-res aerial perspective LUT work; only worth it on high. */
     aerialMoonScattering: boolean;
     maxPixelRatio: number;
   };
 }
 
 export interface QualityRuntimeOverrides {
-  tier?: QualityTier;
-  maxPixelRatio?: number;
+  tier?: QualityTier | undefined;
+  maxPixelRatio?: number | undefined;
 }
 
-/** Parses `?quality=low|balanced|high` and `?dpr=<0.5..3>` so remote testers can A/B without a build. */
+function isQualityTier(candidate: string): candidate is QualityTier {
+  return (QUALITY_TIERS as readonly string[]).includes(candidate);
+}
+
 export function parseQualityOverrides(search: string): QualityRuntimeOverrides {
   const params = new URLSearchParams(search);
-  const out: QualityRuntimeOverrides = {};
-  const q = params.get('quality');
-  if (q && (QUALITY_TIERS as readonly string[]).includes(q)) out.tier = q as QualityTier;
-  const dpr = Number.parseFloat(params.get('dpr') ?? '');
-  if (Number.isFinite(dpr) && dpr > 0) out.maxPixelRatio = Math.min(3, Math.max(0.5, dpr));
-  return out;
+  const overrides: QualityRuntimeOverrides = {};
+  const requestedTier = params.get('quality');
+  if (requestedTier && isQualityTier(requestedTier)) {
+    overrides.tier = requestedTier;
+  }
+  const requestedDpr = Number.parseFloat(params.get('dpr') ?? '');
+  if (Number.isFinite(requestedDpr) && requestedDpr > 0) {
+    overrides.maxPixelRatio = Math.min(
+      MAX_OVERRIDDEN_PIXEL_RATIO,
+      Math.max(MIN_OVERRIDDEN_PIXEL_RATIO, requestedDpr),
+    );
+  }
+  return overrides;
 }
 
 export function applyQualityOverrides(
@@ -194,8 +208,7 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
     grass: {
       enabled: true,
       densityScale: 1.0,
-      // LOD2 ring (54m..cull) is sub-pixel blades + full MRT writes; 112m trims ~36% of its area.
-      cullDistanceM: 112,
+      cullDistanceM: BALANCED_GRASS_LOD2_TRIMMED_CULL_DISTANCE_M,
     },
     trees: {
       enabled: true,
@@ -207,8 +220,7 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       bloom: true,
       aerialPerspective: true,
       aerialMoonScattering: false,
-      // Native-resolution on HiDPI (Windows 150% scaling = 4K render at 1.5); TRAA keeps edges clean.
-      maxPixelRatio: 1.0,
+      maxPixelRatio: BALANCED_HIDPI_NATIVE_MAX_PIXEL_RATIO,
     },
   },
   high: {

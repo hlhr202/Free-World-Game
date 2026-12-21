@@ -8,10 +8,10 @@ import {
   MathUtils,
   Mesh,
   MeshBasicMaterial,
-  Raycaster,
+  type Raycaster,
   RingGeometry,
   SphereGeometry,
-  Vector2,
+  type Vector2,
   Vector3,
   type Material,
   type Object3D,
@@ -96,11 +96,12 @@ export class StudioSpatialHelpers {
   }
 
   private configureGridMaterial(grid: GridHelper, baseOpacity: number): void {
-    const mats = Array.isArray(grid.material) ? grid.material : [grid.material];
+    const rawMaterial = grid.material as Material | Material[];
+    const mats = Array.isArray(rawMaterial) ? rawMaterial : [rawMaterial];
     for (const mat of mats) {
       mat.transparent = true;
       mat.depthWrite = false;
-      (mat as Material & { opacity: number }).opacity = baseOpacity;
+      mat.opacity = baseOpacity;
     }
   }
 
@@ -171,9 +172,9 @@ export class StudioSpatialHelpers {
       const grp = new Group();
       grp.name = `Marker_${inst.id}`;
       grp.visible = isInstanceVisibleInLevel(inst, level);
-      grp.userData.instanceId = inst.id;
+      grp.userData['instanceId'] = inst.id;
       const mesh = new Mesh(geo, mat);
-      mesh.userData.instanceId = inst.id;
+      mesh.userData['instanceId'] = inst.id;
       grp.add(mesh);
 
       const [tx, ty, tz] = inst.transform.translation;
@@ -251,9 +252,9 @@ export function raycastGroundAndProps(params: {
   raycaster: Raycaster;
   camera: PerspectiveCamera;
   ndc: Vector2;
-  gameplaySession?: GameplaySession;
+  gameplaySession?: GameplaySession | undefined;
   sampleTerrainHeight: (x: number, z: number) => number;
-  includeProps?: boolean;
+  includeProps?: boolean | undefined;
 }): [number, number, number] | null {
   const { raycaster, camera, ndc, gameplaySession, sampleTerrainHeight, includeProps } = params;
   raycaster.setFromCamera(ndc, camera);

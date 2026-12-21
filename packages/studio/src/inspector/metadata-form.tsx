@@ -18,6 +18,7 @@ import { useDocumentState } from './inspector-utils';
 import {
   cloneTemplateItem,
   isPlainRecord,
+  isUnknownArray,
   renderMetadataLeafField,
 } from './metadata-primitive-fields';
 
@@ -41,7 +42,10 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
   const [domain, setDomain] = useState<AuthoringDomain>(initialDomain);
   const [selectedRecordKey, setSelectedRecordKey] = useState<string>('');
 
-  const rootValue = state.getEffectiveState(domain) as unknown as Record<string, unknown>;
+  const rootValue = useMemo((): Record<string, unknown> => {
+    const effectiveDomainState: unknown = state.getEffectiveState(domain);
+    return isPlainRecord(effectiveDomainState) ? effectiveDomainState : {};
+  }, [domain, state]);
 
   const recordContainer = useMemo(() => {
     for (const key of ['prefabs', 'profiles', 'recipes', 'materials', 'clouds']) {
@@ -74,15 +78,19 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
       (draft) => {
         if (path.length === 0) return;
         let cur: unknown = draft;
-        for (let i = 0; i < path.length - 1; i += 1) {
-          const seg = path[i]!;
-          cur = Array.isArray(cur)
-            ? cur[Number(seg)]
-            : (cur as Record<string, unknown>)[String(seg)];
-          if (cur == null) return;
+        for (const seg of path.slice(0, -1)) {
+          if (isUnknownArray(cur)) {
+            cur = cur[Number(seg)];
+          } else if (isPlainRecord(cur)) {
+            cur = cur[String(seg)];
+          } else {
+            return;
+          }
+          if (cur === null || cur === undefined) return;
         }
-        const last = path[path.length - 1]!;
-        if (Array.isArray(cur)) {
+        const last = path.at(-1);
+        if (last === undefined) return;
+        if (isUnknownArray(cur)) {
           cur[Number(last)] = nextVal;
         } else if (isPlainRecord(cur)) {
           cur[String(last)] = nextVal;
@@ -118,7 +126,7 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
     });
     if (leaf.handled) return leaf.node;
 
-    if (Array.isArray(value)) {
+    if (isUnknownArray(value)) {
       return (
         <div
           key={keyId}
@@ -133,7 +141,7 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
                 size="xs"
                 variant="outline"
                 onClick={() => {
-                  const nextItem = cloneTemplateItem(value[value.length - 1]);
+                  const nextItem = cloneTemplateItem(value.at(-1));
                   writeAtPath(path, [...value, nextItem], `新增${label}元素`);
                 }}
               >
@@ -157,7 +165,9 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
                     title="上移"
                     onClick={() => {
                       const next = [...value];
-                      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                      const prevItem = next[idx - 1];
+                      next[idx - 1] = next[idx];
+                      next[idx] = prevItem;
                       writeAtPath(path, next, `上移${label}项`);
                     }}
                   >
@@ -171,7 +181,9 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
                     title="下移"
                     onClick={() => {
                       const next = [...value];
-                      [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                      const nextItem = next[idx + 1];
+                      next[idx + 1] = next[idx];
+                      next[idx] = nextItem;
                       writeAtPath(path, next, `下移${label}项`);
                     }}
                   >
@@ -249,7 +261,7 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
         </Select>
 
         {recordContainer && (
-          <Select<string>
+          <Select
             value={activeEntryKey}
             onValueChange={(next) => {
               if (next) setSelectedRecordKey(next);
@@ -262,8 +274,8 @@ export function MetadataForm({ store, initialDomain = 'prefabs' }: MetadataFormP
               {Object.keys(recordContainer.entries).map((key) => {
                 const entry = recordContainer.entries[key];
                 const cnTitle =
-                  isPlainRecord(entry) && typeof entry.displayName === 'string'
-                    ? `${entry.displayName} (${key})`
+                  isPlainRecord(entry) && typeof entry['displayName'] === 'string'
+                    ? `${entry['displayName']} (${key})`
                     : key;
                 return (
                   <SelectItem key={key} value={key}>

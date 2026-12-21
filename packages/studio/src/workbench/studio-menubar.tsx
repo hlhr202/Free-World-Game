@@ -210,19 +210,19 @@ export function StudioMenubar(props: StudioMenubarProps) {
             <MenubarContent className="w-56">
               <MenubarCheckboxItem
                 checked={props.helpers.grid}
-                onCheckedChange={(v) => props.onHelpersChange({ grid: Boolean(v) })}
+                onCheckedChange={(v) => props.onHelpersChange({ grid: v })}
               >
                 显示地面网格
               </MenubarCheckboxItem>
               <MenubarCheckboxItem
                 checked={props.helpers.splines}
-                onCheckedChange={(v) => props.onHelpersChange({ splines: Boolean(v) })}
+                onCheckedChange={(v) => props.onHelpersChange({ splines: v })}
               >
                 显示地形路径线
               </MenubarCheckboxItem>
               <MenubarCheckboxItem
                 checked={props.helpers.spawnPreview}
-                onCheckedChange={(v) => props.onHelpersChange({ spawnPreview: Boolean(v) })}
+                onCheckedChange={(v) => props.onHelpersChange({ spawnPreview: v })}
               >
                 玩家镜头预览小窗
               </MenubarCheckboxItem>

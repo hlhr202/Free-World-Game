@@ -7,6 +7,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   SphereGeometry,
+  type Material,
   type Scene,
 } from 'three/webgpu';
 import type { DocumentStore, TerrainConstraint } from '@free-world/shared';
@@ -31,6 +32,16 @@ const CONSTRAINT_COLORS: Record<TerrainConstraint['kind'], number> = {
 };
 const MOUNTAIN_COLOR = 0xa78bfa;
 const SELECTED_HANDLE_COLOR = 0xffffff;
+
+function disposeObjectMaterial(material: Material | Material[]): void {
+  if (Array.isArray(material)) {
+    for (const item of material) {
+      item.dispose();
+    }
+    return;
+  }
+  material.dispose();
+}
 
 export class EditorSplineSystem {
   readonly group = new Group();
@@ -57,14 +68,17 @@ export class EditorSplineSystem {
   getHandleMeshes = (): readonly Mesh[] => this.handleMeshes;
 
   private clearGroup(): void {
-    while (this.group.children.length > 0) {
-      const child = this.group.children[this.group.children.length - 1]!;
+    for (
+      let child = this.group.children.at(-1);
+      child !== undefined;
+      child = this.group.children.at(-1)
+    ) {
       this.group.remove(child);
       if (child instanceof Line) {
-        child.geometry.dispose();
-        (child.material as LineBasicMaterial).dispose();
+        (child.geometry as BufferGeometry).dispose();
+        disposeObjectMaterial(child.material as Material | Material[]);
       } else if (child instanceof Mesh) {
-        (child.material as MeshBasicMaterial).dispose();
+        disposeObjectMaterial(child.material as Material | Material[]);
       }
     }
     this.handleMeshes.length = 0;
@@ -81,8 +95,9 @@ export class EditorSplineSystem {
     const coords: number[] = [];
     const totalSegs = closed ? pointsXz.length : pointsXz.length - 1;
     for (let i = 0; i < totalSegs; i += 1) {
-      const a = pointsXz[i]!;
-      const b = pointsXz[(i + 1) % pointsXz.length]!;
+      const a = pointsXz[i];
+      const b = pointsXz[(i + 1) % pointsXz.length];
+      if (!a || !b) continue;
       const steps = Math.max(
         1,
         Math.min(48, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.5)),
@@ -111,7 +126,9 @@ export class EditorSplineSystem {
   ): void {
     if (pointsXz.length === 0) return;
     if (pointsXz.length === 1) {
-      const [cx, cz] = pointsXz[0]!;
+      const singlePoint = pointsXz[0];
+      if (!singlePoint) return;
+      const [cx, cz] = singlePoint;
       const ringPts: Array<[number, number]> = [];
       for (let i = 0; i < 24; i += 1) {
         const ang = (i / 24) * Math.PI * 2;
@@ -125,12 +142,13 @@ export class EditorSplineSystem {
     const leftPts: Array<[number, number]> = [];
     const rightPts: Array<[number, number]> = [];
     for (let i = 0; i < pointsXz.length; i += 1) {
-      const prev = pointsXz[Math.max(0, i - 1)]!;
-      const next = pointsXz[Math.min(pointsXz.length - 1, i + 1)]!;
+      const prev = pointsXz[Math.max(0, i - 1)];
+      const next = pointsXz[Math.min(pointsXz.length - 1, i + 1)];
+      const cur = pointsXz[i];
+      if (!prev || !next || !cur) continue;
       const len = Math.hypot(next[0] - prev[0], next[1] - prev[1]) || 1;
       const nx = -(next[1] - prev[1]) / len;
       const nz = (next[0] - prev[0]) / len;
-      const cur = pointsXz[i]!;
       leftPts.push([cur[0] + nx * halfWidthM, cur[1] + nz * halfWidthM]);
       rightPts.push([cur[0] - nx * halfWidthM, cur[1] - nz * halfWidthM]);
     }
@@ -163,7 +181,7 @@ export class EditorSplineSystem {
     );
     mesh.position.set(x, this.sampleTerrainHeight(x, z) + yLift, z);
     mesh.scale.setScalar(selected ? 1.28 : 0.92);
-    mesh.userData.splineHandle = tag;
+    mesh.userData['splineHandle'] = tag;
     this.group.add(mesh);
     this.handleMeshes.push(mesh);
   }

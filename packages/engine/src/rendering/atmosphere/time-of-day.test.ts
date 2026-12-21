@@ -1,9 +1,9 @@
 import { float, vec3, vec4 } from 'three/tsl';
-import { PerspectiveCamera, Scene, type Node, type WebGPURenderer } from 'three/webgpu';
+import { PCFShadowMap, PerspectiveCamera, Scene } from 'three/webgpu';
 import { describe, expect, it } from 'vite-plus/test';
 import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
 import { resolveQualityPolicy } from '../quality';
-import { AtmosphereSystem } from './atmosphere-system';
+import { AtmosphereSystem, type AtmosphereRendererHost } from './atmosphere-system';
 import {
   TERRAIN_HORIZON_SOFT_EDGE_DEG,
   computeHorizonVisibilityFromSamples,
@@ -20,8 +20,33 @@ import {
   type AtmosphereParametersLike,
 } from './time-of-day';
 
+function createMockScatteringVector() {
+  return {
+    x: 0,
+    y: 0,
+    z: 0,
+    set(x: number, y: number, z: number) {
+      this.x = x;
+      this.y = y;
+      this.z = z;
+    },
+    setScalar(s: number) {
+      this.x = s;
+      this.y = s;
+      this.z = s;
+    },
+  };
+}
+
+function createFakeAtmosphereRenderer(): AtmosphereRendererHost {
+  return {
+    contextNode: null,
+    shadowMap: { enabled: false, type: PCFShadowMap },
+  };
+}
+
 describe('time-of-day keyframe interpolation & transitions', () => {
-  const dayProfile = DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day!;
+  const dayProfile = DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day;
 
   it('reproduces night (0.0), day (0.25), and golden_hour (0.72) keyframes exactly', () => {
     const night = sampleTimeOfDay(dayProfile, 0.0);
@@ -60,16 +85,14 @@ describe('time-of-day keyframe interpolation & transitions', () => {
     expect(wrapNormalizedTime(1.0)).toBe(0);
     expect(wrapNormalizedTime(1.25)).toBeCloseTo(0.25, 6);
 
-    const midWrap = sampleTimeOfDay(dayProfile, 0.86);
-    const quarterWrap = sampleTimeOfDay(dayProfile, 0.79);
+    const midpointMidnightWrap = sampleTimeOfDay(dayProfile, 0.86);
+    const quarterMidnightWrap = sampleTimeOfDay(dayProfile, 0.79);
     const nearMidnight = sampleTimeOfDay(dayProfile, 0.99);
 
-    // At 0.86 (halfway between 0.72 and 1.0), SmoothStep(0.5) == 0.5 exactly: (-18 + 11.5) * 0.5 = -3.25.
-    expect(midWrap.sunElevationDeg).toBeCloseTo(-3.25, 4);
-    expect(midWrap.illuminanceMultiplier).toBeCloseTo(0.47, 4);
+    expect(midpointMidnightWrap.sunElevationDeg).toBeCloseTo(-3.25, 4);
+    expect(midpointMidnightWrap.illuminanceMultiplier).toBeCloseTo(0.47, 4);
 
-    // SmoothStep slope near endpoints is gentler than linear.
-    expect(quarterWrap.sunElevationDeg).toBeGreaterThan(5.0);
+    expect(quarterMidnightWrap.sunElevationDeg).toBeGreaterThan(5.0);
     expect(nearMidnight.sunElevationDeg).toBeLessThan(-16.0);
     expect(sampleTimeOfDay(dayProfile, 1.25).exposureEv100).toBeCloseTo(
       sampleTimeOfDay(dayProfile, 0.25).exposureEv100,
@@ -86,10 +109,11 @@ describe('time-of-day keyframe interpolation & transitions', () => {
     expect(controller.getNormalizedTime()).toBeCloseTo(0.25, 5);
     expect(controller.transitionToAnchor('golden_hour', 2.0)).toBe(true);
 
-    controller.update(0.5); // progress = 0.25, CubicInOut = 0.0625
-    const tQuarter = controller.getNormalizedTime();
-    expect(tQuarter).toBeGreaterThan(0.25);
-    expect(tQuarter).toBeLessThan(0.35);
+    const quarterDurationSeconds = 0.5;
+    controller.update(quarterDurationSeconds);
+    const quarterTransitionTime = controller.getNormalizedTime();
+    expect(quarterTransitionTime).toBeGreaterThan(0.25);
+    expect(quarterTransitionTime).toBeLessThan(0.35);
 
     controller.update(1.5);
     expect(controller.getNormalizedTime()).toBeCloseTo(0.72, 5);
@@ -127,12 +151,14 @@ describe('horizon-occlusion terrain sun raymarcher', () => {
   it('raymarches 1600x1600 m heightfield along sun azimuth at 4 m steps', () => {
     const res = 65;
     const heights = new Float32Array(res * res);
-    // Place a 120 m tall east-west ridge at x = +150..+250 m.
+    const eastRidgeMinX = 150;
+    const eastRidgeMaxX = 250;
+    const eastRidgeHeightM = 120;
     for (let z = 0; z < res; z++) {
       for (let x = 0; x < res; x++) {
         const worldX = -800 + (x / (res - 1)) * 1600;
-        if (worldX >= 150 && worldX <= 250) {
-          heights[z * res + x] = 120;
+        if (worldX >= eastRidgeMinX && worldX <= eastRidgeMaxX) {
+          heights[z * res + x] = eastRidgeHeightM;
         }
       }
     }
@@ -168,43 +194,28 @@ describe('horizon-occlusion terrain sun raymarcher', () => {
 describe('SkyProfile -> AtmosphereParameters scaling adapter', () => {
   it('scales radii, albedo, angular radius, Rayleigh/Mie/absorption & calls update()', () => {
     let updated = 0;
-    const vec = () => ({
-      x: 0,
-      y: 0,
-      z: 0,
-      set(x: number, y: number, z: number) {
-        this.x = x;
-        this.y = y;
-        this.z = z;
-      },
-      setScalar(s: number) {
-        this.x = s;
-        this.y = s;
-        this.z = s;
-      },
-    });
 
     const params: AtmosphereParametersLike & {
-      groundAlbedo: ReturnType<typeof vec>;
-      rayleighScattering: ReturnType<typeof vec>;
-      mieScattering: ReturnType<typeof vec>;
-      mieExtinction: ReturnType<typeof vec>;
-      absorptionExtinction: ReturnType<typeof vec>;
+      groundAlbedo: ReturnType<typeof createMockScatteringVector>;
+      rayleighScattering: ReturnType<typeof createMockScatteringVector>;
+      mieScattering: ReturnType<typeof createMockScatteringVector>;
+      mieExtinction: ReturnType<typeof createMockScatteringVector>;
+      absorptionExtinction: ReturnType<typeof createMockScatteringVector>;
     } = {
       bottomRadius: 0,
       topRadius: 0,
       sunAngularRadius: 0,
-      groundAlbedo: vec(),
-      rayleighScattering: vec(),
-      mieScattering: vec(),
-      mieExtinction: vec(),
-      absorptionExtinction: vec(),
+      groundAlbedo: createMockScatteringVector(),
+      rayleighScattering: createMockScatteringVector(),
+      mieScattering: createMockScatteringVector(),
+      mieExtinction: createMockScatteringVector(),
+      absorptionExtinction: createMockScatteringVector(),
       update() {
         updated++;
       },
     };
 
-    const sky = DEFAULT_ENVIRONMENT_CATALOG.sky.default!;
+    const sky = DEFAULT_ENVIRONMENT_CATALOG.sky.default;
     applySkyProfileToAtmosphereParameters(sky, params);
 
     expect(updated).toBe(1);
@@ -241,10 +252,7 @@ describe('SkyProfile -> AtmosphereParameters scaling adapter', () => {
 
 describe('AtmosphereSystem background, AerialPerspective & cloud shadow wiring', () => {
   it('assigns scene.backgroundNode, strips skyNode from AerialPerspectiveNode, and wires sunLight.colorNode', () => {
-    const renderer = {
-      contextNode: null,
-      shadowMap: { enabled: false, type: 0 },
-    } as unknown as WebGPURenderer;
+    const renderer = createFakeAtmosphereRenderer();
     const scene = new Scene();
     const camera = new PerspectiveCamera(55, 1, 0.1, 2500);
 
@@ -258,24 +266,22 @@ describe('AtmosphereSystem background, AerialPerspective & cloud shadow wiring',
     expect(scene.backgroundNode).not.toBeNull();
     expect(renderer.contextNode).not.toBeNull();
 
-    const apNode = system.createAerialPerspectiveNode(
-      vec4(1, 1, 1, 1) as unknown as Node<'vec4'>,
-      float(0.5) as unknown as Node<'float'>,
-      vec3(0, 1, 0) as unknown as Node<'vec3'>,
-    );
+    const apNode = system.createAerialPerspectiveNode(vec4(1, 1, 1, 1), float(0.5), vec3(0, 1, 0));
     expect(apNode.skyNode).not.toBeNull();
     expect((apNode.skyNode as { showStars?: boolean } | null)?.showStars).toBe(false);
     expect(apNode.lighting).toBe(false);
 
-    const sunColorNode = (system.sunLight as unknown as { colorNode?: Node | null }).colorNode;
-    expect(sunColorNode).toBeTruthy();
-    const keyBefore = sunColorNode!.getCacheKey();
-    system.setCloudShadowNode((_worldPos) => float(0.4) as unknown as Node<'float'>);
-    const keyAfter = sunColorNode!.getCacheKey();
+    const sunColorNode = system.sunLight.colorNode;
+    if (!sunColorNode) {
+      throw new Error('Expected AtmosphereSystem to assign sunLight.colorNode.');
+    }
+    const keyBefore = sunColorNode.getCacheKey();
+    system.setCloudShadowNode((_worldPos) => float(0.4));
+    const keyAfter = sunColorNode.getCacheKey();
     expect(keyAfter).not.toBe(keyBefore);
 
     system.setCloudShadowNode(null);
-    expect(sunColorNode!.getCacheKey()).not.toBe(keyAfter);
+    expect(sunColorNode.getCacheKey()).not.toBe(keyAfter);
 
     apNode.dispose();
     system.dispose();
@@ -283,10 +289,7 @@ describe('AtmosphereSystem background, AerialPerspective & cloud shadow wiring',
   });
 
   it('keeps global sunLight active inside local mountain shadows and avoids castShadow recompilation flips across day/night', () => {
-    const renderer = {
-      contextNode: null,
-      shadowMap: { enabled: false, type: 0 },
-    } as unknown as WebGPURenderer;
+    const renderer = createFakeAtmosphereRenderer();
     const scene = new Scene();
     const camera = new PerspectiveCamera(55, 1, 0.1, 2500);
     const system = new AtmosphereSystem({
@@ -310,13 +313,11 @@ describe('AtmosphereSystem background, AerialPerspective & cloud shadow wiring',
 
     const shadowed = system.update(0.016);
     expect(system.getHorizonOcclusion().visibility).toBe(0);
-    // Global directional sunLight stays lit (never turns day into night when camera enters a local valley shadow)
     expect(shadowed.finalIlluminanceLux).toBeGreaterThan(10_000);
     expect(system.sunLight.intensity).toBeGreaterThan(0.4);
     expect(system.sunLight.castShadow).toBe(true);
     expect(system.sunLight.shadow.camera.far).toBeGreaterThanOrEqual(3000);
 
-    // Crossing into night sets intensity to 0 without flipping castShadow (preventing 90-shader WGSL recompilation hitches)
     system.setNormalizedTime(0.0);
     system.update(0.016);
     expect(system.sunLight.intensity).toBe(0);

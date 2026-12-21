@@ -8,6 +8,18 @@
     "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedSideEffectImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "allowUnusedLabels": false,
+    "allowUnreachableCode": false,
     "isolatedModules": true,
     "skipLibCheck": true,
     "lib": ["ESNext", "DOM", "DOM.Iterable", "WebWorker"],
@@ -18,9 +30,13 @@
     }
   },
   "include": [
+    "types/**/*.d.ts",
     "packages/*/src/**/*.ts",
     "packages/*/src/**/*.tsx",
     "vite.config.ts",
-    "vite-plugins/**/*.ts"
+    "playwright.config.ts",
+    "vite-plugins/**/*.ts",
+    "tests/**/*.ts",
+    "tools/**/*.ts"
   ]
 }

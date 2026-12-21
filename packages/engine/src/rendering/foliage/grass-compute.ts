@@ -9,6 +9,7 @@ import {
   makeNearestTex,
   toInstancedGeometry,
   updateDirectRingBatches,
+  type FoliageFieldTextureTuple,
   type FoliageTerrainFieldInput,
 } from './foliage-direct-instancing';
 import {
@@ -48,7 +49,7 @@ export interface GrassSystemDiagnostics {
   farCapacity: number;
   densityScale: number;
   cullDistanceM: number;
-  directInstancing?: boolean;
+  directInstancing?: boolean | undefined;
 }
 export type GrassTerrainInput = FoliageTerrainFieldInput;
 
@@ -60,22 +61,24 @@ type TexVec4 = ReturnType<typeof tsl.texture<'vec4'>>;
 type StorageU32 = ReturnType<typeof tsl.storage<'uint'>>;
 type StorageV4 = ReturnType<typeof tsl.storage<'vec4'>>;
 type UniformV4 = THREE.UniformNode<'vec4', THREE.Vector4>;
+type TexNodeTuple = [TexVec4, TexVec4, TexVec4, TexVec4, TexVec4];
+type PlaneUniformTuple = [UniformV4, UniformV4, UniformV4, UniformV4, UniformV4, UniformV4];
+
+function makePlaneUniform(): UniformV4 {
+  return tsl.uniform(new THREE.Vector4(0, 1, 0, 1000));
+}
 
 function buildScatterCompute(
-  texNodes: readonly TexVec4[],
-  u: readonly UniformV4[],
-  uPlanes: readonly UniformV4[],
+  texNodes: readonly [TexVec4, TexVec4, TexVec4, TexVec4, TexVec4],
+  u: readonly [UniformV4, UniformV4, UniformV4, UniformV4, UniformV4],
+  uPlanes: readonly [UniformV4, UniformV4, UniformV4, UniformV4, UniformV4, UniformV4],
   indAtom: StorageU32,
-  instBufs: readonly StorageV4[],
+  instBufs: readonly [StorageV4, StorageV4, StorageV4],
 ): THREE.ComputeNode {
-  const [hTex, nTex, sTex, vTex, eTex] = texNodes as [TexVec4, TexVec4, TexVec4, TexVec4, TexVec4];
-  const [uDom, uGrid, uCam, uDen, uEco] = u as [
-    UniformV4,
-    UniformV4,
-    UniformV4,
-    UniformV4,
-    UniformV4,
-  ];
+  const [hTex, nTex, sTex, vTex, eTex] = texNodes;
+  const [uDom, uGrid, uCam, uDen, uEco] = u;
+  const [p0, p1, p2, p3, p4, p5] = uPlanes;
+  const [nearBuf, midBuf, farBuf] = instBufs;
   const { Fn, If, atomicAdd, clamp: clp, cos, cross, dot, float: F, floor: flr } = tsl;
   const { fract: frc, int: I, instanceIndex: tid, ivec2, max, mix, normalize: nrm } = tsl;
   const { select: sel, sin, sqrt, textureLoad, uint: U, vec2: V2, vec3: V3, vec4: V4 } = tsl;
@@ -103,16 +106,15 @@ function buildScatterCompute(
     const isM = tid.greaterThanEqual(U(NEAR_COUNT)).and(tid.lessThan(U(NEAR_COUNT + MID_COUNT)));
     const lid = sel(isN, tid, sel(isM, tid.sub(U(NEAR_COUNT)), tid.sub(U(NEAR_COUNT + MID_COUNT))));
     const side = sel(isN, U(NEAR_SIDE), sel(isM, U(MID_SIDE), U(FAR_SIDE)));
-    // Canonical 1x/2x/4x nested world grid: identical (gx, gz) -> identical (wx, wz), yaw, variant & wind across all LODs
-    const stride = sel(isN, F(1.0), sel(isM, F(2.0), F(4.0)));
-    const cellStep = F(BASE_SPACING_M).mul(stride);
+    const nestedGridStride = sel(isN, F(1.0), sel(isM, F(2.0), F(4.0)));
+    const cellStep = F(BASE_SPACING_M).mul(nestedGridStride);
     const halfS = F(side).mul(0.5);
     const gx = flr(uCam.x.div(cellStep))
       .add(F(lid.mod(side)).sub(halfS))
-      .mul(stride);
+      .mul(nestedGridStride);
     const gz = flr(uCam.z.div(cellStep))
       .add(F(lid.div(side)).sub(halfS))
-      .mul(stride);
+      .mul(nestedGridStride);
     const [h0, h1, h2, h3] = [
       hash32(gx, gz, U(1)),
       hash32(gx, gz, U(2)),
@@ -154,8 +156,7 @@ function buildScatterCompute(
       const expFade = F(1.0).sub(tsl.smoothstep(uEco.w.sub(0.12), uEco.w.add(0.05), eco.g));
       const ecoWeight = slopeFade.mul(semFade).mul(roadFade).mul(moistFade).mul(expFade);
       const ecoOk = ecoWeight.greaterThan(0.005).and(veg.g.greaterThan(0.01));
-      // Distance-independent world-locked ecological survival eliminates stochastic binary popping
-      const staticProb = clp(
+      const worldLockedSurvivalProb = clp(
         uDen.x
           .mul(max(veg.g, F(0.65)))
           .mul(ecoWeight)
@@ -180,85 +181,90 @@ function buildScatterCompute(
 
       const sc = V3(wx, wy.add(0.45), wz);
       const rad = sel(isN, F(1.1), sel(isM, F(1.8), F(2.5)));
-      let vis = dot(uPlanes[0]!.xyz, sc).add(uPlanes[0]!.w).greaterThanEqual(rad.negate());
-      for (let p = 1; p < 6; p++)
-        vis = vis.and(dot(uPlanes[p]!.xyz, sc).add(uPlanes[p]!.w).greaterThanEqual(rad.negate()));
+      let vis = dot(p0.xyz, sc).add(p0.w).greaterThanEqual(rad.negate());
+      for (const pl of [p1, p2, p3, p4, p5]) {
+        vis = vis.and(dot(pl.xyz, sc).add(pl.w).greaterThanEqual(rad.negate()));
+      }
 
-      If(ecoOk.and(u01(h2).lessThan(staticProb)).and(subSink.greaterThan(0.015)).and(vis), () => {
-        // Align tuft forward axis with smooth 30m-wavelength meadow wind-combing waves (+/- 38 deg organic spread)
-        const flowA = sin(wx.mul(0.085).add(wz.mul(0.065)));
-        const flowB = cos(wx.mul(0.048).sub(wz.mul(0.078)));
-        const baseFlowYaw = F(0.66).add(flowA.mul(0.36)).add(flowB.mul(0.28));
-        const yaw = baseFlowYaw.add(u01(h3).sub(0.5).mul(1.32));
-        const [cy, sy, sv] = [cos(yaw), sin(yaw), u01(h0.bitXor(h3))];
-        // Single C1-continuous width/height distance curve preserves optical density across 21m and 54m handoffs
-        const wDist = F(0.94)
-          .add(tsl.smoothstep(F(13.5), F(21.0), dist).mul(0.84))
-          .add(tsl.smoothstep(F(42.0), F(54.0), dist).mul(1.26))
-          .add(tsl.smoothstep(F(54.0), maxD, dist).mul(0.48));
-        const hDist = F(1.0).add(tsl.smoothstep(F(14.0), F(48.0), dist).mul(0.08));
-        const sXZ = max(
-          uDen.y
-            .mul(F(0.86).add(sv.mul(0.22)))
-            .mul(wDist)
-            .mul(subSink),
-          F(0.002),
-        );
-        const sY = max(
-          uDen.z
-            .mul(F(1.95).add(sv.mul(0.85)))
-            .mul(hDist)
-            .mul(subSink),
-          F(0.002),
-        );
-        const rX = V3(cy, F(0.0), sy);
-        const tiltX = nrm(rX.sub(norm.mul(dot(rX, norm))));
-        const tiltZ = nrm(cross(tiltX, norm));
-        const [bx, bz] = [tiltX.mul(sXZ), tiltZ.mul(sXZ)];
-        const lhx = cy.mul(0.14).sub(norm.x.mul(0.12));
-        const lhz = sy.mul(0.14).sub(norm.z.mul(0.12));
-        const ldot = lhx.mul(norm.x).add(lhz.mul(norm.z));
-        const rawSh = V3(
-          lhx.sub(norm.x.mul(ldot)),
-          norm.y.negate().mul(ldot),
-          lhz.sub(norm.z.mul(ldot)),
-        );
-        const sLen = sqrt(dot(rawSh, rawSh));
-        const maxCombingShear = F(0.22);
-        const shear = rawSh.mul(
-          sel(sLen.greaterThan(maxCombingShear), maxCombingShear.div(max(sLen, 1e-6)), F(1.0)),
-        );
-        const [kx, kz] = [dot(shear, tiltX).mul(sY).div(sXZ), dot(shear, tiltZ).mul(sY).div(sXZ)];
-        const shY = norm.mul(sY).add(bx.mul(kx)).add(bz.mul(kz));
-        const ratio = sXZ.div(sY);
-        const [m0, m1, m2] = [
-          V4(bx.x, shY.x, bz.x, wx),
-          V4(bx.y, shY.y, bz.y, wy),
-          V4(bx.z, shY.z, bz.z, wz),
-        ];
-        const meta = V4(
-          ratio.mul(ratio),
-          kx,
-          kz,
-          F(h1.mod(U(MEADOW_VARIANT_COUNT))).add(u01(h2.bitXor(h1)).mul(0.95)),
-        );
-
-        const writeTo = (buf: StorageV4, offIdx: number, cap: number) => {
-          const slot = atomicAdd(indAtom.element(offIdx), U(1));
-          If(slot.lessThan(U(cap)), () => {
-            const b = slot.mul(4);
-            buf.element(b).assign(m0);
-            buf.element(b.add(1)).assign(m1);
-            buf.element(b.add(2)).assign(m2);
-            buf.element(b.add(3)).assign(meta);
-          });
-        };
-        If(isN, () => writeTo(instBufs[0]!, 1, BUCKET_CAPS[0])).Else(() => {
-          If(isM, () => writeTo(instBufs[1]!, 6, BUCKET_CAPS[1])).Else(() =>
-            writeTo(instBufs[2]!, 11, BUCKET_CAPS[2]),
+      If(
+        ecoOk
+          .and(u01(h2).lessThan(worldLockedSurvivalProb))
+          .and(subSink.greaterThan(0.015))
+          .and(vis),
+        () => {
+          const combingWaveA = sin(wx.mul(0.085).add(wz.mul(0.065)));
+          const combingWaveB = cos(wx.mul(0.048).sub(wz.mul(0.078)));
+          const combedFlowYaw = F(0.66).add(combingWaveA.mul(0.36)).add(combingWaveB.mul(0.28));
+          const yaw = combedFlowYaw.add(u01(h3).sub(0.5).mul(1.32));
+          const [cy, sy, sv] = [cos(yaw), sin(yaw), u01(h0.bitXor(h3))];
+          const continuousOpticalWidthBoost = F(0.94)
+            .add(tsl.smoothstep(F(13.5), F(21.0), dist).mul(0.84))
+            .add(tsl.smoothstep(F(42.0), F(54.0), dist).mul(1.26))
+            .add(tsl.smoothstep(F(54.0), maxD, dist).mul(0.48));
+          const hDist = F(1.0).add(tsl.smoothstep(F(14.0), F(48.0), dist).mul(0.08));
+          const sXZ = max(
+            uDen.y
+              .mul(F(0.86).add(sv.mul(0.22)))
+              .mul(continuousOpticalWidthBoost)
+              .mul(subSink),
+            F(0.002),
           );
-        });
-      });
+          const sY = max(
+            uDen.z
+              .mul(F(1.95).add(sv.mul(0.85)))
+              .mul(hDist)
+              .mul(subSink),
+            F(0.002),
+          );
+          const rX = V3(cy, F(0.0), sy);
+          const tiltX = nrm(rX.sub(norm.mul(dot(rX, norm))));
+          const tiltZ = nrm(cross(tiltX, norm));
+          const [bx, bz] = [tiltX.mul(sXZ), tiltZ.mul(sXZ)];
+          const lhx = cy.mul(0.14).sub(norm.x.mul(0.12));
+          const lhz = sy.mul(0.14).sub(norm.z.mul(0.12));
+          const ldot = lhx.mul(norm.x).add(lhz.mul(norm.z));
+          const rawSh = V3(
+            lhx.sub(norm.x.mul(ldot)),
+            norm.y.negate().mul(ldot),
+            lhz.sub(norm.z.mul(ldot)),
+          );
+          const sLen = sqrt(dot(rawSh, rawSh));
+          const maxCombingShear = F(0.22);
+          const shear = rawSh.mul(
+            sel(sLen.greaterThan(maxCombingShear), maxCombingShear.div(max(sLen, 1e-6)), F(1.0)),
+          );
+          const [kx, kz] = [dot(shear, tiltX).mul(sY).div(sXZ), dot(shear, tiltZ).mul(sY).div(sXZ)];
+          const shY = norm.mul(sY).add(bx.mul(kx)).add(bz.mul(kz));
+          const ratio = sXZ.div(sY);
+          const [m0, m1, m2] = [
+            V4(bx.x, shY.x, bz.x, wx),
+            V4(bx.y, shY.y, bz.y, wy),
+            V4(bx.z, shY.z, bz.z, wz),
+          ];
+          const meta = V4(
+            ratio.mul(ratio),
+            kx,
+            kz,
+            F(h1.mod(U(MEADOW_VARIANT_COUNT))).add(u01(h2.bitXor(h1)).mul(0.95)),
+          );
+
+          const writeTo = (buf: StorageV4, offIdx: number, cap: number) => {
+            const slot = atomicAdd(indAtom.element(offIdx), U(1));
+            If(slot.lessThan(U(cap)), () => {
+              const b = slot.mul(4);
+              buf.element(b).assign(m0);
+              buf.element(b.add(1)).assign(m1);
+              buf.element(b.add(2)).assign(m2);
+              buf.element(b.add(3)).assign(meta);
+            });
+          };
+          If(isN, () => writeTo(nearBuf, 1, BUCKET_CAPS[0])).Else(() => {
+            If(isM, () => writeTo(midBuf, 6, BUCKET_CAPS[1])).Else(() =>
+              writeTo(farBuf, 11, BUCKET_CAPS[2]),
+            );
+          });
+        },
+      );
     });
   })().compute(TOTAL_CANDIDATES, [GRASS_WORKGROUP_SIZE]);
 }
@@ -267,21 +273,30 @@ export class GrassSystem {
   readonly group = new THREE.Group();
   readonly avoidIndirect: boolean;
   private readonly templateBanks: [GrassTemplateBank, GrassTemplateBank, GrassTemplateBank];
-  private readonly instanceBuffers: THREE.StorageBufferAttribute[];
+  private readonly instanceBuffers: [
+    THREE.StorageBufferAttribute,
+    THREE.StorageBufferAttribute,
+    THREE.StorageBufferAttribute,
+  ];
   private readonly countStorage: THREE.StorageBufferAttribute;
   private readonly instancedGeos: THREE.InstancedBufferGeometry[] = [];
-  private readonly materials: GrassMaterialHandle[];
+  private readonly materials: [GrassMaterialHandle, GrassMaterialHandle, GrassMaterialHandle];
   private readonly meshes: THREE.Mesh[] = [];
-  private readonly textures: THREE.DataTexture[];
-  private readonly texNodes: TexVec4[];
+  private readonly textures: FoliageFieldTextureTuple;
+  private readonly texNodes: TexNodeTuple;
   private readonly uDomain = tsl.uniform(new THREE.Vector4(-800, -800, 1600, 1600));
   private readonly uGridMeta = tsl.uniform(new THREE.Vector4(513, 513, 512, 0));
   private readonly uCamParams = tsl.uniform(new THREE.Vector4(0, 0, 0, GRASS_MAX_CULL_DISTANCE_M));
   private readonly uDensityParams = tsl.uniform(new THREE.Vector4(1.0, 1.48, 1.0, 0.573576));
   private readonly uEcologyBounds = tsl.uniform(new THREE.Vector4(0.12, 0.92, 0.0, 0.88));
-  private readonly uPlanes = Array.from({ length: 6 }, () =>
-    tsl.uniform(new THREE.Vector4(0, 1, 0, 1000)),
-  );
+  private readonly uPlanes: PlaneUniformTuple = [
+    makePlaneUniform(),
+    makePlaneUniform(),
+    makePlaneUniform(),
+    makePlaneUniform(),
+    makePlaneUniform(),
+    makePlaneUniform(),
+  ];
   private readonly resetCompute: THREE.ComputeNode;
   private readonly scatterCompute: THREE.ComputeNode;
   private readonly frustum = new THREE.Frustum();
@@ -293,7 +308,7 @@ export class GrassSystem {
   private lastCullDist = GRASS_MAX_CULL_DISTANCE_M;
   private disposed = false;
 
-  constructor(options?: { avoidIndirect?: boolean }) {
+  constructor(options?: { avoidIndirect?: boolean | undefined }) {
     this.group.name = 'DenseGrassSystem';
     this.avoidIndirect = options?.avoidIndirect ?? shouldAvoidIndirectDraws();
     this.templateBanks = [
@@ -301,9 +316,11 @@ export class GrassSystem {
       buildGrassTemplateBank(1),
       buildGrassTemplateBank(2),
     ];
-    this.instanceBuffers = BUCKET_CAPS.map(
-      (cap) => new THREE.StorageBufferAttribute(new Float32Array(cap * 16), 4),
-    );
+    this.instanceBuffers = [
+      new THREE.StorageBufferAttribute(new Float32Array(BUCKET_CAPS[0] * 16), 4),
+      new THREE.StorageBufferAttribute(new Float32Array(BUCKET_CAPS[1] * 16), 4),
+      new THREE.StorageBufferAttribute(new Float32Array(BUCKET_CAPS[2] * 16), 4),
+    ];
     const initialCounts = new Uint32Array(
       this.templateBanks.flatMap((b) => [b.indexCount, 0, 0, 0, 0]),
     );
@@ -311,17 +328,17 @@ export class GrassSystem {
       ? new THREE.StorageBufferAttribute(initialCounts, 1)
       : new THREE.IndirectStorageBufferAttribute(initialCounts, 1);
     const sharedState = createGrassSharedUniformState();
-    this.materials = [0, 1, 2].map((i) =>
+    const makeLodMaterial = (i: 0 | 1 | 2): GrassMaterialHandle =>
       createGrassMaterial({
-        templateBank: this.templateBanks[i]!,
-        instanceStorage: this.instanceBuffers[i]!,
+        templateBank: this.templateBanks[i],
+        instanceStorage: this.instanceBuffers[i],
         sharedState,
         activeCountStorage: this.avoidIndirect ? this.countStorage : undefined,
         activeCountIndex: this.avoidIndirect ? i * 5 + 1 : undefined,
-      }),
-    );
-    for (let i = 0; i < 3; i++) {
-      const baseGeo = this.templateBanks[i]!.geometry;
+      });
+    this.materials = [makeLodMaterial(0), makeLodMaterial(1), makeLodMaterial(2)];
+    for (const i of [0, 1, 2] as const) {
+      const baseGeo = this.templateBanks[i].geometry;
       baseGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000);
       let geo: THREE.BufferGeometry;
       if (this.avoidIndirect) {
@@ -332,7 +349,7 @@ export class GrassSystem {
         baseGeo.setIndirect(this.countStorage as THREE.IndirectStorageBufferAttribute, i * 20);
         geo = baseGeo;
       }
-      const mesh = new THREE.Mesh(geo, this.materials[i]!.material);
+      const mesh = new THREE.Mesh(geo, this.materials[i].material);
       mesh.name = `grass_lod_${i}`;
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
@@ -340,9 +357,19 @@ export class GrassSystem {
       this.meshes.push(mesh);
     }
     this.textures = createPlaceholderFoliageTextures(0);
-    this.texNodes = this.textures.map((t) => tsl.texture<'vec4'>(t));
+    this.texNodes = [
+      tsl.texture<'vec4'>(this.textures[0]),
+      tsl.texture<'vec4'>(this.textures[1]),
+      tsl.texture<'vec4'>(this.textures[2]),
+      tsl.texture<'vec4'>(this.textures[3]),
+      tsl.texture<'vec4'>(this.textures[4]),
+    ];
     const indAtom = tsl.storage<'uint'>(this.countStorage, 'uint', 15).toAtomic();
-    const instBufs = this.instanceBuffers.map((b) => tsl.storage<'vec4'>(b, 'vec4', b.count));
+    const instBufs: [StorageV4, StorageV4, StorageV4] = [
+      tsl.storage<'vec4'>(this.instanceBuffers[0], 'vec4', this.instanceBuffers[0].count),
+      tsl.storage<'vec4'>(this.instanceBuffers[1], 'vec4', this.instanceBuffers[1].count),
+      tsl.storage<'vec4'>(this.instanceBuffers[2], 'vec4', this.instanceBuffers[2].count),
+    ];
     this.resetCompute = tsl
       .Fn(() => {
         tsl.atomicStore(indAtom.element(1), tsl.uint(0));
@@ -374,10 +401,10 @@ export class GrassSystem {
     const { textures: next, minY, maxY } = buildFoliageFieldTextures(data);
     this.terrainMinY = minY;
     this.terrainMaxY = maxY;
-    for (let i = 0; i < this.textures.length; i++) {
-      this.textures[i]!.dispose();
-      this.textures[i] = next[i]!;
-      this.texNodes[i]!.value = next[i]!;
+    for (const i of [0, 1, 2, 3, 4] as const) {
+      this.textures[i].dispose();
+      this.textures[i] = next[i];
+      this.texNodes[i].value = next[i];
     }
     this.terrainReady = true;
   }
@@ -405,7 +432,7 @@ export class GrassSystem {
   }
 
   setContactProvider(provider: ActorContactProvider | null): void {
-    this.materials[0]!.setContactProvider(provider);
+    this.materials[0].setContactProvider(provider);
   }
 
   setCloudShadowNode(nodeOrFn: CloudShadowNodeInput): void {
@@ -430,9 +457,11 @@ export class GrassSystem {
     camera.updateMatrixWorld();
     this.projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
-    for (let i = 0; i < 6; i++) {
-      const pl = this.frustum.planes[i]!;
-      this.uPlanes[i]!.value.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
+    for (const i of [0, 1, 2, 3, 4, 5] as const) {
+      const pl = this.frustum.planes[i];
+      if (pl) {
+        this.uPlanes[i].value.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
+      }
     }
     if (this.avoidIndirect) {
       const maxD = Math.min(this.lastCullDist, 134.0);
@@ -453,9 +482,9 @@ export class GrassSystem {
         planes: this.frustum.planes,
       });
     }
-    this.materials[0]!.update(elapsedSec, fx, fz);
-    renderer.compute(this.resetCompute);
-    renderer.compute(this.scatterCompute);
+    this.materials[0].update(elapsedSec, fx, fz);
+    void renderer.compute(this.resetCompute);
+    void renderer.compute(this.scatterCompute);
   }
 
   getDiagnostics(): GrassSystemDiagnostics {

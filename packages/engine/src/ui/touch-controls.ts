@@ -43,7 +43,6 @@ export interface TouchEnvironmentHints {
   maxTouchPoints?: number;
 }
 
-/** `?touch=1` forces the mobile panel (desktop preview), `?touch=0` disables it. */
 export function shouldEnableTouchControls(search: string, hints?: TouchEnvironmentHints): boolean {
   const flag = new URLSearchParams(search).get('touch');
   if (flag === '1') return true;
@@ -51,10 +50,9 @@ export function shouldEnableTouchControls(search: string, hints?: TouchEnvironme
   const coarse =
     hints?.coarsePointer ??
     (typeof window !== 'undefined' &&
-      Boolean(
-        window.matchMedia?.('(pointer: coarse)').matches ||
-        window.matchMedia?.('(hover: none)').matches,
-      ));
+      typeof window.matchMedia === 'function' &&
+      (window.matchMedia('(pointer: coarse)').matches ||
+        window.matchMedia('(hover: none)').matches));
   const pts =
     hints?.maxTouchPoints ??
     (typeof navigator !== 'undefined' ? (navigator.maxTouchPoints ?? 0) : 0);
@@ -70,7 +68,6 @@ export interface FloatingStickStep {
   right: number;
 }
 
-/** Pure floating-joystick solver: follows thumb beyond `radius` and ramps smoothly past `deadZone`. */
 export function computeFloatingStick(
   centerX: number,
   centerY: number,
@@ -115,11 +112,6 @@ interface PointerTrack {
   el?: HTMLElement;
 }
 
-/**
- * Genshin Impact / Wuthering Waves style landscape mobile control panel:
- * floating left analog joystick, right-side multi-touch camera swipe, weapon-adaptive
- * fan action cluster, top-right quick-swap weapon capsule, and portrait-to-landscape prompt.
- */
 export class TouchControls {
   readonly root: HTMLDivElement;
   private readonly input: InputManager;
@@ -197,22 +189,24 @@ export class TouchControls {
           : 'attack-melee';
       this.setButtonVisual('attack', atkIcon, w.isRanged ? '射击' : isMagic ? '法弹' : '普攻', 27);
       const skillMeta = TOUCH_SKILL_META[w.slot];
-      this.buttons.get('skill')!.el.classList.toggle('hidden', !skillMeta);
+      this.buttons.get('skill')?.el.classList.toggle('hidden', !skillMeta);
       if (skillMeta) this.setButtonVisual('skill', skillMeta.icon, skillMeta.label, 21);
     }
 
     if (player.dead && this.aimToggled) this.setAimToggle(false);
-    const reloadEl = this.buttons.get('reload')!.el;
-    reloadEl.classList.toggle('hidden', !w.isRanged);
-    const emptyAmmo = w.isRanged && typeof w.ammo === 'number' && w.ammo <= 0;
-    if (emptyAmmo !== this.emptyAmmoAlert) {
-      this.emptyAmmoAlert = emptyAmmo;
-      reloadEl.classList.toggle('border-amber-300', emptyAmmo);
-      reloadEl.classList.toggle('bg-amber-500/30', emptyAmmo);
+    const reloadEl = this.buttons.get('reload')?.el;
+    if (reloadEl) {
+      reloadEl.classList.toggle('hidden', !w.isRanged);
+      const emptyAmmo = w.isRanged && typeof w.ammo === 'number' && w.ammo <= 0;
+      if (emptyAmmo !== this.emptyAmmoAlert) {
+        this.emptyAmmoAlert = emptyAmmo;
+        reloadEl.classList.toggle('border-amber-300', emptyAmmo);
+        reloadEl.classList.toggle('bg-amber-500/30', emptyAmmo);
+      }
     }
 
-    if (this.qualityBtn.dataset.tier !== qualityTier) {
-      this.qualityBtn.dataset.tier = qualityTier;
+    if (this.qualityBtn.dataset['tier'] !== qualityTier) {
+      this.qualityBtn.dataset['tier'] = qualityTier;
       this.qualityBtn.textContent = `画质·${TOUCH_TIER_SHORT[qualityTier] ?? qualityTier}`;
     }
   }
@@ -263,11 +257,12 @@ export class TouchControls {
     if (this.heldCodes.delete(code)) this.input.releaseVirtual(code);
   }
 
-  private tryCapture(pointerId: number): void {
+  private tryCapture(pointerId: number): boolean {
     try {
       this.root.setPointerCapture(pointerId);
+      return true;
     } catch {
-      /* synthetic PointerEvent without active hardware pointer */
+      return false;
     }
   }
 
@@ -413,7 +408,7 @@ export class TouchControls {
     this.portrait = window.innerHeight > window.innerWidth;
     const showRotate = this.gameplayActive && this.portrait;
     const showPanel = this.gameplayActive && !this.portrait;
-    this.root.dataset.layout = !this.gameplayActive
+    this.root.dataset['layout'] = !this.gameplayActive
       ? 'paused'
       : this.portrait
         ? 'portrait'
@@ -428,17 +423,18 @@ export class TouchControls {
 
   private readonly preventDefault = (e: Event): void => e.preventDefault();
 
-  private async toggleFullscreen(): Promise<void> {
+  private async toggleFullscreen(): Promise<boolean> {
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-        return;
+        return true;
       }
       await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
       const ori = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-      await ori?.lock?.('landscape').catch(() => {});
+      await ori?.lock?.('landscape').catch(() => undefined);
+      return true;
     } catch {
-      /* iOS Safari rejects element fullscreen on iPhone; portrait overlay still guides rotation */
+      return false;
     }
   }
 }

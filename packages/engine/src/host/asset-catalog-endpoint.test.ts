@@ -65,12 +65,12 @@ async function loadTestDeps() {
   const urlSpec = 'node:url';
 
   const [catalog, debug, fsp, path, os, nodeUrl] = await Promise.all([
-    import(/* @vite-ignore */ catalogUrl) as Promise<AssetCatalogModule>,
-    import(/* @vite-ignore */ debugUrl) as Promise<DebugEndpointsModule>,
-    import(/* @vite-ignore */ fspSpec) as Promise<NodeFsPromisesLike>,
-    import(/* @vite-ignore */ pathSpec) as Promise<NodePathLike>,
-    import(/* @vite-ignore */ osSpec) as Promise<NodeOsLike>,
-    import(/* @vite-ignore */ urlSpec) as Promise<NodeUrlLike>,
+    import(catalogUrl) as Promise<AssetCatalogModule>,
+    import(debugUrl) as Promise<DebugEndpointsModule>,
+    import(fspSpec) as Promise<NodeFsPromisesLike>,
+    import(pathSpec) as Promise<NodePathLike>,
+    import(osSpec) as Promise<NodeOsLike>,
+    import(urlSpec) as Promise<NodeUrlLike>,
   ]);
   return { catalog, debug, fsp, path, os, nodeUrl };
 }

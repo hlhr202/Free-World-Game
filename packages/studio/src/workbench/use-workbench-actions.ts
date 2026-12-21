@@ -172,8 +172,9 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
   const handleDuplicateSelected = useCallback(() => {
     if (selection?.kind === 'instances') {
       const cloned = duplicateInstances(host.store, selection.ids);
-      if (cloned.length > 0) {
-        selectWithTab({ kind: 'instances', ids: cloned, primaryId: cloned[0]! }, 'node');
+      const firstCloned = cloned[0];
+      if (firstCloned !== undefined) {
+        selectWithTab({ kind: 'instances', ids: cloned, primaryId: firstCloned }, 'node');
         appendLog(`已原位复制 ${cloned.length} 个场景节点`, 'success');
       }
     } else if (selection?.kind === 'group') {
@@ -215,8 +216,9 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
     const ids = level.instances
       .filter((i) => !isInstanceLockedInLevel(i, level) && i.visible !== false)
       .map((i) => i.id);
-    if (ids.length > 0) {
-      selectWithTab({ kind: 'instances', ids, primaryId: ids[0]! }, 'node');
+    const firstId = ids[0];
+    if (firstId !== undefined) {
+      selectWithTab({ kind: 'instances', ids, primaryId: firstId }, 'node');
       appendLog(`已全选 ${ids.length} 个未锁定场景节点`, 'info');
     }
   }, [appendLog, host.store, selectWithTab]);
@@ -294,7 +296,9 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
   }, [appendLog, host.store, selectWithTab, selection]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return undefined;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.code === 'KeyK') {

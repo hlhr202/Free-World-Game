@@ -1,7 +1,7 @@
 import {
   DoubleSide,
   MeshStandardNodeMaterial,
-  StorageBufferAttribute,
+  type StorageBufferAttribute,
   Vector4,
   type Node,
   type NodeBuilder,
@@ -15,20 +15,14 @@ export type CloudShadowNodeInput =
   | null;
 
 export interface ActorContactProvider {
-  /** Writes up to 4 actor spheres `(x, y, z, radius)` into `out` (length >= 16) and returns active count (0..4). */
   writeContacts(out: Float32Array): number;
 }
 
 export interface GrassSharedUniformState {
-  /** `(dirX, dirZ, windAmp, freqRadPerSec)` */
   wind: Vector4;
-  /** `(timeSec, gustStrength, rootTintScale, tipTintScale)` */
   params: Vector4;
-  /** `(prevTimeSec, hasPrev, focusX, focusZ)` */
   motion: Vector4;
-  /** `(prevFocusX, prevFocusZ, 0, 0)` */
   focusPrev: Vector4;
-  /** Up to 4 actor spheres `(x, y, z, radius)` */
   contacts: [Vector4, Vector4, Vector4, Vector4];
 }
 
@@ -51,10 +45,10 @@ export function createGrassSharedUniformState(): GrassSharedUniformState {
 export interface GrassMaterialOptions {
   templateBank: GrassTemplateBank;
   instanceStorage: StorageBufferAttribute;
-  sharedState?: GrassSharedUniformState;
-  diffuseTransmission?: number;
-  activeCountStorage?: StorageBufferAttribute;
-  activeCountIndex?: number;
+  sharedState?: GrassSharedUniformState | undefined;
+  diffuseTransmission?: number | undefined;
+  activeCountStorage?: StorageBufferAttribute | undefined;
+  activeCountIndex?: number | undefined;
 }
 
 export interface GrassMaterialHandle {
@@ -76,6 +70,17 @@ type N2 = Node<'vec2'>;
 type N3 = Node<'vec3'>;
 type N4 = Node<'vec4'>;
 type NF = Node<'float'>;
+
+type NodeBuilderWithPrevious = NodeBuilder & {
+  needsPreviousData?: () => boolean;
+};
+
+function builderNeedsPreviousData(builder: NodeBuilder): boolean {
+  return Boolean((builder as NodeBuilderWithPrevious).needsPreviousData?.());
+}
+
+const LOD0_TO_LOD1_FADE_RANGE_M = [15.0, 21.0] as const;
+const LOD1_TO_LOD2_FADE_RANGE_M = [43.0, 54.0] as const;
 
 const {
   Fn,
@@ -123,48 +128,44 @@ class GrassLeafStandardMaterial extends MeshStandardNodeMaterial {
 
   override setupPosition(builder: NodeBuilder): Node {
     const pos = super.setupPosition(builder);
-    if ((builder as NodeBuilder & { needsPreviousData?: () => boolean }).needsPreviousData?.()) {
+    if (builderNeedsPreviousData(builder)) {
       tsl.positionPrevious.assign(this.previousPositionNode ?? pos);
     }
     return pos;
   }
 
   override setupLightingModel() {
-    const model = super.setupLightingModel() as unknown as {
-      direct: (
-        input: {
-          lightDirection: N3;
-          lightColor: N3;
-          reflectedLight: { directDiffuse: N3; directSpecular: N3 };
-        },
-        b: unknown,
-      ) => void;
-    };
+    const model = super.setupLightingModel();
     const origDirect = model.direct.bind(model);
     const transStrength = this.transmissionStrength;
     const hNode = this.bladeHeightNode ?? float(0.65);
     model.direct = (input, b) => {
       origDirect(input, b);
-      // Warm golden thin-blade translucency + directional sun-aligned tip highlight for glowing sunlit meadow waves
-      const nDotL = tsl.normalView.dot(input.lightDirection);
+      const lightDirection = input.lightDirection as N3;
+      const lightColor = input.lightColor as N3;
+      const directDiffuse = input.reflectedLight.directDiffuse as N3;
+      const directSpecular = input.reflectedLight.directSpecular as N3;
+      const nDotL = tsl.normalView.dot(lightDirection);
       const wrapBack = clamp(nDotL.negate().add(0.3), 0.0, 1.0);
       const viewDir = tsl.positionViewDirection.negate();
-      const viewAlign = viewDir.dot(input.lightDirection).saturate();
+      const viewAlign = viewDir.dot(lightDirection).saturate();
       const tipMask = smoothstep(0.16, 0.96, hNode);
       const scatter = wrapBack
         .mul(0.34)
         .add(pow(viewAlign, 2.8).mul(0.94))
         .mul(mix(float(0.2), float(1.24), tipMask));
       const lum = dot(tsl.diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-      const transBase = mix(vec3(lum), tsl.diffuseColor.rgb, 0.9).mul(vec3(1.26, 1.0, 0.38));
-      const rawTrans = transBase
+      const warmGoldenBladeTransBase = mix(vec3(lum), tsl.diffuseColor.rgb, 0.9).mul(
+        vec3(1.26, 1.0, 0.38),
+      );
+      const rawTrans = warmGoldenBladeTransBase
         .mul(transStrength / Math.PI)
         .mul(scatter)
-        .mul(input.lightColor);
+        .mul(lightColor);
       const tLum = dot(rawTrans, vec3(0.2126, 0.7152, 0.0722));
-      input.reflectedLight.directDiffuse.addAssign(rawTrans.div(float(1.0).add(tLum.mul(0.38))));
+      directDiffuse.addAssign(rawTrans.div(float(1.0).add(tLum.mul(0.38))));
 
-      const halfVec = input.lightDirection.add(viewDir).normalize();
+      const halfVec = lightDirection.add(viewDir).normalize();
       const frontSpec = pow(max(0.0, tsl.normalView.dot(halfVec)), 20.0)
         .mul(max(0.0, nDotL))
         .mul(0.34);
@@ -172,14 +173,14 @@ class GrassLeafStandardMaterial extends MeshStandardNodeMaterial {
         .mul(pow(viewAlign, 3.0))
         .mul(0.68);
       const tipHighlight = smoothstep(0.28, 1.0, hNode);
-      const rawSpec = input.lightColor
+      const rawSpec = lightColor
         .mul(vec3(1.28, 0.92, 0.32))
         .mul(frontSpec.add(rimGrazing))
         .mul(tipHighlight);
       const sLum = dot(rawSpec, vec3(0.2126, 0.7152, 0.0722));
-      input.reflectedLight.directSpecular.addAssign(rawSpec.div(float(1.0).add(sLum.mul(0.34))));
+      directSpecular.addAssign(rawSpec.div(float(1.0).add(sLum.mul(0.34))));
     };
-    return model as unknown as ReturnType<MeshStandardNodeMaterial['setupLightingModel']>;
+    return model;
   }
 }
 
@@ -275,23 +276,26 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
     const tuftRoot = vec3(rowX.w, rowY.w, rowZ.w);
     const focusXZ = writeVaryings ? uMotion.zw : uFocusPrev.xy;
     const focusDist = tsl.length(tuftRoot.xz.sub(focusXZ));
-    // Smoothly collapse dropping blade tier to 0 at LOD handoff radii (21m for LOD0->1, 54m for LOD1->2)
-    const bladeFade =
+    const bladeTierHandoffFade =
       lodIdx === 0
         ? select(
             tpl1.w.greaterThan(1.5),
-            float(1.0).sub(smoothstep(15.0, 21.0, focusDist)),
+            float(1.0).sub(
+              smoothstep(LOD0_TO_LOD1_FADE_RANGE_M[0], LOD0_TO_LOD1_FADE_RANGE_M[1], focusDist),
+            ),
             float(1.0),
           )
         : lodIdx === 1
           ? select(
               tpl1.w.greaterThan(0.5),
-              float(1.0).sub(smoothstep(43.0, 54.0, focusDist)),
+              float(1.0).sub(
+                smoothstep(LOD1_TO_LOD2_FADE_RANGE_M[0], LOD1_TO_LOD2_FADE_RANGE_M[1], focusDist),
+              ),
               float(1.0),
             )
           : float(1.0);
 
-    const p4 = vec4(tpl0.xyz.mul(bladeFade), 1.0);
+    const p4 = vec4(tpl0.xyz.mul(bladeTierHandoffFade), 1.0);
     const restWorld = vec3(dot(rowX, p4), dot(rowY, p4), dot(rowZ, p4));
 
     const dir = uWind.xy;
@@ -312,8 +316,8 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
     );
     const force = dir.mul(windAmp).add(contactBend);
 
-    const radialLocal = tpl3.xyz.mul(bladeFade);
-    const reachLocal = tpl4.xyz.mul(bladeFade);
+    const radialLocal = tpl3.xyz.mul(bladeTierHandoffFade);
+    const reachLocal = tpl4.xyz.mul(bladeTierHandoffFade);
     const radial = vec3(
       dot(rowX.xyz, radialLocal),
       dot(rowY.xyz, radialLocal),
@@ -388,24 +392,23 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
     const fibre = vein.sub(0.5).mul(0.1).add(rib.mul(0.07)).mul(fibreVis);
 
     const rootTipTint = mix(uParams.z, uParams.w, bladeHeight);
-    // Match grass blade value & botanical chroma closely with tree leaves (rich grounded green without pale gray or neon lime)
     const baseLum = dot(vColor, vec3(0.2126, 0.7152, 0.0722));
-    const calColor = mix(vec3(baseLum), vColor, 0.9).mul(vec3(0.82, 0.88, 0.78));
+    const botanicalBladeBase = mix(vec3(baseLum), vColor, 0.9).mul(vec3(0.82, 0.88, 0.78));
     const tipChroma = mix(vec3(0.9, 0.94, 0.88), vec3(1.0, 1.06, 0.86), bladeHeight);
-    const rgb = calColor.mul(rootTipTint).mul(tipChroma).mul(float(1.0).add(fibre));
+    const rgb = botanicalBladeBase.mul(rootTipTint).mul(tipChroma).mul(float(1.0).add(fibre));
     return vec4(rgb, 1.0);
   });
 
   const evalShadingViewNormal = Fn((): N3 => {
-    // Flip only horizontal (x, z) across DoubleSide backfaces so vertical sky-facing +Y never inverts underground into dark streaks,
-    // and smoothly converge mid/far blades toward a velvety meadow canopy normal.
-    const horizFlip = vec3(
+    const horizontalBackfaceSafeNormal = vec3(
       vWorldNormal.x.mul(faceDirection),
       abs(vWorldNormal.y).mul(0.68).add(0.42),
       vWorldNormal.z.mul(faceDirection),
     );
-    const worldN = tsl.normalize(mix(tsl.normalize(horizFlip), vec3(0.0, 1.0, 0.0), vFarSmooth));
-    return transformNormalToView(worldN).normalize();
+    const canopyConvergedNormal = tsl.normalize(
+      mix(tsl.normalize(horizontalBackfaceSafeNormal), vec3(0.0, 1.0, 0.0), vFarSmooth),
+    );
+    return transformNormalToView(canopyConvergedNormal).normalize();
   });
 
   const evalRoughness = Fn((): NF => {
@@ -471,17 +474,17 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
       if (contactProvider) {
         contactScratch.fill(0);
         const count = Math.min(4, Math.max(0, contactProvider.writeContacts(contactScratch)));
-        for (let i = 0; i < 4; i++) {
+        for (const [i, contactVec] of sharedState.contacts.entries()) {
           if (i < count) {
             const o = i * 4;
-            sharedState.contacts[i]!.set(
-              contactScratch[o]!,
-              contactScratch[o + 1]!,
-              contactScratch[o + 2]!,
-              contactScratch[o + 3]!,
+            contactVec.set(
+              contactScratch[o] ?? 0,
+              contactScratch[o + 1] ?? 0,
+              contactScratch[o + 2] ?? 0,
+              contactScratch[o + 3] ?? 0,
             );
           } else {
-            sharedState.contacts[i]!.set(0, 0, 0, 0);
+            contactVec.set(0, 0, 0, 0);
           }
         }
       }

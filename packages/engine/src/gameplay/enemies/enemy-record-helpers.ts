@@ -46,8 +46,8 @@ export function createEnemyRecordAndEntity(params: CreateEnemyRecordParams): Ene
   root.name = `Enemy_${params.id}`;
   root.position.copy(spawnPos);
   root.rotation.set(0, params.yaw, 0);
-  root.userData.instanceId = params.id;
-  root.userData.levelInstanceId = params.id;
+  root.userData['instanceId'] = params.id;
+  root.userData['levelInstanceId'] = params.id;
   params.parentGroup.add(root);
 
   const colliderHandle = params.physics

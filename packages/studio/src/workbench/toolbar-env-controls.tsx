@@ -104,14 +104,13 @@ export function ToolbarEnvironmentControls(props: ToolbarEnvironmentControlsProp
                 昼夜时间 ({formatNormalizedClock(props.normalizedTime)} / 00:00–24:00)
               </PopoverTitle>
             </PopoverHeader>
-            <Slider
+            <Slider<number>
               min={0}
               max={1}
               step={0.005}
               value={props.normalizedTime}
               onValueChange={(val) => {
-                const num = Array.isArray(val) ? (val[0] ?? 0.25) : val;
-                props.onNormalizedTimeChange(num);
+                props.onNormalizedTimeChange(val);
               }}
             />
             <div className="mt-2 flex items-center justify-between text-[10.5px] text-muted-foreground">
@@ -149,7 +148,7 @@ export function ToolbarEnvironmentControls(props: ToolbarEnvironmentControlsProp
         <Select
           value={props.qualityTier}
           onValueChange={(v) => {
-            if (v) props.onQualityTierChange(v as QualityTier);
+            if (v) props.onQualityTierChange(v);
           }}
         >
           <SelectTrigger className="h-7 w-[78px]" aria-label="画质档位">

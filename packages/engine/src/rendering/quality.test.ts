@@ -90,11 +90,16 @@ describe('resolveQualityPolicy', () => {
   });
 
   it('cycles tiers deterministically low -> balanced -> high -> low', () => {
-    const seq: QualityTier[] = ['low'];
-    seq.push(cycleQualityTier(seq[0]!));
-    seq.push(cycleQualityTier(seq[1]!));
-    seq.push(cycleQualityTier(seq[2]!));
-    expect(seq).toEqual(['low', 'balanced', 'high', 'low']);
+    const startTier: QualityTier = 'low';
+    const secondTier = cycleQualityTier(startTier);
+    const thirdTier = cycleQualityTier(secondTier);
+    const wrappedTier = cycleQualityTier(thirdTier);
+    expect([startTier, secondTier, thirdTier, wrappedTier]).toEqual([
+      'low',
+      'balanced',
+      'high',
+      'low',
+    ]);
   });
 
   it('parses ?quality= and ?dpr= runtime overrides and ignores junk', () => {

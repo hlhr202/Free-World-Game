@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Split the approved shrub organ sheet into model-matched branchlet cells.
-
-The source image is a four-by-four sheet of complete leafy branchlets on a
-magenta key.  Earlier experiments treated the entire sheet as one UV cell,
-which made the local branchlet cards sample unrelated organs.  This tool keeps
-the project-bound generated pixels intact, emits twelve independent branchlet
-cells, and derives one narrow bark support cell for the 3D branch skeleton.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -41,26 +32,17 @@ def visible_mask(rgb: np.ndarray) -> np.ndarray:
     return np.sqrt(np.square(delta).sum(axis=2)) > 72.0
 
 
-def key_rgba(image: Image.Image, *, grade_foliage_green: bool) -> Image.Image:
-    """Extract a smooth matte and extend opaque organ colour into its edge.
-
-    The generated source has a few mixed key/foreground edge pixels.  Solving
-    those pixels as straight colour amplifies tiny errors into neon fringes.
-    Instead, this routine derives alpha from key distance and propagates colour
-    from connected opaque organ pixels into only the antialiased edge.  Isolated
-    key noise has no opaque seed and is discarded.
-    """
-
+def extract_antialiased_organ_rgba(
+    image: Image.Image, *, grade_foliage_green: bool
+) -> Image.Image:
     rgb = np.asarray(image.convert("RGB"), dtype=np.float32)
     key = MAGENTA.astype(np.float32)
     distance = np.sqrt(np.square(rgb - key).sum(axis=2))
     alpha = np.clip((distance - 70.0) / 170.0, 0.0, 1.0)
     alpha = alpha * alpha * (3.0 - 2.0 * alpha)
     target = alpha > 0.0
-    # A valid propagation seed must also be non-magenta-dominant.  This keeps
-    # mixed purple matte pixels from becoming the colour source for an edge.
-    non_magenta = np.minimum(rgb[..., 0], rgb[..., 2]) <= rgb[..., 1] + 12.0
-    filled = (alpha >= 0.45) & non_magenta
+    non_magenta_seed_mask = np.minimum(rgb[..., 0], rgb[..., 2]) <= rgb[..., 1] + 12.0
+    filled = (alpha >= 0.45) & non_magenta_seed_mask
     foreground = rgb.copy()
     queue = deque(zip(*np.nonzero(filled)))
     height, width = alpha.shape
@@ -100,7 +82,7 @@ def key_rgba(image: Image.Image, *, grade_foliage_green: bool) -> Image.Image:
     return Image.fromarray(rgba)
 
 
-def fit_cell(cell: np.ndarray, size: int) -> tuple[Image.Image, float]:
+def fit_bottom_anchored_cell(cell: np.ndarray, size: int) -> tuple[Image.Image, float]:
     mask = visible_mask(cell)
     ys, xs = np.nonzero(mask)
     if not len(xs):
@@ -119,27 +101,23 @@ def fit_cell(cell: np.ndarray, size: int) -> tuple[Image.Image, float]:
     )
     output = Image.new("RGB", (size, size), tuple(int(value) for value in MAGENTA))
     x = (size - resized.width) // 2
-    # Bottom alignment makes the generated attachment base coincide with the
-    # model-space card anchor instead of floating around the cell centre.
-    y = size - resized.height - round(size * 0.055)
-    output.paste(resized, (x, y))
+    bottom_anchor_y = size - resized.height - round(size * 0.055)
+    output.paste(resized, (x, bottom_anchor_y))
     return output, float(mask.mean())
 
 
-def bark_support(rgb: np.ndarray, size: int) -> tuple[Image.Image, int]:
+def build_sampled_bark_support(rgb: np.ndarray, size: int) -> tuple[Image.Image, int]:
     visible = rgb[visible_mask(rgb)]
-    # Retain only subdued woody pixels.  Every emitted colour is sampled from
-    # the project-bound organ sheet; the tool does not invent a bark palette.
-    woody = visible[
+    subdued_woody_pixels = visible[
         (visible[:, 0] >= visible[:, 1] * 0.72)
         & (visible[:, 0] <= visible[:, 1] * 1.85)
         & (visible[:, 1] < 115)
         & (visible[:, 2] < 105)
     ]
-    if len(woody) < 64:
+    if len(subdued_woody_pixels) < 64:
         raise RuntimeError("organ sheet did not provide enough woody support pixels")
-    order = np.argsort(woody.sum(axis=1), kind="stable")
-    woody = woody[order]
+    order = np.argsort(subdued_woody_pixels.sum(axis=1), kind="stable")
+    subdued_woody_pixels = subdued_woody_pixels[order]
     output = np.broadcast_to(MAGENTA, (size, size, 3)).copy()
     half_width = max(8, round(size * 0.055))
     center = size // 2
@@ -147,9 +125,9 @@ def bark_support(rgb: np.ndarray, size: int) -> tuple[Image.Image, int]:
         taper = 1.0 - 0.28 * y / size
         width = max(6, round(half_width * taper))
         for x in range(center - width, center + width + 1):
-            rank = (y * 37 + x * 17 + (x - center) ** 2 * 3) % len(woody)
-            output[y, x] = woody[rank]
-    return Image.fromarray(output), int(len(woody))
+            rank = (y * 37 + x * 17 + (x - center) ** 2 * 3) % len(subdued_woody_pixels)
+            output[y, x] = subdued_woody_pixels[rank]
+    return Image.fromarray(output), int(len(subdued_woody_pixels))
 
 
 def main() -> None:
@@ -162,9 +140,9 @@ def main() -> None:
     source = np.asarray(Image.open(args.source).convert("RGB"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    support, woody_sample_count = bark_support(source, args.size)
+    support, woody_sample_count = build_sampled_bark_support(source, args.size)
     support_path = args.output_dir / "branch-support.png"
-    key_rgba(support, grade_foliage_green=False).save(support_path)
+    extract_antialiased_organ_rgba(support, grade_foliage_green=False).save(support_path)
     outputs = [
         {
             "id": "branch-support",
@@ -178,9 +156,11 @@ def main() -> None:
         row, column = divmod(cell_index, 4)
         left, right = grid_bounds(source.shape[1], column)
         top, bottom = grid_bounds(source.shape[0], row)
-        output, source_coverage = fit_cell(source[top:bottom, left:right], args.size)
+        output, source_coverage = fit_bottom_anchored_cell(
+            source[top:bottom, left:right], args.size
+        )
         path = args.output_dir / f"branchlet-{output_index}.png"
-        key_rgba(output, grade_foliage_green=True).save(path)
+        extract_antialiased_organ_rgba(output, grade_foliage_green=True).save(path)
         outputs.append(
             {
                 "id": f"branchlet-{output_index}",

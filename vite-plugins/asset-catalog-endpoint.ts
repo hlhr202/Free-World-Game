@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
-import { sendError, sendRawJson } from './http-helpers.ts';
+import { sendError, sendRawJson, type HttpResponseWriter } from './http-helpers.ts';
 
 export type AssetCatalogCategory = 'medieval' | 'prototype' | 'characters' | 'skeletons';
 
@@ -33,98 +33,102 @@ const CATEGORY_SORT_ORDER: Record<AssetCatalogCategory, number> = {
 };
 
 export function isAnimationRigModelPath(relModelsPath: string): boolean {
-  const norm = relModelsPath.replace(/\\/g, '/');
-  return /(^|\/)animations(\/|$)/i.test(norm);
+  const normalized = relModelsPath.replace(/\\/g, '/');
+  return /(^|\/)animations(\/|$)/i.test(normalized);
 }
 
 export function classifyModelCategory(relModelsPath: string): AssetCatalogCategory {
-  const norm = relModelsPath.replace(/\\/g, '/');
-  if (/medieval/i.test(norm)) return 'medieval';
-  if (/prototype/i.test(norm)) return 'prototype';
-  if (/skeleton/i.test(norm)) return 'skeletons';
+  const normalized = relModelsPath.replace(/\\/g, '/');
+  if (/medieval/i.test(normalized)) return 'medieval';
+  if (/prototype/i.test(normalized)) return 'prototype';
+  if (/skeleton/i.test(normalized)) return 'skeletons';
   return 'characters';
 }
 
-async function collectModelFilesRecursive(dir: string, out: string[]): Promise<void> {
+async function collectModelFilesRecursive(
+  directoryPath: string,
+  collected: string[],
+): Promise<void> {
   let entries;
   try {
-    entries = await fsp.readdir(dir, { withFileTypes: true });
+    entries = await fsp.readdir(directoryPath, { withFileTypes: true });
   } catch {
     return;
   }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
+  const sortedEntries = entries.toSorted((left, right) => left.name.localeCompare(right.name));
+  for (const entry of sortedEntries) {
     if (entry.name.startsWith('.')) continue;
-    const full = path.join(dir, entry.name);
+    const fullPath = path.join(directoryPath, entry.name);
     if (entry.isDirectory()) {
       if (entry.name.toLowerCase() === 'animations') continue;
-      await collectModelFilesRecursive(full, out);
+      await collectModelFilesRecursive(fullPath, collected);
     } else if (entry.isFile() && /\.(glb|gltf)$/i.test(entry.name)) {
-      out.push(full);
+      collected.push(fullPath);
     }
   }
 }
 
 export async function scanModelAssetCatalog(modelsRoot: string): Promise<DiscoveredModelAsset[]> {
-  const absFiles: string[] = [];
-  await collectModelFilesRecursive(modelsRoot, absFiles);
+  const absoluteFiles: string[] = [];
+  await collectModelFilesRecursive(modelsRoot, absoluteFiles);
 
-  const rawItems: Array<{
+  const discoveredEntries: Array<{
     relNorm: string;
     stem: string;
     category: AssetCatalogCategory;
   }> = [];
 
-  for (const fullPath of absFiles) {
+  for (const fullPath of absoluteFiles) {
     const relNorm = path.relative(modelsRoot, fullPath).split(path.sep).join('/');
     if (!relNorm || relNorm.startsWith('..') || isAnimationRigModelPath(relNorm)) continue;
-    const ext = path.posix.extname(relNorm);
-    const stem = path.posix.basename(relNorm, ext);
+    const extension = path.posix.extname(relNorm);
+    const stem = path.posix.basename(relNorm, extension);
     const category = classifyModelCategory(relNorm);
-    rawItems.push({ relNorm, stem, category });
+    discoveredEntries.push({ relNorm, stem, category });
   }
 
-  rawItems.sort((a, b) => {
-    const catDiff = CATEGORY_SORT_ORDER[a.category] - CATEGORY_SORT_ORDER[b.category];
-    if (catDiff !== 0) return catDiff;
-    const nameDiff = a.stem.localeCompare(b.stem);
-    return nameDiff !== 0 ? nameDiff : a.relNorm.localeCompare(b.relNorm);
+  const sortedDiscovered = discoveredEntries.toSorted((left, right) => {
+    const categoryDiff = CATEGORY_SORT_ORDER[left.category] - CATEGORY_SORT_ORDER[right.category];
+    if (categoryDiff !== 0) return categoryDiff;
+    const nameDiff = left.stem.localeCompare(right.stem);
+    return nameDiff !== 0 ? nameDiff : left.relNorm.localeCompare(right.relNorm);
   });
 
   const usedIds = new Set<string>();
-  return rawItems.map((item) => {
-    let candidateId = `${item.category}/${item.stem}`;
+  return sortedDiscovered.map((entry) => {
+    let candidateId = `${entry.category}/${entry.stem}`;
     if (usedIds.has(candidateId)) {
-      const parentSeg = path.posix.basename(path.posix.dirname(item.relNorm));
-      candidateId = `${item.category}/${parentSeg}_${item.stem}`;
+      const parentSegment = path.posix.basename(path.posix.dirname(entry.relNorm));
+      candidateId = `${entry.category}/${parentSegment}_${entry.stem}`;
     }
     let suffix = 2;
     const baseId = candidateId;
     while (usedIds.has(candidateId)) {
-      candidateId = `${baseId}_${suffix++}`;
+      candidateId = `${baseId}_${suffix}`;
+      suffix += 1;
     }
     usedIds.add(candidateId);
 
     return {
       id: candidateId,
-      name: item.stem,
-      category: item.category,
-      categoryLabel: ASSET_CATEGORY_LABELS_CN[item.category],
-      assetPath: `/models/${item.relNorm}`,
+      name: entry.stem,
+      category: entry.category,
+      categoryLabel: ASSET_CATEGORY_LABELS_CN[entry.category],
+      assetPath: `/models/${entry.relNorm}`,
     };
   });
 }
 
 export async function handleAssetCatalogEndpoint(
-  req: IncomingMessage,
-  res: ServerResponse,
+  request: IncomingMessage,
+  response: HttpResponseWriter,
   modelsRoot: string,
 ): Promise<void> {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    sendError(res, 405, 'Method Not Allowed');
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    sendError(response, 405, 'Method Not Allowed');
     return;
   }
   const assets = await scanModelAssetCatalog(modelsRoot);
   const payload: AssetCatalogResponse = { ok: true, assets };
-  sendRawJson(res, JSON.stringify(payload), req.method, 200);
+  sendRawJson(response, JSON.stringify(payload), request.method, 200);
 }

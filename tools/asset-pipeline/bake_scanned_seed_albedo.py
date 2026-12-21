@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Grade scanned seed-grass albedo highlights into restrained olive/straw tones."""
-
 from __future__ import annotations
 
 import argparse

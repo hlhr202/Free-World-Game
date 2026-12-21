@@ -2,10 +2,16 @@ import type { TerrainConstraint, TerrainOperator, TerrainRecipe } from '@free-wo
 import type { VegetationProfile } from '@free-world/shared';
 import { evaluateAlpineMassifHeight, runStructurePreservingErosion } from './terrain-erosion';
 
-const FNV = [0xcbf29ce484222325n, 0x84222325cbf29ce4n, 0x9e3779b97f4a7c15n, 0xd6e8feb86659fd93n];
+const FNV_INITIAL_LANES: readonly [bigint, bigint, bigint, bigint] = [
+  0xcbf29ce484222325n,
+  0x84222325cbf29ce4n,
+  0x9e3779b97f4a7c15n,
+  0xd6e8feb86659fd93n,
+];
 const FNV_PRIME = 0x00000100000001b3n;
 const U64 = 0xffffffffffffffffn;
 const ID_RE = /^[a-z0-9_-]+$/;
+const NATURAL_EMBANKMENT_SLOPE_RATIO = 1.9;
 const textEnc = new TextEncoder();
 
 export class CanonicalEncoder {
@@ -47,9 +53,11 @@ export class CanonicalEncoder {
 export function stableHashBytes(bytes: Uint8Array): Uint8Array {
   const out = new Uint8Array(32);
   const view = new DataView(out.buffer);
-  for (let lane = 0; lane < 4; lane++) {
-    let state: bigint = FNV[lane] ?? FNV[0]!;
-    for (let i = 0; i < bytes.length; i++) state = ((state ^ BigInt(bytes[i]!)) * FNV_PRIME) & U64;
+  for (const [lane, initialLaneState] of FNV_INITIAL_LANES.entries()) {
+    let state = initialLaneState;
+    for (const byte of bytes) {
+      state = ((state ^ BigInt(byte)) * FNV_PRIME) & U64;
+    }
     view.setBigUint64(lane * 8, state, true);
   }
   return out;
@@ -81,8 +89,10 @@ export function deriveNodeSeed(
 const SQRT3 = Math.sqrt(3);
 const [SKEW_2D, UNSKEW_2D] = [0.5 * (SQRT3 - 1), (3 - SQRT3) / 6];
 const GRAD_2D = new Float64Array(32);
-for (let i = 0; i < 16; i++)
-  [GRAD_2D[i * 2], GRAD_2D[i * 2 + 1]] = [Math.cos((i * Math.PI) / 8), Math.sin((i * Math.PI) / 8)];
+for (let i = 0; i < 16; i++) {
+  GRAD_2D[i * 2] = Math.cos((i * Math.PI) / 8);
+  GRAD_2D[i * 2 + 1] = Math.sin((i * Math.PI) / 8);
+}
 
 export class OpenSimplex2 {
   private readonly perm = new Uint8Array(256);
@@ -93,20 +103,27 @@ export class OpenSimplex2 {
     for (let i = 255; i >= 0; i--) {
       s = (s * 6364136223846793005n + 1442695040888963407n) & U64;
       const r = Number(((s + 31n) & U64) % BigInt(i + 1));
-      [this.perm[i], src[r]] = [src[r]!, src[i]!];
+      const picked = src[r] ?? 0;
+      src[r] = src[i] ?? 0;
+      this.perm[i] = picked;
     }
   }
   private c(ix: number, iy: number, dx: number, dy: number): number {
     const t = 0.5 - dx * dx - dy * dy;
     if (t <= 0) return 0;
-    const g = (this.perm[(this.perm[ix & 255]! + iy) & 255]! & 15) * 2;
-    return t * t * t * t * (GRAD_2D[g]! * dx + GRAD_2D[g + 1]! * dy);
+    const permX = this.perm[ix & 255] ?? 0;
+    const g = ((this.perm[(permX + iy) & 255] ?? 0) & 15) * 2;
+    const gx = GRAD_2D[g] ?? 0;
+    const gy = GRAD_2D[g + 1] ?? 0;
+    return t * t * t * t * (gx * dx + gy * dy);
   }
   private cg(ix: number, iy: number, dx: number, dy: number): [number, number, number] {
     const t = 0.5 - dx * dx - dy * dy;
     if (t <= 0) return [0, 0, 0];
-    const g = (this.perm[(this.perm[ix & 255]! + iy) & 255]! & 15) * 2;
-    const [gx, gy] = [GRAD_2D[g]!, GRAD_2D[g + 1]!];
+    const permX = this.perm[ix & 255] ?? 0;
+    const g = ((this.perm[(permX + iy) & 255] ?? 0) & 15) * 2;
+    const gx = GRAD_2D[g] ?? 0;
+    const gy = GRAD_2D[g + 1] ?? 0;
     const [t2, gd] = [t * t, gx * dx + gy * dy];
     const [t3, t4] = [t2 * t, t2 * t2];
     return [t4 * gd, t4 * gx - 8 * t3 * dx * gd, t4 * gy - 8 * t3 * dy * gd];
@@ -168,7 +185,6 @@ export interface TerrainSnapshotResult {
   normals513: Float32Array;
   semanticWeights513: Float32Array;
   semantic513: Uint8Array;
-  /** Interleaved 513x513x4 [gameplayMask, moisture, exposure, flow] in [0..1] (+flow). */
   signals513: Float32Array;
 }
 
@@ -184,11 +200,16 @@ export const smootherstep = (e0: number, e1: number, v: number): number => {
 };
 
 function polyDist(px: number, pz: number, pts: readonly [number, number][]): number {
-  if (pts.length === 1) return Math.hypot(px - pts[0]![0], pz - pts[0]![1]);
+  const firstPt = pts[0];
+  if (!firstPt) return Infinity;
+  if (pts.length === 1) return Math.hypot(px - firstPt[0], pz - firstPt[1]);
   let minD = Infinity;
   for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, az] = pts[i]!,
-      [bx, bz] = pts[i + 1]!;
+    const ptA = pts[i];
+    const ptB = pts[i + 1];
+    if (!ptA || !ptB) continue;
+    const [ax, az] = ptA;
+    const [bx, bz] = ptB;
     const [sx, sz] = [bx - ax, bz - az];
     const l2 = sx * sx + sz * sz;
     const t = l2 <= 1e-12 ? 0 : clamp01(((px - ax) * sx + (pz - az) * sz) / l2);
@@ -197,10 +218,18 @@ function polyDist(px: number, pz: number, pts: readonly [number, number][]): num
   return minD;
 }
 
-const OP_ORDER =
-  'BaseLandform,DomainWarp,DirectionalMountainMask,MaskedRidges,DeterministicErosion,GameplayCarve,SurfaceClassification'.split(
-    ',',
-  );
+function requireOperatorAt<K extends TerrainOperator['kind']>(
+  operators: readonly TerrainOperator[],
+  index: number,
+  expectedKind: K,
+): Op<K> {
+  const operator = operators[index];
+  if (operator?.kind !== expectedKind) {
+    throw new Error(`Expected operator[${index}] ${expectedKind}`);
+  }
+  return operator as Op<K>;
+}
+
 const ridgeKey = (p: 'Massif' | 'Secondary' | 'Crag'): string =>
   p === 'Massif' ? 'ridge_massif' : p === 'Secondary' ? 'ridge_secondary' : 'ridge_crag';
 
@@ -210,7 +239,6 @@ export function classifySurfaceWeightsV1(
 ): [number, number, number, number] {
   if (!Object.values(s).every(Number.isFinite) || !Number.isFinite(gameplayMask))
     return [1, 0, 0, 0];
-  // Wide, monotonic slope & subalpine ramps: grass -> loamy talus/dirt -> bedrock with zero step floor
   const slp = Math.max(0, s.slope);
   const el = Math.max(0, s.elevation);
   const slpRock = smoothstep(0.16, 0.88, slp);
@@ -221,8 +249,8 @@ export function classifySurfaceWeightsV1(
   const conv = smoothstep(0, 22, Math.max(0, -s.curvature));
   const conc = smoothstep(0, 22, Math.max(0, s.curvature));
   const flow = smoothstep(0, 4, Math.log1p(Math.max(0, s.flow)));
-  const moist = clamp01(s.moisture),
-    exp = clamp01(s.exposure);
+  const moist = clamp01(s.moisture);
+  const exp = clamp01(s.exposure);
   const vegElig = slpGrass * alpineFade;
   const rock = 0.03 + slpRock * 2.35 + elev * 1.15 + exp * 0.72 + conv * 0.75;
   const damp = (0.02 + moist * 0.95 + flow * 0.9 + conc * 0.75) * vegElig;
@@ -246,7 +274,7 @@ function buildHeightMips(base: Float32Array, sx: number, sz: number, maxDepth = 
     const next = new Float32Array(nw * nh);
     for (let z = 0; z < nh; z++) {
       const row = Math.min(z * 2, ph - 1) * pw;
-      for (let x = 0; x < nw; x++) next[z * nw + x] = prev[row + Math.min(x * 2, pw - 1)]!;
+      for (let x = 0; x < nw; x++) next[z * nw + x] = prev[row + Math.min(x * 2, pw - 1)] ?? 0;
     }
     mips.push(next);
     [prev, pw, ph] = [next, nw, nh];
@@ -265,8 +293,8 @@ export function bilinearSampleField(
   const [x0, z0] = [Math.floor(fx), Math.floor(fz)];
   const [x1, z1] = [Math.min(d.samplesX - 1, x0 + 1), Math.min(d.samplesZ - 1, z0 + 1)];
   const [tx, tz] = [fx - x0, fz - z0];
-  const top = f[z0 * d.samplesX + x0]! * (1 - tx) + f[z0 * d.samplesX + x1]! * tx;
-  const bot = f[z1 * d.samplesX + x0]! * (1 - tx) + f[z1 * d.samplesX + x1]! * tx;
+  const top = (f[z0 * d.samplesX + x0] ?? 0) * (1 - tx) + (f[z0 * d.samplesX + x1] ?? 0) * tx;
+  const bot = (f[z1 * d.samplesX + x0] ?? 0) * (1 - tx) + (f[z1 * d.samplesX + x1] ?? 0) * tx;
   return top * (1 - tz) + bot * tz;
 }
 
@@ -274,18 +302,13 @@ export function generateTerrainSnapshot(
   recipe: TerrainRecipe,
   _veg?: VegetationProfile,
 ): TerrainSnapshotResult {
-  for (let i = 0; i < OP_ORDER.length; i++)
-    if (recipe.operators[i]?.kind !== OP_ORDER[i])
-      throw new Error(`Expected operator[${i}] ${OP_ORDER[i]}`);
-  const [op0, op1, op2, op3, op4, op5, op6] = recipe.operators as [
-    Op<'BaseLandform'>,
-    Op<'DomainWarp'>,
-    Op<'DirectionalMountainMask'>,
-    Op<'MaskedRidges'>,
-    Op<'DeterministicErosion'>,
-    Op<'GameplayCarve'>,
-    Op<'SurfaceClassification'>,
-  ];
+  const op0 = requireOperatorAt(recipe.operators, 0, 'BaseLandform');
+  const op1 = requireOperatorAt(recipe.operators, 1, 'DomainWarp');
+  const op2 = requireOperatorAt(recipe.operators, 2, 'DirectionalMountainMask');
+  const op3 = requireOperatorAt(recipe.operators, 3, 'MaskedRidges');
+  const op4 = requireOperatorAt(recipe.operators, 4, 'DeterministicErosion');
+  const op5 = requireOperatorAt(recipe.operators, 5, 'GameplayCarve');
+  const op6 = requireOperatorAt(recipe.operators, 6, 'SurfaceClassification');
   const [sx, sz] = recipe.domain.resolution;
   const [ox, oz] = recipe.domain.originXzM;
   const [ex, ez] = recipe.domain.extentM;
@@ -358,19 +381,22 @@ export function generateTerrainSnapshot(
       if (nb) {
         const edge = Math.max(0, Math.min(wx - ox, maxX - wx, wz - oz, maxZ - wz));
         heights[idx] =
-          heights[idx]! - nb.dropM * (1 - smoothstep(0, 1, Math.min(1, edge / nb.bandWidthM)));
+          (heights[idx] ?? 0) -
+          nb.dropM * (1 - smoothstep(0, 1, Math.min(1, edge / nb.bandWidthM)));
       }
       let infMax = 0;
-      let target = heights[idx]!;
-      const rawH = heights[idx]!;
+      const rawH = heights[idx] ?? 0;
+      let target = rawH;
       for (const cst of recipe.constraints as readonly TerrainConstraint[]) {
         const dist = polyDist(wx, wz, cst.pointsXzM);
         const bPaint = Math.max(1e-6, Math.max(cst.blendM, op5.config.smoothingM));
         const infPaint = 1 - smootherstep(cst.radiusM, cst.radiusM + bPaint, dist);
-        if (infPaint > signals513[idx * 4]!) signals513[idx * 4] = infPaint;
-        // Physical cut/fill embankment width (~35° natural pass) prevents 80° vertical road-cut trenches
-        const bGrade = Math.max(bPaint, Math.abs(rawH - cst.targetHeightM) * 1.9);
-        const infGrade = 1 - smootherstep(cst.radiusM, cst.radiusM + bGrade, dist);
+        if (infPaint > (signals513[idx * 4] ?? 0)) signals513[idx * 4] = infPaint;
+        const embankmentWidthM = Math.max(
+          bPaint,
+          Math.abs(rawH - cst.targetHeightM) * NATURAL_EMBANKMENT_SLOPE_RATIO,
+        );
+        const infGrade = 1 - smootherstep(cst.radiusM, cst.radiusM + embankmentWidthM, dist);
         if (infGrade > infMax) [infMax, target] = [infGrade, cst.targetHeightM];
       }
       heights[idx] = rawH + (target - rawH) * infMax;
@@ -391,13 +417,13 @@ export function generateTerrainSnapshot(
     for (let x = 0; x < sx; x++) {
       const wx = ox + dxM * x;
       const idx = zC + x;
-      const h = heights[idx]!;
+      const h = heights[idx] ?? 0;
       if (h < minHeight) minHeight = h;
       if (h > maxHeight) maxHeight = h;
-      const hL = heights[zC + Math.max(0, x - 1)]!;
-      const hR = heights[zC + Math.min(sx - 1, x + 1)]!;
-      const hU = heights[zP + x]!;
-      const hD = heights[zN + x]!;
+      const hL = heights[zC + Math.max(0, x - 1)] ?? 0;
+      const hR = heights[zC + Math.min(sx - 1, x + 1)] ?? 0;
+      const hU = heights[zP + x] ?? 0;
+      const hD = heights[zN + x] ?? 0;
       const dx = (hR - hL) / (2 * dxM);
       const dz = (hD - hU) / (2 * dzM);
       const invLen = 1 / Math.sqrt(dx * dx + 1 + dz * dz);
@@ -408,36 +434,43 @@ export function generateTerrainSnapshot(
       const mean = (hL + hR + hU + hD) * 0.25;
       const curv = mean - h;
       const relElev = Math.max(0, h - mean) + Math.max(0, h - 18) * 0.82;
-      // Multi-scale geological breakup so soil/grass/rock transitions weave organically across slopes
-      const geoBreakup =
+      const geologicalSlopeBreakup =
         moistN.noise2D(wx / 28 + 41.3, wz / 28 - 17.9) * 0.14 +
         moistN.noise2D(wx / 76 - 13.1, wz / 76 + 29.7) * 0.12;
       const moist = clamp01(
-        moistN.noise2D(wx / 92, wz / 92) * 0.42 + 0.5 - geoBreakup * 0.45 + op6.config.moistureBias,
+        moistN.noise2D(wx / 92, wz / 92) * 0.42 +
+          0.5 -
+          geologicalSlopeBreakup * 0.45 +
+          op6.config.moistureBias,
       );
-      const effSlope = Math.max(0, slope + geoBreakup * 0.42);
+      const effSlope = Math.max(0, slope + geologicalSlopeBreakup * 0.42);
       const eA =
         smoothstep(0.1, 0.72, effSlope) * 0.52 + smoothstep(0, 62, Math.max(0, relElev)) * 0.28;
       const exp = clamp01(
-        eA + clamp01(-curv / 14) * 0.2 + geoBreakup * 0.22 + op6.config.exposureBias,
+        eA + clamp01(-curv / 14) * 0.2 + geologicalSlopeBreakup * 0.22 + op6.config.exposureBias,
       );
       const o4 = idx * 4;
+      const sampleFlow = flow[idx] ?? 0;
+      const gameplayCarveMask = signals513[o4] ?? 0;
       signals513[o4 + 1] = moist;
       signals513[o4 + 2] = exp;
-      signals513[o4 + 3] = flow[idx]!;
+      signals513[o4 + 3] = sampleFlow;
       const w = classifySurfaceWeightsV1(
         {
           slope: effSlope,
           curvature: curv,
-          flow: flow[idx]!,
+          flow: sampleFlow,
           moisture: moist,
           elevation: relElev,
           exposure: exp,
         },
-        signals513[o4]!,
+        gameplayCarveMask,
       );
       semanticWeights513.set(w, o4);
-      for (let c = 0; c < 4; c++) semantic513[o4 + c] = Math.round(w[c]! * 255);
+      semantic513[o4] = Math.round(w[0] * 255);
+      semantic513[o4 + 1] = Math.round(w[1] * 255);
+      semantic513[o4 + 2] = Math.round(w[2] * 255);
+      semantic513[o4 + 3] = Math.round(w[3] * 255);
     }
   }
 

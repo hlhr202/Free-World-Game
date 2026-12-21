@@ -48,8 +48,8 @@ export interface StudioToolbarProps extends ToolbarEnvironmentControlsProps {
   dirtyCount: number;
   canUndo: boolean;
   canRedo: boolean;
-  lastUndoLabel?: string;
-  lastRedoLabel?: string;
+  lastUndoLabel?: string | undefined;
+  lastRedoLabel?: string | undefined;
   tool: ViewportToolMode;
   onToolChange: (tool: ViewportToolMode) => void;
   space: TransformSpace;

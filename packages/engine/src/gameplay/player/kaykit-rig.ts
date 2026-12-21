@@ -5,15 +5,16 @@ import {
   LoopOnce,
   LoopRepeat,
   MathUtils,
-  Mesh,
+  type Mesh,
   PropertyBinding,
-  Vector3,
+  type Vector3,
   type AnimationAction,
   type AnimationClip,
+  type Material,
   type Object3D,
 } from 'three/webgpu';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
-import type { AssetRegistry } from '../../core/asset-registry';
+import type { GltfAssetLoader } from '../../core/asset-registry';
 import { DEFAULT_GAMEPLAY_CATALOG } from '@free-world/shared';
 import type { WeaponArchetype } from '@free-world/shared';
 import type { WeaponGripPhase } from '../weapons/weapon-types';
@@ -33,13 +34,13 @@ export const ARROW_CROSSBOW_URI =
   '/models/KayKit_Adventurers_2.0_FREE/Assets/gltf/arrow_crossbow.gltf';
 
 export interface PlayActionOptions {
-  fadeIn?: number;
-  startFrac?: number;
-  speed?: number;
-  clampAtFrac?: number;
-  loop?: boolean;
-  reverse?: boolean;
-  restart?: boolean;
+  fadeIn?: number | undefined;
+  startFrac?: number | undefined;
+  speed?: number | undefined;
+  clampAtFrac?: number | undefined;
+  loop?: boolean | undefined;
+  reverse?: boolean | undefined;
+  restart?: boolean | undefined;
 }
 
 export interface LoadedKayKitWeaponBank {
@@ -80,7 +81,7 @@ export function applyGripEulerDeg(
 }
 
 export async function loadRigMediumClips(
-  assets: AssetRegistry,
+  assets: GltfAssetLoader,
 ): Promise<Map<string, AnimationClip>> {
   const packs = await Promise.all(RIG_MEDIUM_PACK_URIS.map((uri) => assets.loadGltf(uri)));
   const clips = new Map<string, AnimationClip>();
@@ -94,7 +95,9 @@ export async function loadRigMediumClips(
   return clips;
 }
 
-export async function loadKayKitWeaponBank(assets: AssetRegistry): Promise<LoadedKayKitWeaponBank> {
+export async function loadKayKitWeaponBank(
+  assets: GltfAssetLoader,
+): Promise<LoadedKayKitWeaponBank> {
   const uris = new Set<string>([
     ...DEFAULT_GAMEPLAY_CATALOG.weaponAssets.sceneUris,
     ARROW_BOW_URI,
@@ -146,33 +149,22 @@ export class KayKitRig {
     weaponBank: LoadedKayKitWeaponBank | null = null,
     useSkeletonClone = true,
   ) {
-    this.root = useSkeletonClone
-      ? (cloneSkeleton(
-          sourceScene as unknown as Parameters<typeof cloneSkeleton>[0],
-        ) as unknown as Object3D)
-      : sourceScene.clone(true);
+    this.root = useSkeletonClone ? cloneSkeleton(sourceScene) : sourceScene.clone(true);
     this.root.name = sourceScene.name || 'KayKitRig';
     this.clips = clips;
     this.weaponBank = weaponBank;
 
     this.root.traverse((obj) => {
-      if (obj instanceof Mesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        const clonedMats = mats.map((m) => {
-          const cloned = m.clone();
-          const matAny = cloned as { emissive?: Color; emissiveIntensity?: number };
-          if (matAny.emissive instanceof Color) {
-            this.emissiveRecords.push({
-              material: matAny,
-              originalEmissive: matAny.emissive.clone(),
-              originalIntensity: matAny.emissiveIntensity ?? 1,
-            });
-          }
-          return cloned;
-        });
-        obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0]!;
+      const mesh = obj as Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((materialItem) =>
+          this.cloneAndTrackMaterial(materialItem),
+        );
+      } else if (mesh.material) {
+        mesh.material = this.cloneAndTrackMaterial(mesh.material);
       }
     });
 
@@ -181,7 +173,20 @@ export class KayKitRig {
     this.handSlotR = findBoneSocket(this.root, 'handslot.r');
   }
 
-  static async loadPlayerRig(assets: AssetRegistry): Promise<{
+  private cloneAndTrackMaterial(materialItem: Material): Material {
+    const cloned = materialItem.clone();
+    const emissiveMat = cloned as { emissive?: Color; emissiveIntensity?: number };
+    if (emissiveMat.emissive instanceof Color) {
+      this.emissiveRecords.push({
+        material: emissiveMat,
+        originalEmissive: emissiveMat.emissive.clone(),
+        originalIntensity: emissiveMat.emissiveIntensity ?? 1,
+      });
+    }
+    return cloned;
+  }
+
+  static async loadPlayerRig(assets: GltfAssetLoader): Promise<{
     rig: KayKitRig;
     weaponBank: LoadedKayKitWeaponBank;
     clips: Map<string, AnimationClip>;
@@ -274,10 +279,11 @@ export class KayKitRig {
       const src = this.weaponBank.scenes.get(archetype.meshes.mainHand);
       if (src) {
         const clone = src.clone(true);
-        clone.traverse((o) => {
-          if (o instanceof Mesh) {
-            o.castShadow = true;
-            o.receiveShadow = true;
+        clone.traverse((childObj) => {
+          const mesh = childObj as Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
           }
         });
         this.handSlotR.add(clone);
@@ -289,10 +295,11 @@ export class KayKitRig {
       const src = this.weaponBank.scenes.get(archetype.meshes.offHand);
       if (src) {
         const clone = src.clone(true);
-        clone.traverse((o) => {
-          if (o instanceof Mesh) {
-            o.castShadow = true;
-            o.receiveShadow = true;
+        clone.traverse((childObj) => {
+          const mesh = childObj as Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
           }
         });
         this.handSlotL.add(clone);

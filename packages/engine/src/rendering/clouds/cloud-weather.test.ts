@@ -20,37 +20,35 @@ describe('CloudWeatherController preset transitions & sanitization', () => {
   const clouds = DEFAULT_ENVIRONMENT_CATALOG.clouds;
 
   it('interpolates clear -> fair -> overcast over transitionDurationSeconds', () => {
-    const controller = new CloudWeatherController('clear', clouds.clear!);
+    const controller = new CloudWeatherController('clear', clouds.clear);
     expect(controller.isTransitioning()).toBe(false);
     expect(controller.getEffectiveProfile().coverage).toBeCloseTo(0.2, 5);
 
-    controller.requestTransition('overcast', clouds.overcast!);
+    controller.requestTransition('overcast', clouds.overcast);
     expect(controller.isTransitioning()).toBe(true);
     expect(controller.getState().durationSeconds).toBeCloseTo(
-      clouds.overcast!.transitionDurationSeconds,
+      clouds.overcast.transitionDurationSeconds,
       5,
     );
 
-    // Advance halfway (4.5 s out of 9.0 s)
-    expect(controller.advance(4.5)).toBe('advanced');
+    const halfTransitionSeconds = 4.5;
+    expect(controller.advance(halfTransitionSeconds)).toBe('advanced');
     expect(controller.getProgress()).toBeCloseTo(0.5, 5);
     const mid = controller.getEffectiveProfile();
     expect(mid.coverage).toBeCloseTo(0.55, 5);
     expect(mid.density).toBeCloseTo(0.6, 5);
-    // Discrete seed stays source until completion
-    expect(mid.seed).toBe(clouds.clear!.seed);
+    expect(mid.seed).toBe(clouds.clear.seed);
 
-    // Complete transition
-    expect(controller.advance(4.5)).toBe('completed');
+    expect(controller.advance(halfTransitionSeconds)).toBe('completed');
     expect(controller.isTransitioning()).toBe(false);
     expect(controller.getProgress()).toBe(1);
     const end = controller.getEffectiveProfile();
     expect(end.coverage).toBeCloseTo(0.9, 5);
-    expect(end.seed).toBe(clouds.overcast!.seed);
+    expect(end.seed).toBe(clouds.overcast.seed);
   });
 
   it('sanitizes out-of-range authored fields on the best preset', () => {
-    const best = sanitizeCloudProfile(clouds.best!);
+    const best = sanitizeCloudProfile(clouds.best);
     expect(best.cloudTypeMix).toBe(1.0);
     expect(best.baseFadeFraction).toBe(1.0);
     expect(best.topFadeFraction).toBe(1.0);
@@ -62,7 +60,7 @@ describe('CloudWeatherController preset transitions & sanitization', () => {
   });
 
   it('advects weather, shape, and detail coordinates with wind and evolution', () => {
-    const fair = sanitizeCloudProfile(clouds.fair!);
+    const fair = sanitizeCloudProfile(clouds.fair);
     const c0 = cloudSampleCoordinates(fair, [0, 0], 0);
     const c1 = cloudSampleCoordinates(fair, [0, 0], 10);
 
@@ -107,15 +105,14 @@ describe('Halton(2,3) jitter, blue noise & sparse phase sequence', () => {
       expect(secondHalf.has(phase)).toBe(true);
     }
 
-    // Every pixel in an 8x8 tile is shaded exactly twice across 16 frames
     for (let y = 0; y < 8; y++) {
       for (let x = 0; x < 8; x++) {
-        let hits = 0;
+        let hitsPerSixteenFrameCycle = 0;
         const pxPhase = cloudSparsePixelPhase(x, y);
         for (let frame = 0; frame < 16; frame++) {
-          if (pxPhase === cloudSparsePhase(frame)) hits++;
+          if (pxPhase === cloudSparsePhase(frame)) hitsPerSixteenFrameCycle++;
         }
-        expect(hits).toBe(2);
+        expect(hitsPerSixteenFrameCycle).toBe(2);
       }
     }
   });
@@ -125,9 +122,9 @@ describe('Halton(2,3) jitter, blue noise & sparse phase sequence', () => {
     expect(offsetKeys.size).toBe(16);
     for (let f = 0; f < 16; f++) {
       for (const rank of [0, 64, 128, 255]) {
-        const s = cloudBlueNoiseTemporalSample(rank, f);
-        expect(s).toBeGreaterThanOrEqual(0.05);
-        expect(s).toBeLessThanOrEqual(0.95);
+        const sample = cloudBlueNoiseTemporalSample(rank, f);
+        expect(sample).toBeGreaterThanOrEqual(0.05);
+        expect(sample).toBeLessThanOrEqual(0.95);
       }
     }
   });
@@ -135,7 +132,7 @@ describe('Halton(2,3) jitter, blue noise & sparse phase sequence', () => {
 
 describe('CloudLightingSummary 4Hz macroscopic transmittance', () => {
   it('computes T = exp(-coverage * density * 2) and updates at 4Hz', () => {
-    const fair = DEFAULT_ENVIRONMENT_CATALOG.clouds.fair!;
+    const fair = DEFAULT_ENVIRONMENT_CATALOG.clouds.fair;
     const controller = new CloudWeatherController('fair', fair);
     const tracker = new CloudLightingSummaryTracker(controller);
 
@@ -146,20 +143,20 @@ describe('CloudLightingSummary 4Hz macroscopic transmittance', () => {
     expect(initial.environmentFillMultiplier).toBeCloseTo(0.55 + 0.45 * expectedT, 6);
     expect(initial.ambientCompensation).toBeCloseTo((1 - expectedT) * 0.25, 6);
 
-    // Less than 0.25s should not emit a new summary revision
     expect(tracker.advance(0.1, controller)).toBeNull();
     expect(tracker.advance(0.1, controller)).toBeNull();
 
-    // Crossing 0.25s emits revision 1
-    controller.requestTransition('overcast', DEFAULT_ENVIRONMENT_CATALOG.clouds.overcast!, 0);
+    const overcast = DEFAULT_ENVIRONMENT_CATALOG.clouds.overcast;
+    controller.requestTransition('overcast', overcast, 0);
     const next = tracker.advance(0.05, controller);
-    expect(next).not.toBeNull();
-    expect(next!.summaryRevision).toBe(1);
-    const overcast = DEFAULT_ENVIRONMENT_CATALOG.clouds.overcast!;
+    if (!next) {
+      throw new Error('Expected 4Hz summary tracker to emit revision 1 after 0.25s elapsed.');
+    }
+    expect(next.summaryRevision).toBe(1);
     const overcastT = Math.exp(-Math.min(4, overcast.coverage * overcast.density * 2.0));
-    expect(next!.transmittance).toBeCloseTo(overcastT, 6);
-    expect(next!.environmentFillMultiplier).toBeCloseTo(0.55 + 0.45 * overcastT, 6);
-    expect(next!.environmentFillMultiplier).toBeGreaterThanOrEqual(0.55);
-    expect(next!.environmentFillMultiplier).toBeLessThanOrEqual(1.0);
+    expect(next.transmittance).toBeCloseTo(overcastT, 6);
+    expect(next.environmentFillMultiplier).toBeCloseTo(0.55 + 0.45 * overcastT, 6);
+    expect(next.environmentFillMultiplier).toBeGreaterThanOrEqual(0.55);
+    expect(next.environmentFillMultiplier).toBeLessThanOrEqual(1.0);
   });
 });

@@ -104,7 +104,9 @@ export function ViewportPanel({
 
   useEffect(() => {
     const mountEl = viewportMountRef.current;
-    if (!open || !mountEl) return;
+    if (!open || !mountEl) {
+      return undefined;
+    }
     host.engineHost?.setStudioOpen(true);
     host.engineHost?.mountCanvasTo(mountEl);
     return () => {
@@ -116,7 +118,9 @@ export function ViewportPanel({
     const canvas = host.engineHost?.getCanvas() ?? host.canvas;
     const scene = host.engineHost?.getScene() ?? host.scene;
     const camera = host.engineHost?.getCamera() ?? host.camera;
-    if (!canvas || !scene || !camera) return;
+    if (!canvas || !scene || !camera) {
+      return undefined;
+    }
 
     const ctrl = new StudioViewportController({
       store: host.store,

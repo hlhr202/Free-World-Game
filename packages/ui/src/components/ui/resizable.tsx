@@ -24,10 +24,8 @@ import {
 import { cn } from '../../lib/utils';
 
 export interface ResizablePanelGroupProps extends Omit<GroupProps, 'orientation'> {
-  /** Supports both v4 `orientation` and shadcn-style `direction`. */
   orientation?: Orientation | undefined;
   direction?: Orientation | undefined;
-  /** Optional localStorage persistence key for saving panel proportions. */
   autoSaveId?: string | undefined;
 }
 
@@ -56,11 +54,11 @@ function AutoSavedPanelGroup({
   autoSaveId: string;
   orientation: Orientation;
 }) {
-  const storage = typeof window !== 'undefined' ? window.localStorage : undefined;
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: autoSaveId,
-    storage,
-  });
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout(
+    typeof window !== 'undefined'
+      ? { id: autoSaveId, storage: window.localStorage }
+      : { id: autoSaveId },
+  );
 
   return (
     <Group
@@ -113,10 +111,6 @@ export function ResizablePanelGroup({
 }
 
 export interface ResizablePanelProps extends PanelProps {
-  /**
-   * Controls how numeric size props (`defaultSize`, `minSize`, `maxSize`, `collapsedSize`)
-   * are interpreted. `'auto'` (default) treats `0..100` as percentages (`"20%"`) and `> 100` as `px`.
-   */
   sizeUnit?: 'auto' | 'percent' | 'px' | undefined;
 }
 

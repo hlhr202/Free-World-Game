@@ -1,25 +1,37 @@
-import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { COMPACT_HUD_MAX_WIDTH, GameHud, resolveHudLayoutMode, type HudSnapshot } from './hud';
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  COMPACT_HUD_MAX_WIDTH,
+  GameHud,
+  resolveHudLayoutMode,
+  type HudElementLike,
+  type HudSnapshot,
+} from './hud';
 import { estimateDesktopHudRects, type HudRect } from './hud-layout';
 
-class MockElement {
+class MockElement implements HudElementLike<MockElement> {
   readonly tagName: string;
-  readonly dataset: Record<string, string> = {};
-  readonly style: Record<string, string> = {};
+  readonly dataset: Record<string, string | undefined> = {};
+  readonly style = {
+    display: '',
+    width: '',
+    left: '',
+    top: '',
+    opacity: '',
+  };
   readonly children: MockElement[] = [];
   parentElement: MockElement | null = null;
-  textContent = '';
+  textContent: string | null = '';
   clientWidth = 0;
   clientHeight = 0;
   private classSet = new Set<string>();
-  private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  private listeners = new Map<string, Set<() => void>>();
 
   readonly classList = {
     add: (...tokens: string[]) => {
-      for (const t of tokens) if (t) this.classSet.add(t);
+      for (const token of tokens) if (token) this.classSet.add(token);
     },
     remove: (...tokens: string[]) => {
-      for (const t of tokens) this.classSet.delete(t);
+      for (const token of tokens) this.classSet.delete(token);
     },
     toggle: (token: string, force?: boolean) => {
       const next = force ?? !this.classSet.has(token);
@@ -56,54 +68,32 @@ class MockElement {
     this.parentElement = null;
   }
 
-  addEventListener(event: string, fn: (...args: unknown[]) => void): void {
+  addEventListener(event: string, fn: () => void): void {
     const set = this.listeners.get(event) ?? new Set();
     set.add(fn);
     this.listeners.set(event, set);
   }
 
-  removeEventListener(event: string, fn: (...args: unknown[]) => void): void {
+  removeEventListener(event: string, fn: () => void): void {
     this.listeners.get(event)?.delete(fn);
   }
 
   findByTestId(testId: string): MockElement | null {
-    if (this.dataset.testid === testId) return this;
+    if (this.dataset['testid'] === testId) return this;
     for (const child of this.children) {
       const found = child.findByTestId(testId);
       if (found) return found;
     }
     return null;
   }
-}
 
-const origWindow = globalThis.window;
-const origDocument = globalThis.document;
-
-afterEach(() => {
-  globalThis.window = origWindow;
-  globalThis.document = origDocument;
-});
-
-function installMockDom(innerWidth = 1440, innerHeight = 900): MockElement {
-  globalThis.window = {
-    innerWidth,
-    innerHeight,
-    performance: globalThis.performance,
-    setTimeout: ((fn: () => void) => {
-      void fn;
-      return 1;
-    }) as unknown as typeof window.setTimeout,
-    clearTimeout: (() => {}) as typeof window.clearTimeout,
-  } as unknown as Window & typeof globalThis;
-
-  globalThis.document = {
-    createElement: (tag: string) => new MockElement(tag),
-  } as unknown as Document;
-
-  const container = new MockElement('div');
-  container.clientWidth = innerWidth;
-  container.clientHeight = innerHeight;
-  return container;
+  requireByTestId(testId: string): MockElement {
+    const found = this.findByTestId(testId);
+    if (!found) {
+      throw new Error(`Expected HUD element with data-testid="${testId}"`);
+    }
+    return found;
+  }
 }
 
 function makeSnapshot(overrides: Partial<HudSnapshot> = {}): HudSnapshot {
@@ -148,28 +138,33 @@ describe('GameHud responsive compact / docked Studio Play layout', () => {
   });
 
   it('switches classes cleanly between desktop, docked Studio compact, and touch without stale classes', () => {
-    const container = installMockDom(1440, 900);
-    const hud = new GameHud({ container: container as unknown as HTMLElement });
-    const root = hud.root as unknown as MockElement;
-    const vitals = root.findByTestId('hud-vitals-box')!;
-    const ammo = root.findByTestId('hud-ammo-box')!;
-    const hotbar = root.findByTestId('hud-hotbar')!;
-    const f3Hint = root.findByTestId('hud-studio-f3-hint')!;
+    const container = new MockElement('div');
+    container.clientWidth = 1440;
+    container.clientHeight = 900;
+    const hud = new GameHud<MockElement>({
+      container,
+      createElement: (tag) => new MockElement(tag),
+      defaultViewportWidth: 1440,
+      defaultViewportHeight: 900,
+    });
+    const root = hud.root;
+    const vitals = root.requireByTestId('hud-vitals-box');
+    const ammo = root.requireByTestId('hud-ammo-box');
+    const hotbar = root.requireByTestId('hud-hotbar');
+    const f3Hint = root.requireByTestId('hud-studio-f3-hint');
 
-    // Full-screen (>= 1080px) preserves original bottom-4 layout
     hud.update(makeSnapshot({ viewportWidth: 1440, viewportHeight: 900 }));
     expect(hud.getLayoutMode()).toBe('desktop');
-    expect(root.dataset.hudLayout).toBe('desktop');
+    expect(root.dataset['hudLayout']).toBe('desktop');
     expect(vitals.classList.contains('bottom-4')).toBe(true);
     expect(vitals.classList.contains('left-5')).toBe(true);
     expect(vitals.classList.contains('w-60')).toBe(true);
     expect(ammo.classList.contains('bottom-4')).toBe(true);
     expect(ammo.classList.contains('right-5')).toBe(true);
 
-    // Docked inside Studio viewport (~806px x 520px) lifts vitalsBox & ammoBox above hotbar
     hud.update(makeSnapshot({ viewportWidth: 806, viewportHeight: 520 }));
     expect(hud.getLayoutMode()).toBe('compact');
-    expect(root.dataset.hudLayout).toBe('compact');
+    expect(root.dataset['hudLayout']).toBe('compact');
     expect(vitals.classList.contains('bottom-24')).toBe(true);
     expect(vitals.classList.contains('left-3')).toBe(true);
     expect(vitals.classList.contains('w-52')).toBe(true);
@@ -180,7 +175,6 @@ describe('GameHud responsive compact / docked Studio Play layout', () => {
     expect(hotbar.parentElement?.classList.contains('hidden')).toBe(false);
     expect(f3Hint.parentElement?.classList.contains('hidden')).toBe(false);
 
-    // Touch toggle from compact and back to compact preserves 806px compact classes
     hud.setTouchLayout(true);
     expect(hud.getLayoutMode()).toBe('touch');
     expect(vitals.classList.contains('top-2.5')).toBe(true);
@@ -193,7 +187,6 @@ describe('GameHud responsive compact / docked Studio Play layout', () => {
     expect(vitals.classList.contains('top-2.5')).toBe(false);
     expect(hotbar.parentElement?.classList.contains('hidden')).toBe(false);
 
-    // Closing Studio back to 1280x720 restores desktop layout cleanly
     hud.update(makeSnapshot({ viewportWidth: 1280, viewportHeight: 720 }));
     expect(hud.getLayoutMode()).toBe('desktop');
     expect(vitals.classList.contains('bottom-4')).toBe(true);
@@ -229,10 +222,8 @@ describe('GameHud responsive compact / docked Studio Play layout', () => {
         expect(rect.bottom).toBeLessThanOrEqual(vh);
       }
 
-      for (let i = 0; i < entries.length; i++) {
-        for (let j = i + 1; j < entries.length; j++) {
-          const [nameA, rectA] = entries[i]!;
-          const [nameB, rectB] = entries[j]!;
+      for (const [index, [nameA, rectA]] of entries.entries()) {
+        for (const [nameB, rectB] of entries.slice(index + 1)) {
           expect(
             rectsOverlap(rectA, rectB),
             `${nameA} overlapped ${nameB} at ${vw}x${vh} (${mode})`,

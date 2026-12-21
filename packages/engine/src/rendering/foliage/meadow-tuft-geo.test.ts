@@ -29,6 +29,14 @@ function applyShear(
   return [p[0] + shear[0] * p[1], p[1] + shear[1] * p[1], p[2] + shear[2] * p[1]];
 }
 
+function requireAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) {
+    throw new Error(`Expected element at index ${index}`);
+  }
+  return item;
+}
+
 describe('meadow-tuft-geo', () => {
   it('generates 22 blades across 3 tillers and 675 vertices for close near tufts across all 6 variants', () => {
     const refClose = closeTuft(0);
@@ -83,7 +91,8 @@ describe('meadow-tuft-geo', () => {
           brightestTip = Math.max(brightestTip, vert.color[1]);
         }
       }
-      expect(Math.abs(maxRadius - FOOTPRINT_RADII_M[v]!)).toBeLessThan(1e-5);
+      const expectedRadiusM = requireAt(FOOTPRINT_RADII_M, v);
+      expect(Math.abs(maxRadius - expectedRadiusM)).toBeLessThan(1e-5);
       expect(brightestTip).toBeGreaterThan(brightestRoot * 1.3);
     }
   });
@@ -102,11 +111,11 @@ describe('meadow-tuft-geo', () => {
         const force: [number, number] = [Math.cos(ang) * 0.42, Math.sin(ang) * 0.42];
 
         for (const blade of tuft.blades) {
-          const firstPos = tuft.vertices[blade.first]!.position;
-          const pRight = tuft.vertices[blade.first + blade.columns - 1]!.position;
+          const firstPos = requireAt(tuft.vertices, blade.first).position;
+          const pRight = requireAt(tuft.vertices, blade.first + blade.columns - 1).position;
           const centerRaw: readonly [number, number, number] =
             blade.columns === 3
-              ? tuft.vertices[blade.first + 1]!.position
+              ? requireAt(tuft.vertices, blade.first + 1).position
               : [
                   (firstPos[0] + pRight[0]) * 0.5,
                   (firstPos[1] + pRight[1]) * 0.5,
@@ -117,20 +126,21 @@ describe('meadow-tuft-geo', () => {
             centerRaw[1] * scale[1],
             centerRaw[2] * scale[2],
           ];
-          const tipRaw = tuft.vertices[blade.tip]!.position;
+          const tipVertex = requireAt(tuft.vertices, blade.tip);
+          const tipRaw = tipVertex.position;
           const tip: [number, number, number] = [
             tipRaw[0] * scale[0],
             tipRaw[1] * scale[1],
             tipRaw[2] * scale[2],
           ];
-          const response = tuft.vertices[blade.tip]!.tipResponse;
+          const response = tipVertex.tipResponse;
 
           const restSpine: [number, number, number][] = [];
           const bentSpine: [number, number, number][] = [];
 
           for (let i = blade.first; i <= blade.tip; i += blade.columns) {
             const idx = i === blade.tip ? blade.tip : i;
-            const vert = tuft.vertices[idx]!;
+            const vert = requireAt(tuft.vertices, idx);
             const scaled: [number, number, number] = [
               vert.position[0] * scale[0],
               vert.position[1] * scale[1],
@@ -156,45 +166,49 @@ describe('meadow-tuft-geo', () => {
               shear,
             );
             const restPos = applyShear(scaled, shear);
-            const res = evaluateFlexLeaf(radial, reach, pivot, force, response, vert.normal);
+            const flexResult = evaluateFlexLeaf(radial, reach, pivot, force, response, vert.normal);
 
-            // Rodrigues rotation preserves exact distance from pivot.
-            const rLen = Math.hypot(radial[0], radial[1], radial[2]);
-            const rotLen = Math.hypot(
-              res.position[0] - pivot[0],
-              res.position[1] - pivot[1],
-              res.position[2] - pivot[2],
+            const radialDistanceFromPivot = Math.hypot(radial[0], radial[1], radial[2]);
+            const rotatedDistanceFromPivot = Math.hypot(
+              flexResult.position[0] - pivot[0],
+              flexResult.position[1] - pivot[1],
+              flexResult.position[2] - pivot[2],
             );
-            expect(Math.abs(rotLen - rLen)).toBeLessThan(1e-5);
+            expect(Math.abs(rotatedDistanceFromPivot - radialDistanceFromPivot)).toBeLessThan(1e-5);
 
             restSpine.push(restPos);
             bentSpine.push([
-              restPos[0] + res.displacement[0],
-              restPos[1] + res.displacement[1],
-              restPos[2] + res.displacement[2],
+              restPos[0] + flexResult.displacement[0],
+              restPos[1] + flexResult.displacement[1],
+              restPos[2] + flexResult.displacement[2],
             ]);
           }
 
-          // Collar pinned
-          const collarDisp = Math.hypot(
-            bentSpine[0]![0] - restSpine[0]![0],
-            bentSpine[0]![1] - restSpine[0]![1],
-            bentSpine[0]![2] - restSpine[0]![2],
+          const restCollar = requireAt(restSpine, 0);
+          const bentCollar = requireAt(bentSpine, 0);
+          const pinnedCollarDisplacement = Math.hypot(
+            bentCollar[0] - restCollar[0],
+            bentCollar[1] - restCollar[1],
+            bentCollar[2] - restCollar[2],
           );
-          expect(collarDisp).toBeLessThan(1e-5);
+          expect(pinnedCollarDisplacement).toBeLessThan(1e-5);
 
           let restArc = 0;
           let bentArc = 0;
           for (let k = 1; k < restSpine.length; k++) {
+            const curRest = requireAt(restSpine, k);
+            const prevRest = requireAt(restSpine, k - 1);
+            const curBent = requireAt(bentSpine, k);
+            const prevBent = requireAt(bentSpine, k - 1);
             const rSeg = Math.hypot(
-              restSpine[k]![0] - restSpine[k - 1]![0],
-              restSpine[k]![1] - restSpine[k - 1]![1],
-              restSpine[k]![2] - restSpine[k - 1]![2],
+              curRest[0] - prevRest[0],
+              curRest[1] - prevRest[1],
+              curRest[2] - prevRest[2],
             );
             const bSeg = Math.hypot(
-              bentSpine[k]![0] - bentSpine[k - 1]![0],
-              bentSpine[k]![1] - bentSpine[k - 1]![1],
-              bentSpine[k]![2] - bentSpine[k - 1]![2],
+              curBent[0] - prevBent[0],
+              curBent[1] - prevBent[1],
+              curBent[2] - prevBent[2],
             );
             restArc += rSeg;
             bentArc += bSeg;
@@ -222,24 +236,25 @@ describe('meadow-tuft-geo', () => {
     expect(selectTreeLodCpu(350, 1.0, focalPx, 2)).toBe(2);
     expect(selectTreeLodCpu(800, 1.0, focalPx, 0)).toBe(3);
     expect(selectTreeLodCpu(800, 1.0, focalPx, 3)).toBe(3);
-    // Hysteresis at LOD3/LOD2 boundary (~0.47 px error stays in current LOD)
-    const boundaryDist = (focalPx * 0.22) / 0.475;
-    expect(selectTreeLodCpu(boundaryDist, 1.0, focalPx, 3)).toBe(3);
-    expect(selectTreeLodCpu(boundaryDist, 1.0, focalPx, 2)).toBe(2);
+    const hysteresisMidpointBoundaryDist = (focalPx * 0.22) / 0.475;
+    expect(selectTreeLodCpu(hysteresisMidpointBoundaryDist, 1.0, focalPx, 3)).toBe(3);
+    expect(selectTreeLodCpu(hysteresisMidpointBoundaryDist, 1.0, focalPx, 2)).toBe(2);
   });
 
   it('keeps shared runtime grass blades and wildflower stems bit-identical across LOD handoffs', () => {
     for (let v = 0; v < MEADOW_VARIANT_COUNT; v++) {
-      const [l0, l1, l2] = [0, 1, 2].map((lod) => sampleMeadowTuft(v, lod, 1, undefined, true));
+      const l0 = sampleMeadowTuft(v, 0, 1, undefined, true);
+      const l1 = sampleMeadowTuft(v, 1, 1, undefined, true);
+      const l2 = sampleMeadowTuft(v, 2, 1, undefined, true);
       for (let b = 0; b < 14; b++) {
-        const p0 = l0!.vertices[l0!.blades[b]!.first]!.position;
-        const p1 = l1!.vertices[l1!.blades[b]!.first]!.position;
+        const p0 = requireAt(l0.vertices, requireAt(l0.blades, b).first).position;
+        const p1 = requireAt(l1.vertices, requireAt(l1.blades, b).first).position;
         expect(p0[0]).toBeCloseTo(p1[0], 6);
         expect(p0[2]).toBeCloseTo(p1[2], 6);
       }
       for (let b = 0; b < 10; b++) {
-        const p1 = l1!.vertices[l1!.blades[b]!.first]!.position;
-        const p2 = l2!.vertices[l2!.blades[b]!.first]!.position;
+        const p1 = requireAt(l1.vertices, requireAt(l1.blades, b).first).position;
+        const p2 = requireAt(l2.vertices, requireAt(l2.blades, b).first).position;
         expect(p1[0]).toBeCloseTo(p2[0], 6);
         expect(p1[2]).toBeCloseTo(p2[2], 6);
       }

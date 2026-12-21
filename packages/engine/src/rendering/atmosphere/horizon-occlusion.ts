@@ -7,7 +7,6 @@ export interface TerrainHeightfieldAuthority {
   originXzM: readonly [number, number];
   extentM: readonly [number, number];
   resolution: readonly [number, number];
-  /** Row-major height samples (`z * resolution[0] + x`) in meters. */
   heights: Float32Array;
 }
 

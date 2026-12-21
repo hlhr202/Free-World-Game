@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Compose darker source-splayed sectors with mip-resilient leaf fibres."""
-
 from __future__ import annotations
 
 import argparse
@@ -17,8 +15,9 @@ base = previous.base
 shape_blade = previous.previous.shape_blade
 
 
-def grade_blade(blade: Image.Image, variation: float, texture_seed: int) -> Image.Image:
-    """Apply a restrained olive gradient and continuous longitudinal structure."""
+def grade_olive_longitudinal_blade(
+    blade: Image.Image, variation: float, texture_seed: int
+) -> Image.Image:
     result = blade.copy()
     pixels = result.load()
     for y in range(result.height):
@@ -88,7 +87,7 @@ def transformed_blade(
 ) -> Image.Image:
     width = max(2, round(blade.width * height / blade.height * width_scale))
     scaled = blade.resize((width * 2, height * 2), Image.Resampling.LANCZOS)
-    graded = grade_blade(scaled, color_variation, texture_seed)
+    graded = grade_olive_longitudinal_blade(scaled, color_variation, texture_seed)
     shaped = shape_blade(graded, curve_pixels * 2)
     shaped = shaped.resize(
         (max(2, shaped.width // 2), height),

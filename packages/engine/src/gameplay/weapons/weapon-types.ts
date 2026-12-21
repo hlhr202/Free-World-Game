@@ -61,20 +61,19 @@ export interface PhysicsHit {
   distance: number;
   point: Vec3Like;
   normal: Vec3Like;
-  enemyId?: string | null;
-  staticId?: string | null;
-  groups?: number;
-  entityId?: number;
+  enemyId?: string | null | undefined;
+  staticId?: string | null | undefined;
+  groups?: number | undefined;
+  entityId?: number | undefined;
 }
 export interface CharacterMoveResult {
   position: Vec3Like;
   grounded: boolean;
-  appliedDelta?: Vec3Like;
+  appliedDelta?: Vec3Like | undefined;
 }
 
-/** Structural adapter matching M4-A's `PhysicsWorld` API directly. */
 export interface PhysicsQueryAdapter {
-  readonly COLLISION_GROUPS?: Readonly<Record<string, number>>;
+  readonly COLLISION_GROUPS?: Readonly<Record<string, number>> | undefined;
   castRay(
     origin: Vec3Tuple,
     dir: Vec3Tuple,
@@ -99,18 +98,19 @@ export function resolveProjectileQueryMask(
 ): number {
   const g = physics?.COLLISION_GROUPS;
   if (!g) return DEFAULT_COLLISION_GROUPS.PROJECTILE_QUERY;
-  if (typeof g.PROJECTILE_QUERY === 'number') return g.PROJECTILE_QUERY;
+  const explicitProjectileMask = g['PROJECTILE_QUERY'];
+  if (typeof explicitProjectileMask === 'number') return explicitProjectileMask;
   return (
-    (g.TERRAIN ?? 0x0001) |
-    (g.STATIC_ENV ?? 0x0002) |
-    (g.TREE_TRUNK ?? 0x0004) |
-    (g.ENEMY ?? 0x0010)
+    (g['TERRAIN'] ?? 0x0001) |
+    (g['STATIC_ENV'] ?? 0x0002) |
+    (g['TREE_TRUNK'] ?? 0x0004) |
+    (g['ENEMY'] ?? 0x0010)
   );
 }
 
 export interface CombatTarget {
   entityId: number;
-  enemyId?: string;
+  enemyId?: string | undefined;
   x: number;
   y: number;
   z: number;
@@ -125,12 +125,12 @@ export interface MeleeHitboxEvent {
   damage: number;
   knockbackDirX: number;
   knockbackDirZ: number;
-  singleFollowKey?: string;
+  singleFollowKey?: string | undefined;
 }
 export interface MeleeHitTargetEvent {
   attackerEntityId: number;
   victimEntityId: number;
-  victimEnemyId?: string;
+  victimEnemyId?: string | undefined;
   damage: number;
   knockbackDirX: number;
   knockbackDirZ: number;
@@ -165,12 +165,12 @@ export interface ActiveMeleeHitboxGizmo {
 export type WeaponGripPhase = 'idle' | 'fire' | 'aim';
 export interface RigActionRequest {
   clip: string;
-  fadeIn?: number;
-  startFrac?: number;
-  speed?: number;
-  clampAtFrac?: number;
-  loop?: boolean;
-  reverse?: boolean;
+  fadeIn?: number | undefined;
+  startFrac?: number | undefined;
+  speed?: number | undefined;
+  clampAtFrac?: number | undefined;
+  loop?: boolean | undefined;
+  reverse?: boolean | undefined;
 }
 
 export interface WeaponHudSnapshot {
@@ -207,8 +207,8 @@ export interface WeaponTickInput {
   facingYaw: number;
   cameraYaw: number;
   cameraPitch: number;
-  aimCameraPos?: Vec3Like;
-  muzzleWorldPos?: Vec3Like | null;
+  aimCameraPos?: Vec3Like | undefined;
+  muzzleWorldPos?: Vec3Like | null | undefined;
   grounded: boolean;
   locomotion: LocomotionState;
   stamina: number;

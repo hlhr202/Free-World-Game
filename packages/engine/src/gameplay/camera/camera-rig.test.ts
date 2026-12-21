@@ -10,7 +10,7 @@ import {
   evaluateCameraRigMath,
 } from './camera-rig';
 
-const CAMERA_CONFIG = DEFAULT_GAMEPLAY_CATALOG.profiles.default!.camera;
+const CAMERA_CONFIG = DEFAULT_GAMEPLAY_CATALOG.profiles.default.camera;
 
 describe('camera-rig pure math', () => {
   it('blends smoothly between Orbit and OTS Aim using 1 - exp(-blendRate * dt)', () => {
@@ -38,7 +38,6 @@ describe('camera-rig pure math', () => {
     expect(restOrbit.position.y).toBeCloseTo(expectedOrbit.y, 5);
     expect(restOrbit.position.z).toBeCloseTo(expectedOrbit.z, 5);
 
-    // Step into OTS Aim over 1.5s
     let blend = 0;
     let res = restOrbit;
     for (let i = 0; i < 90; i++) {
@@ -65,7 +64,6 @@ describe('camera-rig pure math', () => {
     expect(res.lookTarget.y).toBeCloseTo(expectedFocus.y, 2);
     expect(res.lookTarget.z).toBeCloseTo(expectedFocus.z, 2);
 
-    // Release aim and verify smooth return toward orbit
     const releasing = evaluateCameraRigMath({
       playerPosition,
       yaw,
@@ -175,13 +173,11 @@ describe('CameraRig with Rapier3D PhysicsWorld', () => {
 
   it('prevents camera clipping through terrain/walls and resolves OTS 25m convergence point', async () => {
     const pw = await createWorld();
-    // Place a tall wall behind the player at z = +4 (yaw=0 places orbit camera behind on +Z)
     pw.registerStaticCollider(
       'back_wall',
       { kind: 'cuboid', halfExtents: [10, 10, 0.5], position: [0, 5, 4] },
       COLLISION_GROUPS.STATIC_ENV,
     );
-    // Place a target wall 12m ahead on -Z
     pw.registerStaticCollider(
       'front_target',
       { kind: 'cuboid', halfExtents: [5, 5, 0.5], position: [0, 2, -12] },
@@ -200,10 +196,8 @@ describe('CameraRig with Rapier3D PhysicsWorld', () => {
       physics: pw,
     });
     expect(orbitResult.springArmPulledBack).toBe(true);
-    // Wall front face is at z = 3.5; sphere radius 0.25 + skin 0.1 keeps camera safely in front of wall
     expect(orbitResult.position.z).toBeLessThan(3.5);
 
-    // Switch to OTS Aim facing -Z toward front_target at z = -11.5
     rig.clearImpulse();
     for (let i = 0; i < 60; i++) {
       rig.update({
@@ -217,7 +211,6 @@ describe('CameraRig with Rapier3D PhysicsWorld', () => {
     const convergence = rig.getAimConvergencePoint(pw);
     expect(convergence.z).toBeCloseTo(-11.5, 2);
 
-    // Looking up into open sky (no collider within 25m) returns 25m ray endpoint
     rig.pitch = -0.8;
     rig.update({
       playerPosition: { x: 0, y: 0, z: 0 },

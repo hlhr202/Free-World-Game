@@ -1,5 +1,5 @@
 import {
-  AnimationClip,
+  type AnimationClip,
   AnimationMixer,
   Color,
   Group,
@@ -155,9 +155,6 @@ export function clipForEnemyState(state: EnemyAiState, moving: boolean): EnemyCl
   return 'Idle_A';
 }
 
-/**
- * Pure enemy AI state transition table matching Rust `enemy_state_transition`.
- */
 export function enemyStateTransition(ctx: EnemyTransitionContext): EnemyAiState {
   if (ctx.hp <= 0) return 'Dead';
   if (ctx.damageTakenThisFrame) return 'Hit';
@@ -179,6 +176,10 @@ export function enemyStateTransition(ctx: EnemyTransitionContext): EnemyAiState 
     case 'Attack':
       if (!ctx.attackCompleted) return 'Attack';
       return ctx.playerDistance > leashDistance ? 'Idle' : 'Chase';
+    default: {
+      const exhaustiveCheck: never = ctx.currentState;
+      return exhaustiveCheck;
+    }
   }
 }
 
@@ -354,19 +355,26 @@ function prepSkinnedMaterials(root: Object3D): {
   const materials: MeshStandardMaterial[] = [];
   const baseEmissives: Color[] = [];
   root.traverse((obj) => {
-    const m = obj as Mesh;
-    if (!m.isMesh) return;
-    m.castShadow = true;
-    m.receiveShadow = true;
-    if (!m.material) return;
-    const list = Array.isArray(m.material)
-      ? m.material.map((x) => x.clone())
-      : [m.material.clone()];
-    m.material = Array.isArray(m.material) ? list : list[0]!;
-    for (const mat of list) {
-      if (mat instanceof MeshStandardMaterial) {
-        materials.push(mat);
-        baseEmissives.push(mat.emissive.clone());
+    const mesh = obj as Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    if (!mesh.material) return;
+    if (Array.isArray(mesh.material)) {
+      const clonedList = mesh.material.map((materialItem) => materialItem.clone());
+      mesh.material = clonedList;
+      for (const mat of clonedList) {
+        if (mat instanceof MeshStandardMaterial) {
+          materials.push(mat);
+          baseEmissives.push(mat.emissive.clone());
+        }
+      }
+    } else {
+      const clonedMat = mesh.material.clone();
+      mesh.material = clonedMat;
+      if (clonedMat instanceof MeshStandardMaterial) {
+        materials.push(clonedMat);
+        baseEmissives.push(clonedMat.emissive.clone());
       }
     }
   });

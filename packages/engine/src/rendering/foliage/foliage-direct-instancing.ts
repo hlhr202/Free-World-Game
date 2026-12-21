@@ -35,6 +35,16 @@ export interface RingInstanceBoundInput {
   hardCap: number;
 }
 
+export type FoliageFieldTextureTuple = [
+  THREE.DataTexture,
+  THREE.DataTexture,
+  THREE.DataTexture,
+  THREE.DataTexture,
+  THREE.DataTexture,
+];
+
+const QUADRANT_SLOT_HEIGHT_SCALES = [1.06, 0.93, 1.01, 0.97] as const;
+
 export function makeNearestTex(
   data: Float32Array | Uint8Array,
   w: number,
@@ -54,13 +64,7 @@ export function makeNearestTex(
 }
 
 export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
-  textures: [
-    THREE.DataTexture,
-    THREE.DataTexture,
-    THREE.DataTexture,
-    THREE.DataTexture,
-    THREE.DataTexture,
-  ];
+  textures: FoliageFieldTextureTuple;
   minY: number;
   maxY: number;
 } {
@@ -106,7 +110,7 @@ export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
   };
 }
 
-export function createPlaceholderFoliageTextures(vegGreen = 0): THREE.DataTexture[] {
+export function createPlaceholderFoliageTextures(vegGreen = 0): FoliageFieldTextureTuple {
   const u8Fmt = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
   return [
     makeNearestTex(new Float32Array([0]), 1, 1, THREE.RedFormat, THREE.FloatType),
@@ -141,8 +145,8 @@ export function updateDirectRingBatches(options: {
   const domainMinZ = domain.y + domainPad;
   const domainMaxX = domain.x + domain.z - domainPad;
   const domainMaxZ = domain.y + domain.w - domainPad;
-  for (let i = 0; i < rings.length; i++) {
-    const [rMin, rMax, cellStep, sphereGuardRad, hardCap] = rings[i]!;
+  for (const [i, ring] of rings.entries()) {
+    const [rMin, rMax, cellStep, sphereGuardRad, hardCap] = ring;
     const count = estimateRingMaxInstances({
       focusX,
       focusZ,
@@ -159,15 +163,13 @@ export function updateDirectRingBatches(options: {
       planes,
       hardCap,
     });
-    instancedGeos[i]!.instanceCount = count;
-    meshes[i]!.visible = count > 0;
+    const instGeo = instancedGeos[i];
+    const mesh = meshes[i];
+    if (instGeo) instGeo.instanceCount = count;
+    if (mesh) mesh.visible = count > 0;
   }
 }
 
-/**
- * Wraps a `BufferGeometry` into an `InstancedBufferGeometry` sharing vertex/index attributes,
- * initializing `instanceCount = 0` (avoiding Three.js's `Infinity` default).
- */
 export function toInstancedGeometry(src: THREE.BufferGeometry): THREE.InstancedBufferGeometry {
   const inst = new THREE.InstancedBufferGeometry();
   inst.index = src.index;
@@ -181,12 +183,6 @@ export function toInstancedGeometry(src: THREE.BufferGeometry): THREE.InstancedB
   return inst;
 }
 
-/**
- * Computes a strict, zero-allocation conservative upper bound on how many jittered world-grid
- * foliage instances can survive inside annulus `[rMin, rMax]` intersected with the view frustum
- * and domain interior. Used on Safari / WebKit to drive direct `drawIndexed(..., instanceCount)`
- * without GPU->CPU counter readback stalls or `drawIndexedIndirect`.
- */
 export function estimateRingMaxInstances(input: RingInstanceBoundInput): number {
   const {
     focusX,
@@ -236,8 +232,7 @@ export function estimateRingMaxInstances(input: RingInstanceBoundInput): number 
       if (fx * fx + fz * fz < rMinSq) continue;
 
       let inFrustum = true;
-      for (let p = 0; p < planes.length; p++) {
-        const pl = planes[p]!;
+      for (const pl of planes) {
         const { x: nx, y: ny, z: nz } = pl.normal;
         const px = nx >= 0 ? x1 : x0;
         const py = ny >= 0 ? yMax : yMin;
@@ -270,8 +265,7 @@ export function buildWildflowerClusterGeometry(
   const idxList: number[] = [];
   let vertOffset = 0;
 
-  for (let k = 0; k < stems.length; k++) {
-    const { geo: src, slot } = stems[k]!;
+  for (const { geo: src, slot } of stems) {
     const posAttr = src.getAttribute('position');
     const nrmAttr = src.getAttribute('normal');
     const uvAttr = src.getAttribute('uv');
@@ -291,13 +285,12 @@ export function buildWildflowerClusterGeometry(
     if (bCnt > 0) [bx, by, bz] = [bx / bCnt, by / bCnt, bz / bCnt];
     else [bx, by, bz] = [-0.01, 0.21, 0.07];
 
-    // Fixed 4-quadrant slot angles/yaws/heights keep stems 100% isomorphic across LOD 0, 1, and 2
-    const angle = (slot / 4) * Math.PI * 2 + 0.42;
-    const [dirX, dirZ] = [Math.cos(angle), Math.sin(angle)];
+    const quadrantAngle = (slot / 4) * Math.PI * 2 + 0.42;
+    const [dirX, dirZ] = [Math.cos(quadrantAngle), Math.sin(quadrantAngle)];
     const [offX, offZ] = [dirX * spreadRadiusM, dirZ * spreadRadiusM];
     const yaw = slot * 2.18 + 0.35;
     const [cy, sy] = [Math.cos(yaw), Math.sin(yaw)];
-    const hScale = [1.06, 0.93, 1.01, 0.97][slot]!;
+    const hScale = QUADRANT_SLOT_HEIGHT_SCALES[slot];
     const isSecondary = slot === 1 || slot === 3;
 
     for (let i = 0; i < posAttr.count; i++) {

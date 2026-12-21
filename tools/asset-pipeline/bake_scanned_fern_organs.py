@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Bake twelve complete scanned fern fronds plus one stipe support cell."""
-
 from __future__ import annotations
 
 import argparse

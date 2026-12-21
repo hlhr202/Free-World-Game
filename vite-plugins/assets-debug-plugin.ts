@@ -233,6 +233,14 @@ export function collectAllowedRuntimeAssets(
   return entries;
 }
 
+function tryResolveModulePath(resolver: NodeJS.Require, specifier: string): string | null {
+  try {
+    return resolver.resolve(specifier);
+  } catch {
+    return null;
+  }
+}
+
 export function resolveBasisRoot(projectRoot: string): string {
   const anchors = [
     path.join(projectRoot, 'packages/engine/package.json'),
@@ -240,21 +248,21 @@ export function resolveBasisRoot(projectRoot: string): string {
   ];
   for (const anchor of anchors) {
     if (!fs.existsSync(anchor)) continue;
-    const req = createRequire(anchor);
-    try {
-      return path.dirname(req.resolve('three/examples/jsm/libs/basis/basis_transcoder.js'));
-    } catch {
-      // Fall through to package.json / main entry lookup
+    const resolver = createRequire(anchor);
+    const directTranscoder = tryResolveModulePath(
+      resolver,
+      'three/examples/jsm/libs/basis/basis_transcoder.js',
+    );
+    if (directTranscoder) {
+      return path.dirname(directTranscoder);
     }
-    try {
-      return path.join(path.dirname(req.resolve('three/package.json')), 'examples/jsm/libs/basis');
-    } catch {
-      // three's exports field does not expose ./package.json; fall back to main entry
+    const threePackageJson = tryResolveModulePath(resolver, 'three/package.json');
+    if (threePackageJson) {
+      return path.join(path.dirname(threePackageJson), 'examples/jsm/libs/basis');
     }
-    try {
-      return path.resolve(path.dirname(req.resolve('three')), '..', 'examples/jsm/libs/basis');
-    } catch {
-      // Try next anchor
+    const threeEntry = tryResolveModulePath(resolver, 'three');
+    if (threeEntry) {
+      return path.resolve(path.dirname(threeEntry), '..', 'examples/jsm/libs/basis');
     }
   }
   const engineDirect = path.join(

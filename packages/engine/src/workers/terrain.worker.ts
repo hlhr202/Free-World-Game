@@ -1,8 +1,10 @@
-import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '@free-world/shared';
-import { DEFAULT_VEGETATION_CATALOG } from '@free-world/shared';
-import type { TerrainMaterial, TerrainRecipe } from '@free-world/shared';
-import type { VegetationProfile } from '@free-world/shared';
-import { generateEcosystemPlacements } from './terrain-ecosystem';
+import {
+  DEFAULT_TERRAIN_MATERIAL_CATALOG,
+  type TerrainMaterial,
+  type TerrainRecipe,
+  type VegetationProfile,
+} from '@free-world/shared';
+import { generateEcosystemPlacements, getDefaultVegetationProfile } from './terrain-ecosystem';
 import {
   clamp01,
   generateTerrainSnapshot,
@@ -15,8 +17,8 @@ import {
 export interface TerrainWorkerRequest {
   requestId: number;
   recipe: TerrainRecipe;
-  vegetation?: VegetationProfile;
-  material?: TerrainMaterial;
+  vegetation?: VegetationProfile | undefined;
+  material?: TerrainMaterial | undefined;
 }
 
 export interface TerrainWorkerSuccess {
@@ -26,28 +28,17 @@ export interface TerrainWorkerSuccess {
   recipeHashHex: string;
   domain: TerrainDomainMeta;
   playableCore: PlayableCoreField;
-  /** Row-major (z * samplesX + x, +X East, +Z South) 513x513 heightfield in metres. */
   heights513: Float32Array;
-  /** CDLOD mip hierarchy: [513x513, 257x257, 129x129, 65x65, 33x33, 17x17]. */
   heightMips: Float32Array[];
-  /** Row-major 513x513x3 unit Y-up normals [nx, ny, nz]. */
   normals513: Float32Array;
-  /** Row-major 513x513x4 RGBA8 semantic weights [Grass, Dirt, Rock, Damp] in 0..255. */
   semantic513: Uint8Array;
-  /** Row-major 513x513x4 RGBA8 macro surface [srgbR, srgbG, srgbB, linearRoughness]. */
   macro513: Uint8Array;
-  /** Row-major 513x513x4 RGBA8 [rawGrassCov, grassEligibleCov, treeCanopyCov, gameplayMask]. */
   vegMacro513: Uint8Array;
-  /** Row-major 513x513 R8 normalized moisture [0..255]. */
   moisture513: Uint8Array;
-  /** Row-major 513x513 R8 normalized exposure [0..255]. */
   exposure513: Uint8Array;
-  /** Row-major 513x513 R8 gameplay/road carve mask [0..255]. */
   gameplayMask513: Uint8Array;
-  /** Compact tree placement table, stride 8: [x, y, z, yaw, scaleXZ, scaleY, variantIndex, seed]. */
   trees: Float32Array;
   treeCount: number;
-  /** Sparse foliage & mossy rock table, stride 8: [x, y, z, yaw, scaleXZ, scaleY, speciesIndex, variantIndex]. */
   sparseFoliage: Float32Array;
   sparseCount: number;
 }
@@ -61,9 +52,13 @@ export interface TerrainWorkerError {
 export type TerrainWorkerResponse = TerrainWorkerSuccess | TerrainWorkerError;
 
 export interface TerrainWorkerRunOptions {
-  forceSync?: boolean;
-  signal?: AbortSignal;
+  forceSync?: boolean | undefined;
+  signal?: AbortSignal | undefined;
 }
+
+const ALPINE_GRANITE_START_ELEVATION_M = 58;
+const CIRQUE_SCREE_START_ELEVATION_M = 128;
+const CIRQUE_SCREE_MIN_CONCAVITY = 0.18;
 
 const linearToSrgbByte = (v: number): number => {
   const c = clamp01(v);
@@ -116,47 +111,45 @@ function buildMacroSurface513(snap: TerrainSnapshotResult, material: TerrainMate
       const wx = originX + (extentX * x) / (samplesX - 1);
       const idx = zC + x;
       const o4 = idx * 4;
-      const h = snap.heights513[idx]!;
+      const h = snap.heights513[idx] ?? 0;
       const mean =
-        (snap.heights513[zC + Math.max(0, x - 1)]! +
-          snap.heights513[zC + Math.min(samplesX - 1, x + 1)]! +
-          snap.heights513[zP + x]! +
-          snap.heights513[zN + x]!) *
+        ((snap.heights513[zC + Math.max(0, x - 1)] ?? 0) +
+          (snap.heights513[zC + Math.min(samplesX - 1, x + 1)] ?? 0) +
+          (snap.heights513[zP + x] ?? 0) +
+          (snap.heights513[zN + x] ?? 0)) *
         0.25;
       const curv = mean - h;
       const relElev = h - mean;
-      const w0 = snap.semanticWeights513[o4]!;
-      const w1 = snap.semanticWeights513[o4 + 1]!;
-      const w2 = snap.semanticWeights513[o4 + 2]!;
-      const w3 = snap.semanticWeights513[o4 + 3]!;
-      const moist = snap.signals513[o4 + 1]!;
-      const exp = snap.signals513[o4 + 2]!;
-      const ny = Math.max(1e-4, snap.normals513[idx * 3 + 1]!);
+      const w0 = snap.semanticWeights513[o4] ?? 0;
+      const w1 = snap.semanticWeights513[o4 + 1] ?? 0;
+      const w2 = snap.semanticWeights513[o4 + 2] ?? 0;
+      const w3 = snap.semanticWeights513[o4 + 3] ?? 0;
+      const moist = snap.signals513[o4 + 1] ?? 0;
+      const exp = snap.signals513[o4 + 2] ?? 0;
+      const ny = Math.max(1e-4, snap.normals513[idx * 3 + 1] ?? 1);
       const slope = Math.sqrt(Math.max(0, 1 / (ny * ny) - 1));
-      const flow = snap.signals513[o4 + 3]!;
+      const flow = snap.signals513[o4 + 3] ?? 0;
 
       const n128 = macroNoiseBand(wx * 0.91 + wz * 0.41, wz * 0.91 - wx * 0.41, 128, 0x51ed270b);
       const n256 = macroNoiseBand(wx * 0.62 - wz * 0.78, wz * 0.62 + wx * 0.78, 256, 0x9e3779b9);
       const n512 = macroNoiseBand(wx * 0.33 + wz * 0.94, wz * 0.33 - wx * 0.94, 512, 0xc2b2ae35);
       const broad = n128 * 0.012 + n256 * 0.02 + n512 * 0.03;
       const elevTint = Math.max(-0.08, Math.min(0.12, relElev * 0.0025));
-      // Natural alpine granite/slate contrast: dark weathered faces, crisp crests & shadowed couloirs
       const n44 = macroNoiseBand(wx * 0.77 - wz * 0.64, wz * 0.77 + wx * 0.64, 44, 0x27d4eb2f);
-      const alpineFactor = clamp01((h - 58) / 135) * w2;
+      const alpineGraniteFactor = clamp01((h - ALPINE_GRANITE_START_ELEVATION_M) / 135) * w2;
       const ridgeCrest = clamp01(-curv / 1.8) * w2;
       const gullyAo = clamp01(curv / 1.7 + Math.log1p(Math.max(0, flow)) * 0.2) * w2;
-      // Pale scree/frost collects only inside concave high-altitude cirque pockets (curv > 0.25), never blanketing whole cones
-      const cirqueScree =
-        clamp01((h - 128) / 55) *
-        clamp01((curv - 0.18) / 1.2) *
+      const cirquePocketScree =
+        clamp01((h - CIRQUE_SCREE_START_ELEVATION_M) / 55) *
+        clamp01((curv - CIRQUE_SCREE_MIN_CONCAVITY) / 1.2) *
         clamp01(1 - (slope - 0.55) / 0.45) *
         w2;
       const rockLift =
-        -alpineFactor * 0.045 +
+        -alpineGraniteFactor * 0.045 +
         n44 * 0.028 * w2 +
         ridgeCrest * 0.075 -
         gullyAo * 0.125 +
-        cirqueScree * 0.22;
+        cirquePocketScree * 0.22;
 
       const mr =
         pal[0][0] * w0 +
@@ -176,7 +169,7 @@ function buildMacroSurface513(snap: TerrainSnapshotResult, material: TerrainMate
         moist * 0.032 -
         exp * 0.016 +
         rockLift * 0.98 +
-        cirqueScree * 0.02;
+        cirquePocketScree * 0.02;
       const mb =
         pal[0][2] * w0 +
         pal[1][2] * w1 +
@@ -186,8 +179,8 @@ function buildMacroSurface513(snap: TerrainSnapshotResult, material: TerrainMate
         Math.min(1, flow) * 0.016 -
         moist * 0.008 +
         rockLift * 1.08 +
-        alpineFactor * 0.022 +
-        cirqueScree * 0.045;
+        alpineGraniteFactor * 0.022 +
+        cirquePocketScree * 0.045;
       const rough =
         rgh[0] * w0 +
         rgh[1] * w1 +
@@ -209,8 +202,8 @@ function buildMacroSurface513(snap: TerrainSnapshotResult, material: TerrainMate
 
 export function buildTerrainWorkerPayload(req: TerrainWorkerRequest): TerrainWorkerSuccess {
   const t0 = performance.now();
-  const material = req.material ?? DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default!;
-  const vegetation = req.vegetation ?? DEFAULT_VEGETATION_CATALOG.profiles.default!;
+  const material = req.material ?? DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default;
+  const vegetation = req.vegetation ?? getDefaultVegetationProfile();
   const snap = generateTerrainSnapshot(req.recipe, vegetation);
   const eco = generateEcosystemPlacements(req.recipe, snap, vegetation);
   const macro513 = buildMacroSurface513(snap, material);
@@ -219,9 +212,9 @@ export function buildTerrainWorkerPayload(req: TerrainWorkerRequest): TerrainWor
   const exposure513 = new Uint8Array(n);
   const gameplayMask513 = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    gameplayMask513[i] = Math.round(clamp01(snap.signals513[i * 4]!) * 255);
-    moisture513[i] = Math.round(clamp01(snap.signals513[i * 4 + 1]!) * 255);
-    exposure513[i] = Math.round(clamp01(snap.signals513[i * 4 + 2]!) * 255);
+    gameplayMask513[i] = Math.round(clamp01(snap.signals513[i * 4] ?? 0) * 255);
+    moisture513[i] = Math.round(clamp01(snap.signals513[i * 4 + 1] ?? 0) * 255);
+    exposure513[i] = Math.round(clamp01(snap.signals513[i * 4 + 2] ?? 0) * 255);
   }
   const buildTimeMs = performance.now() - t0;
 
@@ -255,7 +248,7 @@ export function collectTerrainTransferables(res: TerrainWorkerSuccess): Transfer
   };
   add(res.playableCore.heights);
   add(res.heights513);
-  for (let i = 0; i < res.heightMips.length; i++) add(res.heightMips[i]!);
+  for (const mip of res.heightMips) add(mip);
   add(res.normals513);
   add(res.semantic513);
   add(res.macro513);
@@ -283,20 +276,20 @@ export class TerrainWorkerClient {
     if (this.disposed) throw new Error('TerrainWorkerClient has been disposed');
     if (this.worker) return this.worker;
     const worker = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (event: MessageEvent<TerrainWorkerResponse>) => {
+    worker.addEventListener('message', (event: MessageEvent<TerrainWorkerResponse>) => {
       const msg = event.data;
       const job = this.pending.get(msg.requestId);
       if (!job) return;
       this.pending.delete(msg.requestId);
       if (msg.ok) job.resolve(msg);
       else job.reject(new Error(msg.error));
-    };
-    worker.onerror = (err) => {
+    });
+    worker.addEventListener('error', (err) => {
       const error =
         err instanceof ErrorEvent ? new Error(err.message) : new Error('Terrain worker error');
       for (const job of this.pending.values()) job.reject(error);
       this.pending.clear();
-    };
+    });
     this.worker = worker;
     return worker;
   }
@@ -327,16 +320,16 @@ export class TerrainWorkerClient {
       };
       options?.signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(requestId, {
-        resolve: (val) => {
+        resolve: (result) => {
           options?.signal?.removeEventListener('abort', onAbort);
-          resolve(val);
+          resolve(result);
         },
         reject: (err) => {
           options?.signal?.removeEventListener('abort', onAbort);
           reject(err);
         },
       });
-      worker.postMessage(req);
+      worker.postMessage(req, []);
     });
   }
 
@@ -372,30 +365,31 @@ export async function runTerrainWorker(
   }
 }
 
-declare const WorkerGlobalScope: undefined | (new () => unknown);
+function isDedicatedWorkerGlobalScope(
+  candidate: typeof globalThis,
+): candidate is typeof globalThis & DedicatedWorkerGlobalScope {
+  return (
+    typeof DedicatedWorkerGlobalScope !== 'undefined' &&
+    candidate instanceof DedicatedWorkerGlobalScope
+  );
+}
 
-const isWorkerScope =
-  typeof WorkerGlobalScope !== 'undefined' &&
-  typeof self !== 'undefined' &&
-  self instanceof WorkerGlobalScope;
-
-if (isWorkerScope) {
-  const scope = self as unknown as {
-    onmessage: ((event: MessageEvent<TerrainWorkerRequest>) => void) | null;
-    postMessage: (message: TerrainWorkerResponse, transfer?: Transferable[]) => void;
-  };
-  scope.onmessage = (event: MessageEvent<TerrainWorkerRequest>) => {
+if (isDedicatedWorkerGlobalScope(globalThis)) {
+  globalThis.addEventListener('message', (event: MessageEvent<TerrainWorkerRequest>) => {
     const req = event.data;
     try {
       const payload = buildTerrainWorkerPayload(req);
       const transferables = collectTerrainTransferables(payload);
-      scope.postMessage(payload, transferables);
+      globalThis.postMessage(payload, transferables);
     } catch (err) {
-      scope.postMessage({
-        requestId: req?.requestId ?? 0,
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      globalThis.postMessage(
+        {
+          requestId: req?.requestId ?? 0,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        [],
+      );
     }
-  };
+  });
 }

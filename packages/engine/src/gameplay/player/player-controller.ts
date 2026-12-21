@@ -7,7 +7,7 @@ import {
   MeshStandardNodeMaterial,
   Vector3,
 } from 'three/webgpu';
-import type { AssetRegistry } from '../../core/asset-registry';
+import type { GltfAssetLoader } from '../../core/asset-registry';
 import type { InputManager } from '../../core/input';
 import {
   CombatActionTrait,
@@ -68,21 +68,23 @@ export interface PlayerUpdateParams {
   input: InputManager;
   cameraYaw: number;
   cameraPitch: number;
-  aimCameraPos?: Vec3Like;
+  aimCameraPos?: Vec3Like | undefined;
   targets: readonly CombatTarget[];
-  fallbackGroundY?: number;
-  onMeleeHit?: (event: PlayerMeleeHitTargetEvent) => void;
-  onProjectileEnemyHit?: (event: ProjectileEnemyHitEvent) => void;
-  onProjectileWorldImpact?: (event: ProjectileWorldImpactEvent) => void;
+  fallbackGroundY?: number | undefined;
+  onMeleeHit?: ((event: PlayerMeleeHitTargetEvent) => void) | undefined;
+  onProjectileEnemyHit?: ((event: ProjectileEnemyHitEvent) => void) | undefined;
+  onProjectileWorldImpact?: ((event: ProjectileWorldImpactEvent) => void) | undefined;
 }
 
 export interface PlayerControllerOptions {
-  profile?: GameplayProfile;
-  physics?: PhysicsQueryAdapter | null;
+  profile?: GameplayProfile | undefined;
+  physics?: PhysicsQueryAdapter | null | undefined;
   characterHandle?: unknown;
-  spawnPosition?: Vec3Like;
-  capsuleCenterOffsetY?: number;
+  spawnPosition?: Vec3Like | undefined;
+  capsuleCenterOffsetY?: number | undefined;
 }
+
+const KAYKIT_GLTF_FORWARD_TO_GAMEPLAY_YAW_RAD = Math.PI;
 
 function shortestAngleDiff(from: number, to: number): number {
   let diff = (to - from) % (Math.PI * 2);
@@ -112,7 +114,7 @@ export class PlayerController implements ActorContactProvider {
   private disposed = false;
 
   constructor(options: PlayerControllerOptions = {}) {
-    this.profile = options.profile ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default!;
+    this.profile = options.profile ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default;
     this.physics = options.physics ?? null;
     this.characterHandle = options.characterHandle ?? null;
     this.capsuleCenterOffsetY = options.capsuleCenterOffsetY ?? 1.0;
@@ -154,7 +156,7 @@ export class PlayerController implements ActorContactProvider {
     this.syncEcsTraits();
   }
 
-  async loadRig(assets: AssetRegistry): Promise<void> {
+  async loadRig(assets: GltfAssetLoader): Promise<void> {
     const { rig, weaponBank } = await KayKitRig.loadPlayerRig(assets);
     if (this.disposed) {
       rig.dispose();
@@ -173,8 +175,7 @@ export class PlayerController implements ActorContactProvider {
       this.rig.dispose();
     }
     this.rig = rig;
-    // KayKit characters face +Z in glTF while gameplay forward is -Z.
-    rig.root.rotation.y = Math.PI;
+    rig.root.rotation.y = KAYKIT_GLTF_FORWARD_TO_GAMEPLAY_YAW_RAD;
     this.group.add(rig.root);
     this.fallbackMesh.visible = false;
     rig.equipWeapon(this.weapons.getActiveArchetype());

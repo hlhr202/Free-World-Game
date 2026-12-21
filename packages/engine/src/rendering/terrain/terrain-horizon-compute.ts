@@ -92,14 +92,14 @@ export function synthesizeMacroRgba8(
       (semanticRgba[o + 3] ?? 0) / 255,
     ];
     const inv = 1 / Math.max(wg + wd + wr + ww, 1e-4);
-    for (let c = 0; c < 3; c++) {
+    for (const channel of [0, 1, 2] as const) {
       const lin =
-        (wg * g0.colorLinear[c]! +
-          wd * d0.colorLinear[c]! +
-          wr * r0.colorLinear[c]! +
-          ww * m0.colorLinear[c]!) *
+        (wg * g0.colorLinear[channel] +
+          wd * d0.colorLinear[channel] +
+          wr * r0.colorLinear[channel] +
+          ww * m0.colorLinear[channel]) *
         inv;
-      out[o + c] = linearToSrgbByte(lin);
+      out[o + channel] = linearToSrgbByte(lin);
     }
     const rough =
       (wg * g0.roughness + wd * d0.roughness + wr * r0.roughness + ww * m0.roughness) * inv;
@@ -110,13 +110,9 @@ export function synthesizeMacroRgba8(
 
 export const HORIZON_SHADOW_MAP_SIZE = 512;
 const WORKGROUP_XY = 8;
+const HORIZON_RAYMARCH_STEP_COUNT = 112;
+const SUN_REBAKE_MIN_DIRECTION_DELTA_SQ = 1.6e-7;
 
-/**
- * Lazily bakes a 512x512 RGBA16Float horizon-shadow altitude map `(maxShadowRayY, halfPenumbraM, groundH, valid)`
- * on the GPU ONLY when `sunDirection` changes by > ~0.025 deg or the heightfield updates.
- * Eliminates 176 per-pixel heightfield `textureLoad` calls across all lit materials on 99.9% of frames
- * while raising mountain ridge raymarch resolution from 44 steps to 112 fine steps (14m..1,580m).
- */
 export class TerrainHorizonShadowCompute {
   readonly storageTexture: StorageTexture;
 
@@ -178,28 +174,30 @@ export class TerrainHorizonShadowCompute {
           const bestHalfPen = float(0.8).toVar();
           const stepF = float(0.0).toVar();
 
-          // 112 dense steps (14m..1,580m, ~14m spacing) capture every sharp alpine ridge crest accurately
-          Loop({ start: int(0), end: int(112), type: 'int', condition: '<' }, () => {
-            const distM = float(14.0).add(stepF.mul(10.8)).add(stepF.mul(stepF).mul(0.028));
-            const sampleXZ = baseXZ.add(dirXZ.mul(distM));
-            const outOfDomain = sampleXZ.x
-              .lessThan(domMin.x)
-              .or(sampleXZ.x.greaterThan(domMax.x))
-              .or(sampleXZ.y.lessThan(domMin.y))
-              .or(sampleXZ.y.greaterThan(domMax.y));
-            const minNeededH = groundH.add(distM.mul(sunSlope));
-            If(outOfDomain.or(minNeededH.greaterThan(295.0)), () => {
-              Break();
-            });
-            const hSample = sampleBilinearH(sampleXZ);
-            const selfClearance = float(0.45).add(float(20.0).div(distM.add(10.0)));
-            const candShadowY = hSample.sub(distM.mul(sunSlope)).sub(selfClearance);
-            If(candShadowY.greaterThan(bestShadowY), () => {
-              bestShadowY.assign(candShadowY);
-              bestHalfPen.assign(float(0.68).add(distM.mul(0.008)));
-            });
-            stepF.addAssign(1.0);
-          });
+          Loop(
+            { start: int(0), end: int(HORIZON_RAYMARCH_STEP_COUNT), type: 'int', condition: '<' },
+            () => {
+              const distM = float(14.0).add(stepF.mul(10.8)).add(stepF.mul(stepF).mul(0.028));
+              const sampleXZ = baseXZ.add(dirXZ.mul(distM));
+              const outOfDomain = sampleXZ.x
+                .lessThan(domMin.x)
+                .or(sampleXZ.x.greaterThan(domMax.x))
+                .or(sampleXZ.y.lessThan(domMin.y))
+                .or(sampleXZ.y.greaterThan(domMax.y));
+              const minNeededH = groundH.add(distM.mul(sunSlope));
+              If(outOfDomain.or(minNeededH.greaterThan(295.0)), () => {
+                Break();
+              });
+              const hSample = sampleBilinearH(sampleXZ);
+              const selfClearance = float(0.45).add(float(20.0).div(distM.add(10.0)));
+              const candShadowY = hSample.sub(distM.mul(sunSlope)).sub(selfClearance);
+              If(candShadowY.greaterThan(bestShadowY), () => {
+                bestShadowY.assign(candShadowY);
+                bestHalfPen.assign(float(0.68).add(distM.mul(0.008)));
+              });
+              stepF.addAssign(1.0);
+            },
+          );
 
           textureStore(
             storageTexture(this.storageTexture),
@@ -229,8 +227,7 @@ export class TerrainHorizonShadowCompute {
   update(renderer: WebGPURenderer, sunDirection: Vector3, sunHorizonVisibility: number): boolean {
     if (this.disposed || !this.hasHeightfield || sunHorizonVisibility <= 0.001) return false;
     const deltaSq = this.lastBakedSunDir.distanceToSquared(sunDirection);
-    // Re-bake only when terrain changes or sun moves by > ~0.023 degrees (0 dispatches on normal frames)
-    if (!this.terrainDirty && deltaSq < 1.6e-7) return false;
+    if (!this.terrainDirty && deltaSq < SUN_REBAKE_MIN_DIRECTION_DELTA_SQ) return false;
     this.uSunDir.value.copy(sunDirection);
     this.lastBakedSunDir.copy(sunDirection);
     this.terrainDirty = false;

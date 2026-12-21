@@ -52,16 +52,16 @@ export interface HierarchyTreeCtx {
   renaming: RenamingState | null;
   setRenaming: (next: RenamingState | null) => void;
   commitRename: () => void;
-  dropGroupId: string | '__root__' | null;
-  setDropGroupId: (id: string | '__root__' | null) => void;
+  dropGroupId: string | null;
+  setDropGroupId: (id: string | null) => void;
   hasFilter: boolean;
   onInstanceClick: (e: MouseEvent, inst: LevelInstance) => void;
   onNodeDrop: (e: DragEvent, targetParentId: string | null) => void;
   onSelect: (selection: StudioSelection, targetTab?: StudioInspectorTab) => void;
   onFocusSelection: (override?: StudioSelection) => void;
   onSnapInstancesToGround: (instanceIds: string[]) => void;
-  sampleTerrainHeight?: (x: number, z: number) => number;
-  onLog?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
+  sampleTerrainHeight?: ((x: number, z: number) => number) | undefined;
+  onLog?: ((message: string, level?: 'info' | 'success' | 'warning' | 'error') => void) | undefined;
 }
 
 export function HierarchyInstanceRow({
@@ -95,8 +95,9 @@ export function HierarchyInstanceRow({
       }}
       onDuplicate={() => {
         const cloned = duplicateInstances(store, actionIds);
-        if (cloned.length > 0) {
-          ctx.onSelect({ kind: 'instances', ids: cloned, primaryId: cloned[0]! }, 'node');
+        const firstClonedId = cloned[0];
+        if (firstClonedId !== undefined) {
+          ctx.onSelect({ kind: 'instances', ids: cloned, primaryId: firstClonedId }, 'node');
           ctx.onLog?.(`已复制 ${cloned.length} 个场景节点`, 'success');
         }
       }}

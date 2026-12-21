@@ -13,30 +13,86 @@ export interface HudRect {
   bottom: number;
 }
 
-export interface HudLayoutNodes {
-  root: HTMLElement;
-  vitalsBox: HTMLElement;
-  ammoBox: HTMLElement;
-  objectiveBanner: HTMLElement;
-  toastEl: HTMLElement;
-  chargeWrap: HTMLElement;
-  bottomCenterStack: HTMLElement;
-  resetButton: HTMLElement;
+export type HudTagName = 'div' | 'button' | 'span' | 'kbd';
+
+export interface HudClassListLike {
+  add(...tokens: string[]): void;
+  remove(...tokens: string[]): void;
+  toggle(token: string, force?: boolean): boolean;
+  contains(token: string): boolean;
 }
 
-export function hudEl<K extends 'div' | 'button' | 'span' | 'kbd'>(
+export interface HudStyleLike {
+  display: string;
+  width: string;
+  left: string;
+  top: string;
+  opacity: string;
+}
+
+export interface HudBaseElement {
+  className: string;
+  textContent: string | null;
+  readonly dataset: Record<string, string | undefined>;
+  readonly style: HudStyleLike;
+  readonly classList: HudClassListLike;
+  readonly clientWidth: number;
+  readonly clientHeight: number;
+  remove(): void;
+}
+
+export interface HudElementLike<TSelf = unknown> extends HudBaseElement {
+  readonly parentElement: TSelf | null;
+  append(...nodes: TSelf[]): void;
+  addEventListener(type: 'click', listener: () => void): void;
+  removeEventListener(type: 'click', listener: () => void): void;
+}
+
+export type HudCreateElementFn<TElement = HTMLElement> = (tag: HudTagName) => TElement;
+
+export interface HudLayoutNodes<TElement extends HudElementLike<TElement> = HTMLElement> {
+  root: TElement;
+  vitalsBox: TElement;
+  ammoBox: TElement;
+  objectiveBanner: TElement;
+  toastEl: TElement;
+  chargeWrap: TElement;
+  bottomCenterStack: TElement;
+  resetButton: TElement;
+}
+
+export function createDomHudElement<TElement extends HudElementLike<TElement>>(
+  tag: HudTagName,
+): TElement {
+  const domNode: HudBaseElement = document.createElement(tag);
+  return domNode as TElement;
+}
+
+export function hudEl<K extends HudTagName>(
   tag: K,
   className: string,
   text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
+): HTMLElementTagNameMap[K];
+export function hudEl<TElement extends HudElementLike<TElement>>(
+  tag: HudTagName,
+  className: string,
+  text: string | undefined,
+  createElement: HudCreateElementFn<TElement>,
+): TElement;
+export function hudEl<TElement extends HudElementLike<TElement>>(
+  tag: HudTagName,
+  className: string,
+  text?: string,
+  createElement?: HudCreateElementFn<TElement>,
+): TElement | HTMLElement {
+  const node = createElement ? createElement(tag) : document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
-export function setHudVisible(
-  node: HTMLElement,
+export function setHudVisible<TElement extends HudElementLike<TElement>>(
+  node: TElement,
   visible: boolean,
   displayMode: 'block' | 'flex',
 ): void {
@@ -44,18 +100,26 @@ export function setHudVisible(
   node.classList.toggle(displayMode, visible);
 }
 
-export function createHudBarRow(
+export function createHudBarRow<TElement extends HudElementLike<TElement> = HTMLElement>(
   title: string,
   fillClass: string,
-): { container: HTMLDivElement; fill: HTMLDivElement; valueText: HTMLSpanElement } {
-  const container = hudEl('div', 'flex flex-col gap-1');
-  const top = hudEl('div', 'flex items-center justify-between text-xs');
-  const valueText = hudEl('span', 'font-mono text-[11.5px] text-foreground tabular-nums');
-  top.append(hudEl('span', 'font-semibold text-muted-foreground', title), valueText);
-  const track = hudEl('div', `${shadcnSurface.progressTrack} h-2`);
+  createElement: HudCreateElementFn<TElement> = createDomHudElement<TElement>,
+): { container: TElement; fill: TElement; valueText: TElement } {
+  const container = hudEl('div', 'flex flex-col gap-1', undefined, createElement);
+  const top = hudEl('div', 'flex items-center justify-between text-xs', undefined, createElement);
+  const valueText = hudEl(
+    'span',
+    'font-mono text-[11.5px] text-foreground tabular-nums',
+    undefined,
+    createElement,
+  );
+  top.append(hudEl('span', 'font-semibold text-muted-foreground', title, createElement), valueText);
+  const track = hudEl('div', `${shadcnSurface.progressTrack} h-2`, undefined, createElement);
   const fill = hudEl(
     'div',
     `h-full w-full rounded-full ${fillClass} transition-[width] duration-75`,
+    undefined,
+    createElement,
   );
   track.append(fill);
   container.append(top, track);
@@ -142,8 +206,8 @@ const WIDGET_KEYS: readonly ResponsiveWidgetKey[] = [
   'chargeWrap',
 ];
 
-export function applyHudLayoutMode(
-  nodes: HudLayoutNodes,
+export function applyHudLayoutMode<TElement extends HudElementLike<TElement>>(
+  nodes: HudLayoutNodes<TElement>,
   prevMode: HudLayoutMode,
   nextMode: HudLayoutMode,
 ): void {
@@ -155,7 +219,7 @@ export function applyHudLayoutMode(
   const isTouch = nextMode === 'touch';
   nodes.bottomCenterStack.classList.toggle('hidden', isTouch);
   nodes.resetButton.textContent = isTouch ? '重新开始' : '重新开始 (F8)';
-  nodes.root.dataset.hudLayout = nextMode;
+  nodes.root.dataset['hudLayout'] = nextMode;
 }
 
 export function estimateDesktopHudRects(

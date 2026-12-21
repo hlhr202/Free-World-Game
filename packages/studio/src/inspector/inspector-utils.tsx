@@ -94,7 +94,7 @@ export function buildCatalogOptions(
     case 'prefabs': {
       const cat = state.getEffectiveState('prefabs');
       return Object.values(cat.prefabs)
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .toSorted((a, b) => a.id.localeCompare(b.id))
         .map((p) => ({
           value: p.id,
           label: p.displayName || p.id,
@@ -180,23 +180,27 @@ export function buildCatalogOptions(
         description: k,
       }));
     }
+    default: {
+      const exhaustiveCheck: never = kind;
+      return exhaustiveCheck;
+    }
   }
 }
 
 export interface SliderScrubberFieldProps {
   label: string;
-  description?: string;
+  description?: string | undefined;
   value: number;
   min: number;
   max: number;
   step: number;
-  unit?: string;
-  precision?: number;
-  disabled?: boolean;
-  isTemporary?: boolean;
+  unit?: string | undefined;
+  precision?: number | undefined;
+  disabled?: boolean | undefined;
+  isTemporary?: boolean | undefined;
   onChange: (next: number) => void;
-  onTransactionStart?: () => void;
-  onTransactionEnd?: () => void;
+  onTransactionStart?: (() => void) | undefined;
+  onTransactionEnd?: (() => void) | undefined;
 }
 
 export function SliderScrubberField({
@@ -272,11 +276,11 @@ export function SwitchRow({
   trailing,
 }: {
   label: string;
-  description?: string;
+  description?: string | undefined;
   checked: boolean;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
   onCheckedChange: (checked: boolean) => void;
-  trailing?: ReactNode;
+  trailing?: ReactNode | undefined;
 }) {
   return (
     <div className="flex items-center justify-between gap-2 py-0.5">

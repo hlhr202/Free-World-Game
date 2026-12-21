@@ -7,7 +7,7 @@ import {
   NodeMaterial,
   RepeatWrapping,
   RGBAFormat,
-  Texture,
+  type Texture,
   UnsignedByteType,
   Vector4,
   type Node,
@@ -132,6 +132,21 @@ export function createCloudRaymarchUniforms() {
 
 export type CloudRaymarchUniforms = ReturnType<typeof createCloudRaymarchUniforms>;
 
+export function unwrapCloudSampleableTextureNode(input: Node): TextureNode {
+  if ('isTextureNode' in input && input.isTextureNode === true) {
+    return input as Node & TextureNode;
+  }
+  if (
+    'node' in input &&
+    input.node &&
+    typeof input.node === 'object' &&
+    'isTextureNode' in input.node
+  ) {
+    return input.node as Node & TextureNode;
+  }
+  throw new Error('Expected a TextureNode or swizzled TextureNode channel.');
+}
+
 export function evalCloudSelfShadowTSL(
   u: CloudRaymarchUniforms,
   tex: CloudTextures,
@@ -145,8 +160,7 @@ export function evalCloudSelfShadowTSL(
   const optD = float(0.0).toVar();
   const invW = u.invScalesDetail.x;
   const invS = u.invScalesDetail.y;
-  for (let c = 0; c < CLOUD_SHADOW_CONE_OFFSETS.length; c++) {
-    const [ox, oy] = CLOUD_SHADOW_CONE_OFFSETS[c]!;
+  for (const [c, [ox, oy]] of CLOUD_SHADOW_CONE_OFFSETS.entries()) {
     If(float(c).lessThan(u.windShearContrastSteps.w), () => {
       const cDir = sunDir.mul(0.9984909).add(sunTan.mul(ox).add(sunBitan.mul(oy)).mul(0.054917));
       const sRel = pos.add(cDir.mul((c + 0.5) * 750.0)).sub(u.planetOriginRadius.xyz);
@@ -182,16 +196,17 @@ export function buildCloudTemporalMaterial(
   u: CloudRaymarchUniforms,
   raymarchTarget: RenderTarget,
   historyTarget: RenderTarget,
-  velocityNode: Node<'vec2'> | null,
+  velocityNode: TextureNode | Node<'vec2'> | null,
 ): NodeMaterial {
   const mat = new NodeMaterial();
   mat.name = 'CloudTemporalResolve';
   const colorOut = property('vec4');
   const metaOut = property('vec4');
-  const curColorTex = texture<'vec4'>(raymarchTarget.textures[0]!);
-  const curMetaTex = texture<'vec4'>(raymarchTarget.textures[1]!);
-  const histColorTex = texture<'vec4'>(historyTarget.textures[0]!);
-  const histMetaTex = texture<'vec4'>(historyTarget.textures[1]!);
+  const curColorTex = texture<'vec4'>(raymarchTarget.textures[0]);
+  const curMetaTex = texture<'vec4'>(raymarchTarget.textures[1]);
+  const histColorTex = texture<'vec4'>(historyTarget.textures[0]);
+  const histMetaTex = texture<'vec4'>(historyTarget.textures[1]);
+  const velocityTex = velocityNode ? unwrapCloudSampleableTextureNode(velocityNode) : null;
 
   const temporalFn = Fn(() => {
     const uvNode = uv();
@@ -271,12 +286,8 @@ export function buildCloudTemporalMaterial(
         If(prevClip.w.greaterThan(0.0001), () => {
           const ndc = prevClip.xy.div(prevClip.w);
           const clipUV = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
-          const velFallback = velocityNode
-            ? uvNode.sub(
-                (velocityNode as unknown as TextureNode<'vec2'>)
-                  .sample(uvNode)
-                  .xy.mul(vec2(0.5, -0.5)),
-              )
+          const velFallback = velocityTex
+            ? uvNode.sub(velocityTex.sample(uvNode).xy.mul(vec2(0.5, -0.5)))
             : clipUV;
           const histUV = select(hasValidDepth, clipUV, velFallback);
           If(histUV.greaterThanEqual(0.0).all().and(histUV.lessThanEqual(1.0).all()), () => {
@@ -381,11 +392,11 @@ export class CloudTextures {
   readonly curlFallback: DataTexture;
   readonly blueFallback: DataTexture;
 
-  readonly shapeNode: TextureNode<'vec4'>;
-  readonly detailNode: TextureNode<'vec4'>;
-  readonly weatherNode: TextureNode<'vec4'>;
-  readonly curlNode: TextureNode<'vec4'>;
-  readonly blueNoiseNode: TextureNode<'vec4'>;
+  readonly shapeNode: TextureNode;
+  readonly detailNode: TextureNode;
+  readonly weatherNode: TextureNode;
+  readonly curlNode: TextureNode;
+  readonly blueNoiseNode: TextureNode;
 
   private loaded: CloudTextureSet | null = null;
   private loadPromise: Promise<CloudTextureSet> | null = null;
@@ -398,8 +409,8 @@ export class CloudTextures {
     this.curlFallback = makeFallback2D(128, 128, 0, 255);
     this.blueFallback = makeFallback2D(128, 128, 128, 255);
 
-    this.shapeNode = texture3D(this.shapeFallback) as unknown as TextureNode<'vec4'>;
-    this.detailNode = texture3D(this.detailFallback) as unknown as TextureNode<'vec4'>;
+    this.shapeNode = texture3D(this.shapeFallback);
+    this.detailNode = texture3D(this.detailFallback);
     this.weatherNode = texture<'vec4'>(this.weatherFallback);
     this.curlNode = texture<'vec4'>(this.curlFallback);
     this.blueNoiseNode = texture<'vec4'>(this.blueFallback);

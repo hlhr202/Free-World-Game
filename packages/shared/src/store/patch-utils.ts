@@ -1,61 +1,74 @@
-export const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
+export const isPlainRecord = (candidate: unknown): candidate is Record<string, unknown> =>
+  typeof candidate === 'object' && candidate !== null && !Array.isArray(candidate);
+
+export const isUnknownArray = (candidate: unknown): candidate is unknown[] =>
+  Array.isArray(candidate);
 
 export function deepMerge<T>(base: T, override: unknown): T {
   if (override === undefined) return base;
-  if (!isObj(base) || !isObj(override)) return override as T;
-  const out: Record<string, unknown> = { ...base };
-  for (const k of Object.keys(override)) {
-    if (override[k] !== undefined) out[k] = k in out ? deepMerge(out[k], override[k]) : override[k];
+  if (!isPlainRecord(base) || !isPlainRecord(override)) return override as T;
+  const merged: Record<string, unknown> = { ...base };
+  for (const key of Object.keys(override)) {
+    if (override[key] !== undefined) {
+      merged[key] = key in merged ? deepMerge(merged[key], override[key]) : override[key];
+    }
   }
-  return out as T;
+  return merged as T;
 }
 
-export function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (Array.isArray(a))
-    return Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
-  if (!isObj(a) || !isObj(b)) return false;
-  const keys = Object.keys(a);
+export function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== typeof right || left === null || right === null) return false;
+  if (isUnknownArray(left)) {
+    return (
+      isUnknownArray(right) &&
+      left.length === right.length &&
+      left.every((entry, index) => deepEqual(entry, right[index]))
+    );
+  }
+  if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
+  const leftKeys = Object.keys(left);
   return (
-    keys.length === Object.keys(b).length &&
-    keys.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]))
+    leftKeys.length === Object.keys(right).length &&
+    leftKeys.every((key) => Object.hasOwn(right, key) && deepEqual(left[key], right[key]))
   );
 }
 
-export function clonePlain<T>(val: T): T {
-  if (Array.isArray(val)) return val.map((item) => clonePlain(item)) as unknown as T;
-  if (isObj(val)) {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(val)) out[k] = clonePlain(val[k]);
-    return out as T;
+export function clonePlainValue(source: unknown): unknown {
+  if (isUnknownArray(source)) {
+    return source.map((element) => clonePlainValue(element));
   }
-  return val;
+  if (isPlainRecord(source)) {
+    const clonedRecord: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      clonedRecord[key] = clonePlainValue(source[key]);
+    }
+    return clonedRecord;
+  }
+  return source;
 }
 
-/**
- * Mutates an Immer draft in-place so its structure equals `target`, generating
- * minimal surgical Immer patches across arrays and nested plain objects.
- */
 export function applyDiffToDraft(draft: unknown, target: unknown): void {
   if (Object.is(draft, target) || deepEqual(draft, target)) return;
 
-  if (Array.isArray(draft) && Array.isArray(target)) {
-    const minLen = Math.min(draft.length, target.length);
-    for (let i = 0; i < minLen; i += 1) {
-      const dv = draft[i];
-      const tv = target[i];
-      if (deepEqual(dv, tv)) continue;
-      if ((isObj(dv) && isObj(tv)) || (Array.isArray(dv) && Array.isArray(tv))) {
-        applyDiffToDraft(dv, tv);
+  if (isUnknownArray(draft) && isUnknownArray(target)) {
+    const minLength = Math.min(draft.length, target.length);
+    for (let index = 0; index < minLength; index += 1) {
+      const draftElement = draft[index];
+      const targetElement = target[index];
+      if (deepEqual(draftElement, targetElement)) continue;
+      if (
+        (isPlainRecord(draftElement) && isPlainRecord(targetElement)) ||
+        (isUnknownArray(draftElement) && isUnknownArray(targetElement))
+      ) {
+        applyDiffToDraft(draftElement, targetElement);
       } else {
-        draft[i] = clonePlain(tv);
+        draft[index] = clonePlainValue(targetElement);
       }
     }
     if (target.length > draft.length) {
-      for (let i = draft.length; i < target.length; i += 1) {
-        draft.push(clonePlain(target[i]));
+      for (let index = draft.length; index < target.length; index += 1) {
+        draft.push(clonePlainValue(target[index]));
       }
     } else if (target.length < draft.length) {
       draft.splice(target.length, draft.length - target.length);
@@ -63,38 +76,41 @@ export function applyDiffToDraft(draft: unknown, target: unknown): void {
     return;
   }
 
-  if (isObj(draft) && isObj(target)) {
-    for (const k of Object.keys(draft)) {
-      if (!Object.hasOwn(target, k)) delete draft[k];
+  if (isPlainRecord(draft) && isPlainRecord(target)) {
+    for (const key of Object.keys(draft)) {
+      if (!Object.hasOwn(target, key)) delete draft[key];
     }
-    for (const k of Object.keys(target)) {
-      const tv = target[k];
-      if (!Object.hasOwn(draft, k)) {
-        draft[k] = clonePlain(tv);
+    for (const key of Object.keys(target)) {
+      const targetField = target[key];
+      if (!Object.hasOwn(draft, key)) {
+        draft[key] = clonePlainValue(targetField);
         continue;
       }
-      const dv = draft[k];
-      if (deepEqual(dv, tv)) continue;
-      if ((isObj(dv) && isObj(tv)) || (Array.isArray(dv) && Array.isArray(tv))) {
-        applyDiffToDraft(dv, tv);
+      const draftField = draft[key];
+      if (deepEqual(draftField, targetField)) continue;
+      if (
+        (isPlainRecord(draftField) && isPlainRecord(targetField)) ||
+        (isUnknownArray(draftField) && isUnknownArray(targetField))
+      ) {
+        applyDiffToDraft(draftField, targetField);
       } else {
-        draft[k] = clonePlain(tv);
+        draft[key] = clonePlainValue(targetField);
       }
     }
   }
 }
 
-export function hasPath(root: unknown, path: readonly (string | number)[]): boolean {
-  let cur: unknown = root;
-  for (const seg of path) {
-    if (Array.isArray(cur)) {
-      const idx = typeof seg === 'number' ? seg : Number(seg);
-      if (!Number.isInteger(idx) || idx < 0 || idx >= cur.length) return false;
-      cur = cur[idx];
-    } else if (isObj(cur)) {
-      const key = String(seg);
-      if (!Object.hasOwn(cur, key)) return false;
-      cur = cur[key];
+export function hasPath(root: unknown, pathSegments: readonly (string | number)[]): boolean {
+  let cursor: unknown = root;
+  for (const segment of pathSegments) {
+    if (isUnknownArray(cursor)) {
+      const index = typeof segment === 'number' ? segment : Number(segment);
+      if (!Number.isInteger(index) || index < 0 || index >= cursor.length) return false;
+      cursor = cursor[index];
+    } else if (isPlainRecord(cursor)) {
+      const key = String(segment);
+      if (!Object.hasOwn(cursor, key)) return false;
+      cursor = cursor[key];
     } else {
       return false;
     }
@@ -102,94 +118,98 @@ export function hasPath(root: unknown, path: readonly (string | number)[]): bool
   return true;
 }
 
-export function getAtPath(root: unknown, path: readonly (string | number)[]): unknown {
-  let cur: unknown = root;
-  for (const seg of path) {
-    if (Array.isArray(cur)) {
-      cur = cur[typeof seg === 'number' ? seg : Number(seg)];
-    } else if (isObj(cur)) {
-      cur = cur[String(seg)];
+export function getAtPath(root: unknown, pathSegments: readonly (string | number)[]): unknown {
+  let cursor: unknown = root;
+  for (const segment of pathSegments) {
+    if (isUnknownArray(cursor)) {
+      cursor = cursor[typeof segment === 'number' ? segment : Number(segment)];
+    } else if (isPlainRecord(cursor)) {
+      cursor = cursor[String(segment)];
     } else {
       return undefined;
     }
   }
-  return cur;
+  return cursor;
 }
 
 export function setAtPath(
   draft: unknown,
-  path: readonly (string | number)[],
-  value: unknown,
+  pathSegments: readonly (string | number)[],
+  nextValue: unknown,
 ): void {
-  if (path.length === 0) {
-    applyDiffToDraft(draft, value);
+  const leafSegment = pathSegments.at(-1);
+  if (leafSegment === undefined) {
+    applyDiffToDraft(draft, nextValue);
     return;
   }
-  let cur: unknown = draft;
-  for (let i = 0; i < path.length - 1; i += 1) {
-    const seg = path[i]!;
-    if (Array.isArray(cur)) {
-      cur = cur[typeof seg === 'number' ? seg : Number(seg)];
-    } else if (isObj(cur)) {
-      const key = String(seg);
-      if (!Object.hasOwn(cur, key) || cur[key] === null || cur[key] === undefined) {
-        cur[key] = typeof path[i + 1] === 'number' ? [] : {};
+  let cursor: unknown = draft;
+  for (let index = 0; index < pathSegments.length - 1; index += 1) {
+    const segment = pathSegments[index];
+    if (segment === undefined) return;
+    if (isUnknownArray(cursor)) {
+      cursor = cursor[typeof segment === 'number' ? segment : Number(segment)];
+    } else if (isPlainRecord(cursor)) {
+      const key = String(segment);
+      if (!Object.hasOwn(cursor, key) || cursor[key] === null || cursor[key] === undefined) {
+        cursor[key] = typeof pathSegments[index + 1] === 'number' ? [] : {};
       }
-      cur = cur[key];
+      cursor = cursor[key];
     } else {
       return;
     }
   }
-  const last = path[path.length - 1]!;
-  if (Array.isArray(cur)) {
-    const idx = typeof last === 'number' ? last : Number(last);
-    if (!Number.isInteger(idx) || idx < 0) return;
-    if ((isObj(cur[idx]) && isObj(value)) || (Array.isArray(cur[idx]) && Array.isArray(value))) {
-      applyDiffToDraft(cur[idx], value);
-    } else if (!deepEqual(cur[idx], value)) {
-      cur[idx] = clonePlain(value);
-    }
-  } else if (isObj(cur)) {
-    const key = String(last);
-    if (!Object.hasOwn(cur, key)) {
-      cur[key] = clonePlain(value);
-    } else if (
-      (isObj(cur[key]) && isObj(value)) ||
-      (Array.isArray(cur[key]) && Array.isArray(value))
+  if (isUnknownArray(cursor)) {
+    const index = typeof leafSegment === 'number' ? leafSegment : Number(leafSegment);
+    if (!Number.isInteger(index) || index < 0) return;
+    if (
+      (isPlainRecord(cursor[index]) && isPlainRecord(nextValue)) ||
+      (isUnknownArray(cursor[index]) && isUnknownArray(nextValue))
     ) {
-      applyDiffToDraft(cur[key], value);
-    } else if (!deepEqual(cur[key], value)) {
-      cur[key] = clonePlain(value);
+      applyDiffToDraft(cursor[index], nextValue);
+    } else if (!deepEqual(cursor[index], nextValue)) {
+      cursor[index] = clonePlainValue(nextValue);
+    }
+  } else if (isPlainRecord(cursor)) {
+    const key = String(leafSegment);
+    if (!Object.hasOwn(cursor, key)) {
+      cursor[key] = clonePlainValue(nextValue);
+    } else if (
+      (isPlainRecord(cursor[key]) && isPlainRecord(nextValue)) ||
+      (isUnknownArray(cursor[key]) && isUnknownArray(nextValue))
+    ) {
+      applyDiffToDraft(cursor[key], nextValue);
+    } else if (!deepEqual(cursor[key], nextValue)) {
+      cursor[key] = clonePlainValue(nextValue);
     }
   }
 }
 
 export function removeOverrideAtPath(
   override: unknown,
-  path: readonly (string | number)[],
+  pathSegments: readonly (string | number)[],
   nextDraftRoot?: unknown,
-  fullPath: readonly (string | number)[] = path,
+  fullPath: readonly (string | number)[] = pathSegments,
 ): unknown {
-  if (override === null || override === undefined || path.length === 0) return null;
-  if (Array.isArray(override)) {
+  if (override === null || override === undefined || pathSegments.length === 0) return null;
+  if (isUnknownArray(override)) {
     if (nextDraftRoot !== undefined) {
-      const prefix = fullPath.slice(0, fullPath.length - path.length);
+      const prefix = fullPath.slice(0, fullPath.length - pathSegments.length);
       if (deepEqual(override, getAtPath(nextDraftRoot, prefix))) return null;
     }
     return override;
   }
-  if (!isObj(override)) return override;
-  const [head, ...rest] = path;
+  if (!isPlainRecord(override)) return override;
+  const [head, ...rest] = pathSegments;
   const key = String(head);
   if (!Object.hasOwn(override, key)) return override;
 
-  const out: Record<string, unknown> = {};
-  for (const k of Object.keys(override)) {
-    if (k !== key) out[k] = override[k];
+  const trimmedRecord: Record<string, unknown> = {};
+  for (const existingKey of Object.keys(override)) {
+    if (existingKey !== key) trimmedRecord[existingKey] = override[existingKey];
   }
   if (rest.length > 0) {
     const child = removeOverrideAtPath(override[key], rest, nextDraftRoot, fullPath);
-    if (child !== null && child !== undefined) out[key] = child;
+    if (child !== null && child !== undefined) trimmedRecord[key] = child;
   }
-  return Object.keys(out).length === 0 ? null : out;
+  return Object.keys(trimmedRecord).length === 0 ? null : trimmedRecord;
 }

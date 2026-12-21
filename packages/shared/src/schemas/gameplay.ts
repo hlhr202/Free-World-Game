@@ -200,8 +200,22 @@ export const GameplayProfileSchema = z.object({
   locomotion: LocomotionConfigSchema,
   camera: CameraConfigSchema,
   playerCombat: PlayerCombatConfigSchema,
-  weaponArchetypes: z.record(z.string(), WeaponArchetypeSchema),
-  enemyArchetypes: z.record(z.string(), EnemyArchetypeSchema),
+  weaponArchetypes: z
+    .object({
+      one_hand_melee: WeaponArchetypeSchema,
+      two_hand_melee: WeaponArchetypeSchema,
+      dual_melee: WeaponArchetypeSchema,
+      unarmed: WeaponArchetypeSchema,
+      bow: WeaponArchetypeSchema,
+      two_hand_ranged: WeaponArchetypeSchema,
+      magic: WeaponArchetypeSchema,
+    })
+    .catchall(WeaponArchetypeSchema),
+  enemyArchetypes: z
+    .object({
+      placeholder_grunt: EnemyArchetypeSchema,
+    })
+    .catchall(EnemyArchetypeSchema),
 });
 
 export const GameplayCatalogSchema = z.object({
@@ -212,7 +226,11 @@ export const GameplayCatalogSchema = z.object({
     sceneUris: z.array(z.string()),
     animationPacks: z.record(z.string(), AnimationPackSchema),
   }),
-  profiles: z.record(z.string(), GameplayProfileSchema),
+  profiles: z
+    .object({
+      default: GameplayProfileSchema,
+    })
+    .catchall(GameplayProfileSchema),
 });
 
 export type AnimationClipRef = z.infer<typeof AnimationClipRefSchema>;

@@ -4,14 +4,39 @@ import { composeClassName } from '../../lib/base-ui';
 
 export const InsideBcnTabsContext = createContext(false);
 
-export type TabsProps = TabsPrimitive.Root.Props;
+export type TabsValue = string | number | null;
 
-export function Tabs({ className, children, ...props }: TabsProps) {
+type NativeTabsValueChange = NonNullable<TabsPrimitive.Root.Props['onValueChange']>;
+type NativeTabsEventDetails = Parameters<NativeTabsValueChange>[1];
+
+export type TabsProps = Omit<
+  TabsPrimitive.Root.Props,
+  'value' | 'defaultValue' | 'onValueChange'
+> & {
+  value?: TabsValue | undefined;
+  defaultValue?: TabsValue | undefined;
+  onValueChange?: ((value: TabsValue, eventDetails: NativeTabsEventDetails) => void) | undefined;
+};
+
+export function Tabs({ className, children, onValueChange, ...props }: TabsProps) {
   return (
     <InsideBcnTabsContext.Provider value={true}>
       <TabsPrimitive.Root
         data-slot="tabs"
         className={composeClassName('flex flex-col gap-2', className)}
+        {...(onValueChange
+          ? {
+              onValueChange: (nextValue: unknown, eventDetails: NativeTabsEventDetails) => {
+                if (
+                  typeof nextValue === 'string' ||
+                  typeof nextValue === 'number' ||
+                  nextValue === null
+                ) {
+                  onValueChange(nextValue, eventDetails);
+                }
+              },
+            }
+          : {})}
         {...props}
       >
         {children}

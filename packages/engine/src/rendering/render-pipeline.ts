@@ -17,10 +17,17 @@ import { summarizeAdapterInfo, type GpuAdapterSummary } from './gpu-diagnostics'
 import type { ResolvedQualityPolicy } from './quality';
 
 const REFERENCE_DAY_EV100 = 13.5;
+const MIN_EXPOSURE_SCALE = 0.15;
+const MAX_EXPOSURE_SCALE = 2.8;
+const MIN_REQUIRED_STORAGE_BUFFERS_PER_STAGE = 4;
+const MIN_REQUIRED_COMPUTE_WORKGROUPS_PER_DIMENSION = 1024;
 
 export function computeExposureFromEv100(exposureEv100: number): number {
   if (!Number.isFinite(exposureEv100)) return 1.0;
-  return Math.min(2.8, Math.max(0.15, Math.pow(2, REFERENCE_DAY_EV100 - exposureEv100)));
+  return Math.min(
+    MAX_EXPOSURE_SCALE,
+    Math.max(MIN_EXPOSURE_SCALE, Math.pow(2, REFERENCE_DAY_EV100 - exposureEv100)),
+  );
 }
 
 export type WebGPUCapabilityErrorCode =
@@ -43,40 +50,28 @@ export class WebGPUCapabilityError extends Error {
 
 export interface WebGPUCapabilityReport {
   adapterInfo: string;
-  /** Structured adapter identity; refreshed from the renderer's real GPUDevice after init. */
   adapter: GpuAdapterSummary;
   maxStorageBuffersPerShaderStage: number;
   maxComputeWorkgroupsPerDimension: number;
 }
 
-interface WebGPUAdapterLike {
-  readonly isFallbackAdapter?: boolean;
-  readonly limits: {
-    readonly maxStorageBuffersPerShaderStage: number;
-    readonly maxComputeWorkgroupsPerDimension: number;
-  };
-  readonly info?: {
-    readonly vendor?: string;
-    readonly architecture?: string;
-    readonly description?: string;
-    readonly device?: string;
-    readonly isFallbackAdapter?: boolean;
-  };
+interface RawBackendDeviceInfo {
+  readonly vendor?: string | undefined;
+  readonly architecture?: string | undefined;
+  readonly description?: string | undefined;
+  readonly device?: string | undefined;
+  readonly isFallbackAdapter?: boolean | undefined;
 }
 
-interface WebGPUNavigatorLike {
-  readonly gpu?: {
-    requestAdapter: (options?: {
-      powerPreference?: 'low-power' | 'high-performance';
-    }) => Promise<WebGPUAdapterLike | null>;
-  };
+function logUncapturedWebGpuError(event: unknown): void {
+  const message =
+    (event as { readonly error?: { readonly message?: string } } | null)?.error?.message ??
+    String(event);
+  console.error('[WebGPU UncapturedError]', message);
 }
 
 export async function assertWebGPUComputeSupport(): Promise<WebGPUCapabilityReport> {
-  const gpu =
-    typeof navigator !== 'undefined'
-      ? (navigator as unknown as WebGPUNavigatorLike).gpu
-      : undefined;
+  const gpu = typeof navigator !== 'undefined' ? navigator.gpu : undefined;
   if (!gpu || typeof gpu.requestAdapter !== 'function') {
     throw new WebGPUCapabilityError(
       'NAVIGATOR_GPU_MISSING',
@@ -96,8 +91,8 @@ export async function assertWebGPUComputeSupport(): Promise<WebGPUCapabilityRepo
 
   const limits = adapter.limits;
   if (
-    limits.maxStorageBuffersPerShaderStage < 4 ||
-    limits.maxComputeWorkgroupsPerDimension < 1024
+    limits.maxStorageBuffersPerShaderStage < MIN_REQUIRED_STORAGE_BUFFERS_PER_STAGE ||
+    limits.maxComputeWorkgroupsPerDimension < MIN_REQUIRED_COMPUTE_WORKGROUPS_PER_DIMENSION
   ) {
     throw new WebGPUCapabilityError(
       'COMPUTE_UNSUPPORTED',
@@ -106,14 +101,18 @@ export async function assertWebGPUComputeSupport(): Promise<WebGPUCapabilityRepo
     );
   }
 
-  const infoObj = adapter.info;
+  const adapterIdentity = adapter.info;
+  const adapterIsFallback =
+    ('isFallbackAdapter' in adapter && Boolean(adapter.isFallbackAdapter)) ||
+    Boolean(adapterIdentity?.isFallbackAdapter);
   const adapterInfo =
-    [infoObj?.vendor, infoObj?.architecture, infoObj?.description].filter(Boolean).join(' ') ||
-    'WebGPU Adapter';
+    [adapterIdentity?.vendor, adapterIdentity?.architecture, adapterIdentity?.description]
+      .filter(Boolean)
+      .join(' ') || 'WebGPU Adapter';
 
   return {
     adapterInfo,
-    adapter: summarizeAdapterInfo(infoObj, Boolean(adapter.isFallbackAdapter)),
+    adapter: summarizeAdapterInfo(adapterIdentity, adapterIsFallback),
     maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage,
     maxComputeWorkgroupsPerDimension: limits.maxComputeWorkgroupsPerDimension,
   };
@@ -144,16 +143,16 @@ export type PostStageHook = (
 ) => Node<'vec4'>;
 
 export interface PipelinePostHooks {
-  giSsrHook?: PostStageHook | null;
-  cloudCompositeHook?: PostStageHook | null;
-  postAaBloomHook?: PostStageHook | null;
+  giSsrHook?: PostStageHook | null | undefined;
+  cloudCompositeHook?: PostStageHook | null | undefined;
+  postAaBloomHook?: PostStageHook | null | undefined;
 }
 
 export type PostGraphBuilder = (ctx: PipelineAttachmentContext) => Node;
 
 export interface PipelineAtmosphereHook {
-  update?: (dt: number, elapsed: number) => void;
-  applyToPass?: (mrtNodes: PipelineMrtNodes) => void;
+  update?: ((dt: number, elapsed: number) => void) | undefined;
+  applyToPass?: ((mrtNodes: PipelineMrtNodes) => void) | undefined;
 }
 
 export class WebGPURenderPipeline {
@@ -190,8 +189,6 @@ export class WebGPURenderPipeline {
     this.detachDeviceDiagnostics = detachDeviceDiagnostics;
 
     this.scenePass = pass(scene, camera);
-    // Depth is accessed via scenePass.getTextureNode('depth'), never declared inside mrt({...}).
-    // normal stores raw signed view-space normalView at HalfFloatType as required by SSGI/GTAO/SSR.
     this.scenePass.setMRT(
       mrt({
         output,
@@ -201,8 +198,8 @@ export class WebGPURenderPipeline {
       }),
     );
 
-    const normalTexture = this.scenePass.getTexture('normal');
-    normalTexture.type = HalfFloatType;
+    const viewSpaceNormalTexture = this.scenePass.getTexture('normal');
+    viewSpaceNormalTexture.type = HalfFloatType;
 
     this.mrtNodes = {
       scenePass: this.scenePass,
@@ -224,7 +221,7 @@ export class WebGPURenderPipeline {
     quality: ResolvedQualityPolicy;
     width: number;
     height: number;
-    pixelRatio?: number;
+    pixelRatio?: number | undefined;
   }): Promise<WebGPURenderPipeline> {
     const capabilityReport = await assertWebGPUComputeSupport();
 
@@ -238,7 +235,7 @@ export class WebGPURenderPipeline {
 
     const backendFlags = renderer.backend as { isWebGLBackend?: boolean };
     if (backendFlags.isWebGLBackend) {
-      renderer.dispose();
+      void renderer.dispose();
       throw new WebGPUCapabilityError(
         'WEBGL_FALLBACK_ACTIVE',
         'WebGPU with Compute/StorageBuffer support is required — WebGL fallback cannot run compute passes.',
@@ -246,33 +243,31 @@ export class WebGPURenderPipeline {
       );
     }
 
-    // Prefer the identity of the device three.js actually created (it requests its own adapter).
-    const rawDevice = (
+    const activeBackendDevice = (
       renderer.backend as {
         device?: {
-          adapterInfo?: Record<string, unknown>;
+          adapterInfo?: RawBackendDeviceInfo;
           addEventListener?: (type: string, cb: (ev: unknown) => void) => void;
           removeEventListener?: (type: string, cb: (ev: unknown) => void) => void;
         };
       }
     ).device;
-    const deviceInfo = rawDevice?.adapterInfo;
-    if (deviceInfo && (deviceInfo.vendor || deviceInfo.architecture || deviceInfo.description)) {
+    const activeDeviceInfo = activeBackendDevice?.adapterInfo;
+    if (
+      activeDeviceInfo &&
+      (activeDeviceInfo.vendor || activeDeviceInfo.architecture || activeDeviceInfo.description)
+    ) {
       capabilityReport.adapter = summarizeAdapterInfo(
-        deviceInfo as Parameters<typeof summarizeAdapterInfo>[0],
+        activeDeviceInfo,
         capabilityReport.adapter.isFallbackAdapter,
       );
     }
 
     let detachDeviceDiagnostics: (() => void) | null = null;
-    if (typeof rawDevice?.addEventListener === 'function') {
-      const onUncaptured = (ev: unknown) => {
-        const msg = (ev as { error?: { message?: string } })?.error?.message ?? String(ev);
-        console.error('[WebGPU UncapturedError]', msg);
-      };
-      rawDevice.addEventListener('uncapturederror', onUncaptured);
+    if (typeof activeBackendDevice?.addEventListener === 'function') {
+      activeBackendDevice.addEventListener('uncapturederror', logUncapturedWebGpuError);
       detachDeviceDiagnostics = () => {
-        rawDevice.removeEventListener?.('uncapturederror', onUncaptured);
+        activeBackendDevice.removeEventListener?.('uncapturederror', logUncapturedWebGpuError);
       };
     }
 
@@ -280,9 +275,10 @@ export class WebGPURenderPipeline {
     renderer.toneMappingExposure = 1.0;
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.shadowMap.enabled = true;
-    const maxPr = options.quality.post.maxPixelRatio;
-    const targetPr = options.pixelRatio ?? Math.min(window.devicePixelRatio || 1, maxPr);
-    renderer.setPixelRatio(targetPr);
+    const maxPixelRatio = options.quality.post.maxPixelRatio;
+    const targetPixelRatio =
+      options.pixelRatio ?? Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+    renderer.setPixelRatio(targetPixelRatio);
     renderer.setSize(options.width, options.height, false);
 
     return new WebGPURenderPipeline(
@@ -321,9 +317,9 @@ export class WebGPURenderPipeline {
   setQualityPolicy(policy: ResolvedQualityPolicy): void {
     this.qualityPolicy = policy;
     if (typeof window !== 'undefined') {
-      const nextPr = Math.min(window.devicePixelRatio || 1, policy.post.maxPixelRatio);
-      if (this.renderer.getPixelRatio() !== nextPr) {
-        this.renderer.setPixelRatio(nextPr);
+      const nextPixelRatio = Math.min(window.devicePixelRatio || 1, policy.post.maxPixelRatio);
+      if (this.renderer.getPixelRatio() !== nextPixelRatio) {
+        this.renderer.setPixelRatio(nextPixelRatio);
       }
     }
     this.atmosphereSystem?.setQualityPolicy(policy);
@@ -354,7 +350,7 @@ export class WebGPURenderPipeline {
       return;
     }
 
-    let colorNode: Node<'vec4'> = this.mrtNodes.colorNode as unknown as Node<'vec4'>;
+    let colorNode: Node<'vec4'> = this.mrtNodes.colorNode;
 
     if (this.postHooks.giSsrHook) {
       colorNode = this.postHooks.giSsrHook(colorNode, ctx);
@@ -364,11 +360,11 @@ export class WebGPURenderPipeline {
     if (this.atmosphereSystem && this.qualityPolicy.post.aerialPerspective) {
       this.aerialPerspectiveNode = this.atmosphereSystem.createAerialPerspectiveNode(
         colorNode,
-        this.mrtNodes.depthNode as unknown as Node<'float'>,
-        this.mrtNodes.normalNode as unknown as Node<'vec3'>,
+        this.mrtNodes.depthNode.r,
+        this.mrtNodes.normalNode.xyz,
         { includeSky: false },
       );
-      colorNode = this.aerialPerspectiveNode as unknown as Node<'vec4'>;
+      colorNode = this.aerialPerspectiveNode as AerialPerspectiveNode & Node<'vec4'>;
     } else {
       this.aerialPerspectiveNode = null;
     }
@@ -387,13 +383,13 @@ export class WebGPURenderPipeline {
 
   resize(width: number, height: number, pixelRatio?: number): void {
     if (this.disposed) return;
-    const pr =
+    const resolvedPixelRatio =
       pixelRatio ??
       (typeof window !== 'undefined'
         ? Math.min(window.devicePixelRatio || 1, this.qualityPolicy.post.maxPixelRatio)
         : undefined);
-    if (pr !== undefined) {
-      this.renderer.setPixelRatio(pr);
+    if (resolvedPixelRatio !== undefined) {
+      this.renderer.setPixelRatio(resolvedPixelRatio);
     }
     this.renderer.setSize(width, height, false);
   }
@@ -417,6 +413,6 @@ export class WebGPURenderPipeline {
     this.aerialPerspectiveNode = null;
     this.renderPipeline.dispose();
     this.scenePass.dispose();
-    this.renderer.dispose();
+    void this.renderer.dispose();
   }
 }

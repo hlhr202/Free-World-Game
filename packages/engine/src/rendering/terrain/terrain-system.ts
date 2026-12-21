@@ -18,7 +18,6 @@ import {
   Vector4,
   type BufferGeometry,
   type Camera,
-  type CompressedArrayTexture,
   type Node,
   type Vector3,
   type WebGPURenderer,
@@ -53,22 +52,32 @@ export const MAX_TERRAIN_PATCH_POOL = 288;
 
 export interface TerrainWorkerResponseLike {
   heights513: Float32Array;
-  normals513?: Float32Array | Uint8Array;
-  semantic513?: Float32Array | Uint8Array;
-  macro513?: Float32Array | Uint8Array;
-  vegMacro513?: Float32Array | Uint8Array;
-  heightMips?: Float32Array[];
-  domain?: {
-    originX: number;
-    originZ: number;
-    extentX: number;
-    extentZ: number;
-    samplesX: number;
-    samplesZ: number;
-  };
-  originXzM?: readonly [number, number];
-  extentM?: readonly [number, number];
-  resolution?: readonly [number, number];
+  normals513?: Float32Array | Uint8Array | undefined;
+  semantic513?: Float32Array | Uint8Array | undefined;
+  macro513?: Float32Array | Uint8Array | undefined;
+  vegMacro513?: Float32Array | Uint8Array | undefined;
+  heightMips?: Float32Array[] | undefined;
+  domain?:
+    | {
+        originX: number;
+        originZ: number;
+        extentX: number;
+        extentZ: number;
+        samplesX: number;
+        samplesZ: number;
+      }
+    | undefined;
+  originXzM?: readonly [number, number] | undefined;
+  extentM?: readonly [number, number] | undefined;
+  resolution?: readonly [number, number] | undefined;
+}
+
+function readBufferSample(buffer: ArrayLike<number>, index: number): number {
+  const sample = buffer[index];
+  if (sample === undefined) {
+    throw new Error(`Terrain buffer sample index ${index} is out of bounds.`);
+  }
+  return sample;
 }
 
 export class TerrainSystem {
@@ -82,6 +91,8 @@ export class TerrainSystem {
   private readonly rectAttr: InstancedBufferAttribute;
   private readonly paramsAttr: InstancedBufferAttribute;
   private readonly instancedMesh: Mesh;
+  private readonly firstPatchParams = new Vector4(104, 160, 0, 0);
+  private readonly firstPatchRect = new Vector4(0, 0, 25, 0);
   private materialConfig: TerrainMaterialConfig;
   private domainOrigin: [number, number] = [CDLOD_DOMAIN_ORIGIN_XZ[0], CDLOD_DOMAIN_ORIGIN_XZ[1]];
   private domainExtent: [number, number] = [CDLOD_DOMAIN_EXTENT_XZ[0], CDLOD_DOMAIN_EXTENT_XZ[1]];
@@ -99,9 +110,12 @@ export class TerrainSystem {
   private shadowCasterBounds: CdlodShadowCasterBounds | null = null;
   private disposed = false;
 
-  constructor(options?: { materialConfig?: TerrainMaterialConfig; poolSize?: number }) {
+  constructor(options?: {
+    materialConfig?: TerrainMaterialConfig | undefined;
+    poolSize?: number | undefined;
+  }) {
     this.materialConfig =
-      options?.materialConfig ?? DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default!;
+      options?.materialConfig ?? DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default;
     this.group = new Group();
     this.group.name = 'TerrainSystem';
 
@@ -120,10 +134,18 @@ export class TerrainSystem {
     );
 
     const poolSize = Math.max(16, options?.poolSize ?? MAX_TERRAIN_PATCH_POOL);
-    const baseGeo = this.geometries[0]!;
+    const baseGeo = this.geometries[0];
+    if (!baseGeo) {
+      throw new Error('Stitched CDLOD patch geometry table is empty.');
+    }
+    const positionAttr = baseGeo.getAttribute('position');
+    const uvAttr = baseGeo.getAttribute('uv');
+    if (!positionAttr || !uvAttr) {
+      throw new Error('Base CDLOD patch geometry is missing position or uv attributes.');
+    }
     this.instancedGeo = new InstancedBufferGeometry();
-    this.instancedGeo.setAttribute('position', baseGeo.getAttribute('position'));
-    this.instancedGeo.setAttribute('uv', baseGeo.getAttribute('uv'));
+    this.instancedGeo.setAttribute('position', positionAttr);
+    this.instancedGeo.setAttribute('uv', uvAttr);
     this.instancedGeo.setIndex(baseGeo.getIndex());
     this.rectAttr = new InstancedBufferAttribute(new Float32Array(poolSize * 4), 4);
     this.paramsAttr = new InstancedBufferAttribute(new Float32Array(poolSize * 4), 4);
@@ -139,8 +161,8 @@ export class TerrainSystem {
     this.instancedMesh.receiveShadow = true;
     this.instancedMesh.frustumCulled = false;
     this.instancedMesh.matrixAutoUpdate = false;
-    this.instancedMesh.userData.cdlodParams = new Vector4(104, 160, 0, 0);
-    this.instancedMesh.userData.cdlodRect = new Vector4(0, 0, 25, 0);
+    this.instancedMesh.userData['cdlodParams'] = this.firstPatchParams;
+    this.instancedMesh.userData['cdlodRect'] = this.firstPatchRect;
     this.group.add(this.instancedMesh);
   }
 
@@ -156,10 +178,7 @@ export class TerrainSystem {
       assets.loadKtx2(normalPath, NoColorSpace),
     ]);
     if (this.disposed) return;
-    this.materialHandle.setArrayTextures(
-      albedoTex as unknown as CompressedArrayTexture,
-      normalTex as unknown as CompressedArrayTexture,
-    );
+    this.materialHandle.setArrayTextures(albedoTex, normalTex);
   }
 
   applyWorkerResponse(response: TerrainWorkerResponseLike): void {
@@ -207,19 +226,17 @@ export class TerrainSystem {
     const sampleCount = samples * samples;
     const normBytes = new Uint8Array(sampleCount * 4);
     if (response.normals513 && response.normals513.length >= sampleCount * 3) {
-      const isU8 = response.normals513 instanceof Uint8Array;
+      const normals = response.normals513;
+      const isU8 = normals instanceof Uint8Array;
       for (let i = 0; i < sampleCount; i++) {
         const s = i * 3;
         const o = i * 4;
-        normBytes[o] = isU8
-          ? response.normals513[s]!
-          : Math.round(Math.min(1, Math.max(0, response.normals513[s]! * 0.5 + 0.5)) * 255);
-        normBytes[o + 1] = isU8
-          ? response.normals513[s + 1]!
-          : Math.round(Math.min(1, Math.max(0, response.normals513[s + 1]! * 0.5 + 0.5)) * 255);
-        normBytes[o + 2] = isU8
-          ? response.normals513[s + 2]!
-          : Math.round(Math.min(1, Math.max(0, response.normals513[s + 2]! * 0.5 + 0.5)) * 255);
+        const nx = readBufferSample(normals, s);
+        const ny = readBufferSample(normals, s + 1);
+        const nz = readBufferSample(normals, s + 2);
+        normBytes[o] = isU8 ? nx : Math.round(Math.min(1, Math.max(0, nx * 0.5 + 0.5)) * 255);
+        normBytes[o + 1] = isU8 ? ny : Math.round(Math.min(1, Math.max(0, ny * 0.5 + 0.5)) * 255);
+        normBytes[o + 2] = isU8 ? nz : Math.round(Math.min(1, Math.max(0, nz * 0.5 + 0.5)) * 255);
         normBytes[o + 3] = 255;
       }
     } else {
@@ -230,11 +247,12 @@ export class TerrainSystem {
           Math.min(quads, z + 1) * samples,
         ];
         for (let x = 0; x < samples; x++) {
-          const dx =
-            (this.heights513[zC + Math.min(quads, x + 1)]! -
-              this.heights513[zC + Math.max(0, x - 1)]!) /
-            (2 * worldStep);
-          const dz = (this.heights513[zN + x]! - this.heights513[zP + x]!) / (2 * worldStep);
+          const hEast = readBufferSample(this.heights513, zC + Math.min(quads, x + 1));
+          const hWest = readBufferSample(this.heights513, zC + Math.max(0, x - 1));
+          const hNorth = readBufferSample(this.heights513, zN + x);
+          const hSouth = readBufferSample(this.heights513, zP + x);
+          const dx = (hEast - hWest) / (2 * worldStep);
+          const dz = (hNorth - hSouth) / (2 * worldStep);
           const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz);
           const o = (zC + x) * 4;
           normBytes[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
@@ -319,13 +337,12 @@ export class TerrainSystem {
     this.materialHandle.uniforms.farShadowParams.y = endM;
     const vis = Math.max(0, Math.min(1, sunHorizonVisibility));
     this.materialHandle.uniforms.farShadowParams.w = vis;
-    // Off-screen patches only matter if their sun-ward shadow sweep can reach the view within CSM range
-    const sunUp = vis > 0.01 && sunDirection.y > 0;
-    const rangeM = endM + 128;
+    const sunAboveHorizon = vis > 0.01 && sunDirection.y > 0;
+    const shadowCasterRangeM = endM + 128;
     this.shadowCasterBounds = {
       sunDir: [sunDirection.x, sunDirection.y, sunDirection.z],
-      rangeM,
-      sweepM: sunUp ? rangeM : 0,
+      rangeM: shadowCasterRangeM,
+      sweepM: sunAboveHorizon ? shadowCasterRangeM : 0,
     };
     if (renderer) this.horizonCompute.update(renderer, sunDirection, vis);
   }
@@ -355,7 +372,8 @@ export class TerrainSystem {
     const rects = this.rectAttr.array as Float32Array;
     const params = this.paramsAttr.array as Float32Array;
     for (let i = 0; i < count; i++) {
-      const patch = selection.patches[i]!;
+      const patch = selection.patches[i];
+      if (!patch) break;
       const o = i * 4;
       rects[o] = patch.originXZ[0];
       rects[o + 1] = patch.originXZ[1];
@@ -368,21 +386,16 @@ export class TerrainSystem {
     }
     this.instancedGeo.instanceCount = count;
     this.instancedMesh.visible = count > 0;
-    if (count > 0) {
+    const firstPatch = selection.patches[0];
+    if (count > 0 && firstPatch) {
       this.rectAttr.needsUpdate = true;
       this.paramsAttr.needsUpdate = true;
-      const p0 = selection.patches[0]!;
-      (this.instancedMesh.userData.cdlodRect as Vector4).set(
-        p0.originXZ[0],
-        p0.originXZ[1],
-        p0.sizeM,
-        0,
-      );
-      (this.instancedMesh.userData.cdlodParams as Vector4).set(
-        p0.morphStart,
-        p0.morphEnd,
-        p0.lodLevel,
-        p0.edgeMask,
+      this.firstPatchRect.set(firstPatch.originXZ[0], firstPatch.originXZ[1], firstPatch.sizeM, 0);
+      this.firstPatchParams.set(
+        firstPatch.morphStart,
+        firstPatch.morphEnd,
+        firstPatch.lodLevel,
+        firstPatch.edgeMask,
       );
     }
 

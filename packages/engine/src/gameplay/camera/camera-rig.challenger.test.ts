@@ -6,7 +6,7 @@ import { TerrainSystem } from '../../rendering/terrain/terrain-system';
 import { buildTerrainWorkerPayload } from '../../workers/terrain.worker';
 import { CameraRig } from './camera-rig';
 
-const CAMERA_CONFIG = DEFAULT_GAMEPLAY_CATALOG.profiles.default!.camera;
+const CAMERA_CONFIG = DEFAULT_GAMEPLAY_CATALOG.profiles.default.camera;
 
 describe('camera-rig challenger probes', () => {
   const worlds: PhysicsWorld[] = [];
@@ -23,7 +23,7 @@ describe('camera-rig challenger probes', () => {
 
   it('never clips below real 513x513 terrain across mountain/valley sweeps without impulse', async () => {
     const pw = await createWorld();
-    const recipe = DEFAULT_TERRAIN_RECIPE_CATALOG.recipes['showcase/cdlod']!;
+    const recipe = DEFAULT_TERRAIN_RECIPE_CATALOG.recipes['showcase/cdlod'];
     const payload = buildTerrainWorkerPayload({ requestId: 1, recipe });
     const ts = new TerrainSystem();
     ts.applyWorkerResponse(payload);
@@ -69,7 +69,6 @@ describe('camera-rig challenger probes', () => {
 
   it('REPRO: does not push camera past close obstacle when hit.distance < CAMERA_MIN_DISTANCE', async () => {
     const pw = await createWorld();
-    // Wall front face at z = 0.35 (touching 0.35m player capsule); pivot at z = 0 -> hit.distance ~ 0.10m
     pw.registerStaticCollider('tight_wall', {
       kind: 'cuboid',
       halfExtents: [5, 5, 0.5],

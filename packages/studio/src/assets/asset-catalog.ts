@@ -155,7 +155,10 @@ export async function fetchExternalModelCatalog(
   signal?: AbortSignal,
 ): Promise<{ assets: readonly DiscoveredExternalModel[]; isFallback: boolean }> {
   try {
-    const res = await fetch('/__authoring/assets', { method: 'GET', signal });
+    const res = await fetch('/__authoring/assets', {
+      method: 'GET',
+      signal: signal ?? null,
+    });
     if (res.ok) {
       const parsed = (await res.json()) as {
         ok?: boolean;
@@ -166,7 +169,7 @@ export async function fetchExternalModelCatalog(
       }
     }
   } catch {
-    // Offline or static build fallback below
+    return { assets: FALLBACK_EXTERNAL_MODELS, isFallback: true };
   }
   return { assets: FALLBACK_EXTERNAL_MODELS, isFallback: true };
 }
@@ -195,8 +198,7 @@ export function registerExternalModelAsPrefab(
 
   let prefabId = baseId;
   let suffix = 2;
-  while (existing[prefabId]) {
-    const cur = existing[prefabId]!;
+  for (let cur = existing[prefabId]; cur !== undefined; cur = existing[prefabId]) {
     if (
       cur.source.kind === 'Concrete' &&
       cur.source.spec.body.kind === 'ExternalScene' &&

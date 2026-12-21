@@ -3,7 +3,7 @@ import {
   Float32BufferAttribute,
   Frustum,
   Matrix4,
-  PerspectiveCamera,
+  type PerspectiveCamera,
   Uint16BufferAttribute,
   Vector3,
   type Camera,
@@ -71,8 +71,8 @@ export interface CdlodCameraInput {
 export interface CdlodSelectionPolicy {
   ordinarySsePx: number;
   skylineSsePx: number;
-  splitMultiplier?: number;
-  mergeMultiplier?: number;
+  splitMultiplier?: number | undefined;
+  mergeMultiplier?: number | undefined;
 }
 
 export interface SelectedCdlodPatch {
@@ -310,60 +310,79 @@ function nodesAdjacent(a: CdlodNode, b: CdlodNode): boolean {
   return xTouch || zTouch;
 }
 
+function requireCdlodNode(nodes: readonly CdlodNode[], nodeId: number): CdlodNode {
+  const node = nodes[nodeId];
+  if (!node) {
+    throw new Error(`Missing CDLOD quadtree node ${nodeId}.`);
+  }
+  return node;
+}
+
 function balanceAndComputeEdges(
   nodes: readonly CdlodNode[],
-  selectedIds: number[],
+  initialSelectedIds: readonly number[],
   nextSplit: Set<number>,
 ) {
+  let workingIds = [...initialSelectedIds];
   let neighborPasses = 0;
   for (let pass = 0; pass < CDLOD_MAX_NEIGHBOR_PASSES; pass++) {
     const toSplit = new Set<number>();
-    for (let i = 0; i < selectedIds.length; i++) {
-      const a = nodes[selectedIds[i]!]!;
-      for (let j = i + 1; j < selectedIds.length; j++) {
-        const b = nodes[selectedIds[j]!]!;
-        if (nodesAdjacent(a, b) && Math.abs(a.depth - b.depth) > 1)
+    for (const [i, idA] of workingIds.entries()) {
+      const a = requireCdlodNode(nodes, idA);
+      for (let j = i + 1; j < workingIds.length; j++) {
+        const idB = workingIds[j];
+        if (idB === undefined) continue;
+        const b = requireCdlodNode(nodes, idB);
+        if (nodesAdjacent(a, b) && Math.abs(a.depth - b.depth) > 1) {
           toSplit.add(a.depth < b.depth ? a.id : b.id);
+        }
       }
     }
     if (toSplit.size === 0) break;
     neighborPasses = pass + 1;
     const expanded: number[] = [];
-    for (const id of selectedIds) {
-      const c = nodes[id]!;
-      if (toSplit.has(id) && c.children) {
-        expanded.push(...c.children);
+    for (const id of workingIds) {
+      const candidate = requireCdlodNode(nodes, id);
+      if (toSplit.has(id) && candidate.children) {
+        expanded.push(...candidate.children);
         nextSplit.add(id);
-      } else expanded.push(id);
+      } else {
+        expanded.push(id);
+      }
     }
-    selectedIds.length = 0;
-    selectedIds.push(...expanded);
+    workingIds = expanded;
   }
-  selectedIds.sort((a, b) => a - b);
-  const edgeMasks = new Uint8Array(selectedIds.length);
+  const sortedSelectedIds = workingIds.toSorted((a, b) => a - b);
+  const edgeMasks = new Uint8Array(sortedSelectedIds.length);
   let maxNeighborDelta = 0;
-  for (let i = 0; i < selectedIds.length; i++) {
-    const a = nodes[selectedIds[i]!]!;
+  for (const [i, idA] of sortedSelectedIds.entries()) {
+    const a = requireCdlodNode(nodes, idA);
     const [ax, az, aw, ah] = a.quadRect;
-    for (let j = i + 1; j < selectedIds.length; j++) {
-      const b = nodes[selectedIds[j]!]!;
+    for (let j = i + 1; j < sortedSelectedIds.length; j++) {
+      const idB = sortedSelectedIds[j];
+      if (idB === undefined) continue;
+      const b = requireCdlodNode(nodes, idB);
       if (!nodesAdjacent(a, b)) continue;
       maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(a.depth - b.depth));
       const [bx, bz, bw, bh] = b.quadRect;
       if (b.depth < a.depth) {
-        if (bz + bh === az) edgeMasks[i]! |= 1;
-        if (bx === ax + aw) edgeMasks[i]! |= 2;
-        if (bz === az + ah) edgeMasks[i]! |= 4;
-        if (bx + bw === ax) edgeMasks[i]! |= 8;
+        let mask = edgeMasks[i] ?? 0;
+        if (bz + bh === az) mask |= 1;
+        if (bx === ax + aw) mask |= 2;
+        if (bz === az + ah) mask |= 4;
+        if (bx + bw === ax) mask |= 8;
+        edgeMasks[i] = mask;
       } else if (a.depth < b.depth) {
-        if (az + ah === bz) edgeMasks[j]! |= 1;
-        if (ax === bx + bw) edgeMasks[j]! |= 2;
-        if (az === bz + bh) edgeMasks[j]! |= 4;
-        if (ax + aw === bx) edgeMasks[j]! |= 8;
+        let mask = edgeMasks[j] ?? 0;
+        if (az + ah === bz) mask |= 1;
+        if (ax === bx + bw) mask |= 2;
+        if (az === bz + bh) mask |= 4;
+        if (ax + aw === bx) mask |= 8;
+        edgeMasks[j] = mask;
       }
     }
   }
-  return { edgeMasks, maxNeighborDelta, neighborPasses };
+  return { sortedSelectedIds, edgeMasks, maxNeighborDelta, neighborPasses };
 }
 
 const axisDist = (v: number, lo: number, hi: number): number =>
@@ -391,9 +410,9 @@ export class CdlodQuadtreeSelector {
     cameraOrInput: Camera | CdlodCameraInput,
     policyInput: ResolvedQualityPolicy | CdlodSelectionPolicy,
     options?: {
-      includeCoarseShadowCasters?: boolean;
-      viewportHeightPx?: number;
-      shadowCasterBounds?: CdlodShadowCasterBounds | null;
+      includeCoarseShadowCasters?: boolean | undefined;
+      viewportHeightPx?: number | undefined;
+      shadowCasterBounds?: CdlodShadowCasterBounds | null | undefined;
     },
   ): CdlodSelectionResult {
     const view =
@@ -452,22 +471,19 @@ export class CdlodQuadtreeSelector {
     let mergeCount = 0;
     for (const id of this.splitNodes) if (!nextSplit.has(id)) mergeCount++;
 
-    const { edgeMasks, maxNeighborDelta, neighborPasses } = balanceAndComputeEdges(
-      this.hierarchy.nodes,
-      selectedIds,
-      nextSplit,
-    );
+    const { sortedSelectedIds, edgeMasks, maxNeighborDelta, neighborPasses } =
+      balanceAndComputeEdges(this.hierarchy.nodes, selectedIds, nextSplit);
     this.splitNodes = nextSplit;
-    const selectedSet = new Set(selectedIds);
+    const selectedSet = new Set(sortedSelectedIds);
     const countHoles = (id: number): number => {
       if (selectedSet.has(id)) return 0;
-      const n = this.hierarchy.nodes[id]!;
+      const n = requireCdlodNode(this.hierarchy.nodes, id);
       if (!isNodeInsideFrustum(n, view) && !keepOffscreen(n)) return 0;
       return n.children ? n.children.reduce((acc, c) => acc + countHoles(c), 0) : 1;
     };
     const coverageHoles = this.hierarchy.roots.reduce((sum, id) => sum + countHoles(id), 0);
-    const patches: SelectedCdlodPatch[] = selectedIds.map((id, i) => {
-      const n = this.hierarchy.nodes[id]!;
+    const patches: SelectedCdlodPatch[] = sortedSelectedIds.map((id, i) => {
+      const n = requireCdlodNode(this.hierarchy.nodes, id);
       const [morphStart, morphEnd] = computeMorphRange(n.lodLevel);
       return {
         nodeId: id,

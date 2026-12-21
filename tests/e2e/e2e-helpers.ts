@@ -2,47 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, type Page } from '@playwright/test';
 
-export interface SceneStateView {
-  qualityTier: string;
-  terrainReady: boolean;
-  terrainBuildTimeMs: number | null;
-  activePatches: number;
-  coverageHoles: number;
-  maxNeighborDelta: number;
-  treeCount: number;
-  sparseCount: number;
-  normalizedTime: number;
-  activeAnchor: string | null;
-  cloudPreset: string;
-  cloudCoverage: number;
-  cloudsReady: boolean;
-  grass: {
-    enabled: boolean;
-    candidateThreads: number;
-    directInstancing?: boolean;
-  };
-  forest: {
-    treeCount: number;
-    directInstancing?: boolean;
-  };
-  gameplay: {
-    physicsReady: boolean;
-    encounterPhase: string;
-    activeTreeColliders: number;
-    playerPosition: [number, number, number];
-    player: {
-      hp: number;
-      maxHp: number;
-      weapon: {
-        slot: number;
-        isRanged: boolean;
-        ammo: number;
-        magazine: number;
-        reloading: boolean;
-      };
-    };
-  };
-}
+export type SceneStateView = NonNullable<Window['__SCENE_STATE__']>;
 
 export interface EditorCameraPoseView {
   position: [number, number, number];
@@ -72,13 +32,9 @@ export interface DebugEngineHostView {
 
 declare global {
   interface Window {
-    __SCENE_STATE__?: SceneStateView;
     __GPU_DRAW_STATS__?: {
       drawIndexedIndirectCalls: number;
       instancedDrawIndexedCalls: number;
-    };
-    __DEBUG_CTRL__?: {
-      engineHost: DebugEngineHostView;
     };
   }
 }
@@ -115,7 +71,7 @@ export async function waitForRuntimeReady(page: Page): Promise<SceneStateView> {
         s &&
         s.terrainReady &&
         s.cloudsReady &&
-        s.gameplay?.physicsReady &&
+        s.gameplay.physicsReady &&
         s.activePatches > 0 &&
         s.treeCount > 0,
       );
@@ -123,11 +79,17 @@ export async function waitForRuntimeReady(page: Page): Promise<SceneStateView> {
     { timeout: 60_000 },
   );
   await expect(page.locator('#boot-loader')).toBeHidden({ timeout: 30_000 });
-  return page.evaluate(() => window.__SCENE_STATE__!);
+  return page.evaluate(() => {
+    const state = window.__SCENE_STATE__;
+    if (!state) {
+      throw new Error('Expected window.__SCENE_STATE__ after runtime ready');
+    }
+    return state;
+  });
 }
 
 export async function saveOptionalScreenshot(page: Page, filename: string): Promise<void> {
-  const dir = process.env.E2E_SCREENSHOT_DIR;
+  const dir = process.env['E2E_SCREENSHOT_DIR'];
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, filename) });

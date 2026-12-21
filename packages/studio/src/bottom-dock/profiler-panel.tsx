@@ -4,7 +4,7 @@ import type { EngineHost, LiveDebugSnapshot, QualityTier } from '@free-world/eng
 import { Badge, Button, Progress, ScrollArea } from '@free-world/ui';
 
 export interface ProfilerPanelProps {
-  engineHost?: EngineHost;
+  engineHost?: EngineHost | undefined;
 }
 
 const QUALITY_LABELS_CN: Record<QualityTier, string> = {
@@ -63,7 +63,9 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
 
   useEffect(() => {
     setSnap(engineHost?.getDiagnosticsSnapshot() ?? null);
-    if (!engineHost) return;
+    if (!engineHost) {
+      return undefined;
+    }
     const timer = setInterval(() => {
       setSnap(engineHost.getDiagnosticsSnapshot());
     }, 250);
@@ -79,7 +81,7 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
   }
 
   const frameBudgetPct = Math.min(100, Math.round((snap.frameMs / 16.67) * 100));
-  const rawPos = snap.player.position;
+  const rawPos = snap.player['position'];
   const playerPos: [number, number, number] =
     Array.isArray(rawPos) &&
     typeof rawPos[0] === 'number' &&
@@ -93,7 +95,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
   return (
     <ScrollArea className="h-full w-full bg-neutral-950/90">
       <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {/* 1. 帧率与耗时 */}
         <MetricCard
           icon={<Gauge className="size-3.5 text-emerald-400" />}
           title="帧率与耗时"
@@ -113,7 +114,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
           <span className="text-[10px]">60 FPS 预算占比 {frameBudgetPct}% (基准 16.67 ms)</span>
         </MetricCard>
 
-        {/* 2. 画质档位 */}
         <MetricCard
           icon={<Sparkles className="size-3.5 text-amber-300" />}
           title="画质档位"
@@ -140,7 +140,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
           </div>
         </MetricCard>
 
-        {/* 3. 地形块与无缝状态 */}
         <MetricCard
           icon={<Mountain className="size-3.5 text-sky-400" />}
           title="地形块与无缝状态"
@@ -160,7 +159,7 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
               {snap.cdlod.coverageHoles} / Δ{snap.cdlod.maxNeighborDelta}
             </span>
           </div>
-          {snap.cdlod.buildTimeMs != null && (
+          {snap.cdlod.buildTimeMs !== null && snap.cdlod.buildTimeMs !== undefined && (
             <div className="flex items-center justify-between">
               <span>最近地形生成耗时</span>
               <span className="font-mono text-foreground">
@@ -170,7 +169,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
           )}
         </MetricCard>
 
-        {/* 4. GPU 草海实例 */}
         <MetricCard
           icon={<Sprout className="size-3.5 text-emerald-400" />}
           title="GPU 草海实例"
@@ -201,7 +199,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
           </div>
         </MetricCard>
 
-        {/* 5. 四级 LOD 森林树木 */}
         <MetricCard
           icon={<Trees className="size-3.5 text-green-400" />}
           title="四级 LOD 森林树木"
@@ -231,7 +228,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
           </div>
         </MetricCard>
 
-        {/* 6. 物理与树干碰撞池 */}
         <MetricCard
           icon={<Cpu className="size-3.5 text-cyan-400" />}
           title="物理与树干碰撞池"
@@ -255,7 +251,6 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
           </div>
         </MetricCard>
 
-        {/* 7. 玩家坐标与遭遇战状态 */}
         <MetricCard
           icon={<Shield className="size-3.5 text-rose-400" />}
           title="玩家坐标与遭遇战状态"

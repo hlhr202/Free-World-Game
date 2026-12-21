@@ -8,8 +8,8 @@ import type { StudioLogEntry } from '../inspector/types';
 export interface ConsolePanelProps {
   store: DocumentStore;
   logs: readonly StudioLogEntry[];
-  onClearLogs?: () => void;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onClearLogs?: (() => void) | undefined;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }
 
 const ALL_DOMAINS: readonly AuthoringDomain[] = [
@@ -32,10 +32,13 @@ const LEVEL_BADGE_CN: Record<
   error: { label: '错误', variant: 'destructive' },
 };
 
+function padTwoDigits(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 function formatTimeHmS(ts: number): string {
   const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${padTwoDigits(d.getHours())}:${padTwoDigits(d.getMinutes())}:${padTwoDigits(d.getSeconds())}`;
 }
 
 function translateStoreNotice(notice: string | null): string | null {
@@ -86,7 +89,6 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
 
   return (
     <div className="grid h-full min-h-0 w-full grid-cols-1 divide-y divide-border/75 bg-neutral-950/90 text-xs md:grid-cols-12 md:divide-x md:divide-y-0">
-      {/* 左侧：操作日志 */}
       <div className="flex min-h-0 flex-col md:col-span-7">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 px-3 py-1.5">
           <div className="flex items-center gap-1.5">
@@ -120,7 +122,7 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
                 暂无操作日志。编辑场景、生成地形或保存配置后将在此显示记录。
               </div>
             ) : (
-              [...logs].reverse().map((entry) => {
+              logs.toReversed().map((entry) => {
                 const meta = LEVEL_BADGE_CN[entry.level];
                 return (
                   <div
@@ -144,7 +146,6 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
         </ScrollArea>
       </div>
 
-      {/* 右侧：撤销与修改历史 */}
       <div className="flex min-h-0 flex-col md:col-span-5">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 px-3 py-1.5">
           <div className="flex items-center gap-1.5">
@@ -175,7 +176,6 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
 
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex flex-col gap-2.5 p-2.5">
-            {/* 配置域未保存 / 保存导出条 */}
             <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-neutral-900/50 p-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-foreground">
@@ -252,7 +252,6 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
               </div>
             </div>
 
-            {/* 撤销栈与重做栈时间线 */}
             <div className="flex flex-col gap-1">
               <span className="text-[11px] font-semibold text-foreground">最近编辑记录</span>
               {state.undoStack.length === 0 && state.redoStack.length === 0 ? (
@@ -261,7 +260,7 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
                 </div>
               ) : (
                 <>
-                  {[...state.redoStack].reverse().map((entry, idx) => (
+                  {state.redoStack.toReversed().map((entry, idx) => (
                     <div
                       key={`redo-${idx}-${entry.timestamp}`}
                       className="flex items-center justify-between gap-2 rounded border border-border/40 bg-neutral-900/25 px-2 py-1 text-[11px] opacity-60"
@@ -274,7 +273,7 @@ export function ConsolePanel({ store, logs, onClearLogs, onLog }: ConsolePanelPr
                       </span>
                     </div>
                   ))}
-                  {[...state.undoStack].reverse().map((entry, idx) => (
+                  {state.undoStack.toReversed().map((entry, idx) => (
                     <div
                       key={`undo-${idx}-${entry.timestamp}`}
                       className="flex items-center justify-between gap-2 rounded border border-border/60 bg-neutral-900/55 px-2 py-1 text-[11px]"

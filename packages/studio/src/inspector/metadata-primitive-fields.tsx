@@ -27,13 +27,17 @@ export function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+export function isUnknownArray(v: unknown): v is unknown[] {
+  return Array.isArray(v);
+}
+
 export function isQuatObj(v: unknown): v is { x: number; y: number; z: number; w: number } {
   return (
     isPlainRecord(v) &&
-    typeof v.x === 'number' &&
-    typeof v.y === 'number' &&
-    typeof v.z === 'number' &&
-    typeof v.w === 'number' &&
+    typeof v['x'] === 'number' &&
+    typeof v['y'] === 'number' &&
+    typeof v['z'] === 'number' &&
+    typeof v['w'] === 'number' &&
     Object.keys(v).length === 4
   );
 }
@@ -43,9 +47,9 @@ export function isSrgbaObj(
 ): v is { red: number; green: number; blue: number; alpha: number } {
   return (
     isPlainRecord(v) &&
-    typeof v.red === 'number' &&
-    typeof v.green === 'number' &&
-    typeof v.blue === 'number'
+    typeof v['red'] === 'number' &&
+    typeof v['green'] === 'number' &&
+    typeof v['blue'] === 'number'
   );
 }
 
@@ -65,7 +69,7 @@ export interface RenderLeafFieldArgs {
   keyId: string;
   label: string;
   value: unknown;
-  meta?: FieldMeta;
+  meta?: FieldMeta | undefined;
   state: DocumentStoreState;
   onWrite: (nextVal: unknown) => void;
   beginTx: () => void;
@@ -151,7 +155,7 @@ export function renderMetadataLeafField({
         node: (
           <div key={keyId} className="flex flex-col gap-1">
             <span className="text-[11px] text-muted-foreground">{label}</span>
-            <Select<string>
+            <Select
               value={value}
               onValueChange={(v) => {
                 if (v !== null) onWrite(v);

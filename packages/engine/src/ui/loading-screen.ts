@@ -257,7 +257,7 @@ export class BootLoadingScreen {
     if (typeof window !== 'undefined') window.__BOOT_LOADER_STATE__ = snap;
     if (!this.root) return;
 
-    this.root.dataset.phase = snap.phase;
+    this.root.dataset['phase'] = snap.phase;
     if (this.pctEl) this.pctEl.textContent = `${snap.percent}%`;
     if (this.fillEl) this.fillEl.style.width = `${Math.max(6, snap.percent)}%`;
     if (this.stageEl) this.stageEl.textContent = snap.stageLabel;

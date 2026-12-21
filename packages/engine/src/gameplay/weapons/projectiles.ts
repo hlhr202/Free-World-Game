@@ -46,7 +46,7 @@ export interface ProjectileEnemyHitEvent {
   kind: ProjectileKind;
   attackerEntityId: number;
   victimEntityId: number;
-  victimEnemyId?: string | null;
+  victimEnemyId?: string | null | undefined;
   damage: number;
   knockbackDirX: number;
   knockbackDirZ: number;
@@ -81,8 +81,8 @@ export interface ProjectileDebugPrimitive {
 }
 
 export interface ProjectileVisualTemplates {
-  arrow_bow?: Object3D | null;
-  arrow_crossbow?: Object3D | null;
+  arrow_bow?: Object3D | null | undefined;
+  arrow_crossbow?: Object3D | null | undefined;
 }
 
 const FORWARD_NEG_Z = new Vector3(0, 0, -1);
@@ -310,16 +310,17 @@ export class ProjectileManager {
     physics: PhysicsQueryAdapter | null,
     targets: readonly CombatTarget[],
     callbacks?: {
-      onEnemyHit?: (event: ProjectileEnemyHitEvent) => void;
-      onWorldImpact?: (event: ProjectileWorldImpactEvent) => void;
+      onEnemyHit?: ((event: ProjectileEnemyHitEvent) => void) | undefined;
+      onWorldImpact?: ((event: ProjectileWorldImpactEvent) => void) | undefined;
     },
   ): void {
     const clampedDt = Math.max(0, dt);
     const queryMask = resolveProjectileQueryMask(physics);
-    const enemyGroup = physics?.COLLISION_GROUPS?.ENEMY ?? DEFAULT_COLLISION_GROUPS.ENEMY;
+    const enemyGroup = physics?.COLLISION_GROUPS?.['ENEMY'] ?? DEFAULT_COLLISION_GROUPS.ENEMY;
 
     for (let i = this.items.length - 1; i >= 0; i--) {
-      const p = this.items[i]!;
+      const p = this.items[i];
+      if (!p) continue;
       if (p.stuck) {
         p.stuckTimer -= clampedDt;
         if (p.stuckTimer <= 0) this.removeAt(i);

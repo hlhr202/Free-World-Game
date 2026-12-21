@@ -55,8 +55,8 @@ export interface HierarchyPanelProps {
   onSelect: (selection: StudioSelection, targetTab?: StudioInspectorTab) => void;
   onFocusSelection: (override?: StudioSelection) => void;
   onSnapInstancesToGround: (instanceIds: string[]) => void;
-  sampleTerrainHeight?: (x: number, z: number) => number;
-  onLog?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
+  sampleTerrainHeight?: ((x: number, z: number) => number) | undefined;
+  onLog?: ((message: string, level?: 'info' | 'success' | 'warning' | 'error') => void) | undefined;
 }
 
 export function HierarchyPanel({
@@ -72,7 +72,7 @@ export function HierarchyPanel({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [filterText, setFilterText] = useState('');
   const [renaming, setRenaming] = useState<RenamingState | null>(null);
-  const [dropGroupId, setDropGroupId] = useState<string | '__root__' | null>(null);
+  const [dropGroupId, setDropGroupId] = useState<string | null>(null);
   const [pathsExpanded, setPathsExpanded] = useState(false);
 
   const level = s.getEffectiveState('level');
@@ -146,10 +146,9 @@ export function HierarchyPanel({
       const nextIds = exists
         ? selection.ids.filter((id) => id !== inst.id)
         : [...selection.ids, inst.id];
+      const lastId = nextIds.at(-1);
       onSelect(
-        nextIds.length > 0
-          ? { kind: 'instances', ids: nextIds, primaryId: nextIds[nextIds.length - 1]! }
-          : null,
+        lastId !== undefined ? { kind: 'instances', ids: nextIds, primaryId: lastId } : null,
         'node',
       );
       return;
@@ -170,7 +169,7 @@ export function HierarchyPanel({
       if (parsed.kind === 'instances') moveInstancesToGroup(store, parsed.ids, targetParentId);
       else if (parsed.kind === 'group') moveGroupToParent(store, parsed.groupId, targetParentId);
     } catch {
-      /* ignore invalid drag payload */
+      onLog?.('忽略无效的层级拖拽数据', 'warning');
     }
   };
 

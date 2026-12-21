@@ -10,17 +10,23 @@ import {
   applyHudLayoutMode,
   COMPACT_HUD_MAX_WIDTH,
   computeEnemyBarOpacity,
+  createDomHudElement,
   createHudBarRow,
   ENEMY_BAR_FADE_START_M,
   ENEMY_BAR_MAX_DIST_M,
   HUD_LAYOUT_CLASSES,
-  hudEl as el,
+  hudEl,
   resolveHudLayoutMode,
   setHudVisible as setVisible,
   SLOT_ACTIVE_CLS,
   SLOT_INACTIVE_CLS,
   WEAPON_SLOTS,
+  type HudClassListLike,
+  type HudCreateElementFn,
+  type HudElementLike,
   type HudLayoutMode,
+  type HudStyleLike,
+  type HudTagName,
 } from './hud-layout';
 
 export {
@@ -29,12 +35,17 @@ export {
   ENEMY_BAR_FADE_START_M,
   ENEMY_BAR_MAX_DIST_M,
   resolveHudLayoutMode,
+  type HudClassListLike,
+  type HudCreateElementFn,
+  type HudElementLike,
   type HudLayoutMode,
+  type HudStyleLike,
+  type HudTagName,
 };
 
 export interface HudEnemyBarInput {
   id: string;
-  label?: string;
+  label?: string | undefined;
   hp: number;
   maxHp: number;
   worldPosition: readonly [number, number, number];
@@ -52,91 +63,104 @@ export interface HudSnapshot {
   reloading: boolean;
   reloadProgress: number;
   chargeProgress: number;
-  chargeLabel?: string;
+  chargeLabel?: string | undefined;
   aiming: boolean;
   objectivePhase: ObjectivePhase;
   resetHoldProgress: number;
   enemies: readonly HudEnemyBarInput[];
-  camera?: Camera | null;
-  viewportWidth?: number;
-  viewportHeight?: number;
-  toastText?: string | null;
+  camera?: Camera | null | undefined;
+  viewportWidth?: number | undefined;
+  viewportHeight?: number | undefined;
+  toastText?: string | null | undefined;
 }
 
-export interface HudOptions {
-  container: HTMLElement;
-  onResetClick?: () => void;
+export interface HudOptions<TElement extends HudElementLike<TElement> = HTMLElement> {
+  container: TElement;
+  onResetClick?: (() => void) | undefined;
+  createElement?: HudCreateElementFn<TElement> | undefined;
+  defaultViewportWidth?: number | undefined;
+  defaultViewportHeight?: number | undefined;
 }
 
-export class GameHud {
-  readonly root: HTMLDivElement;
-  private readonly objectiveBanner: HTMLDivElement;
-  private readonly centerOverlay: HTMLDivElement;
-  private readonly centerTitle: HTMLDivElement;
-  private readonly centerPrompt: HTMLDivElement;
-  private readonly resetButton: HTMLButtonElement;
-  private readonly resetHoldWrap: HTMLDivElement;
-  private readonly resetHoldFill: HTMLDivElement;
-  private readonly crosshair: HTMLDivElement;
-  private readonly toastEl: HTMLDivElement;
-  private readonly hpFill: HTMLDivElement;
-  private readonly hpText: HTMLSpanElement;
-  private readonly staminaFill: HTMLDivElement;
-  private readonly staminaText: HTMLSpanElement;
-  private readonly ammoBox: HTMLDivElement;
-  private readonly ammoText: HTMLSpanElement;
-  private readonly reloadPrompt: HTMLSpanElement;
-  private readonly reloadFill: HTMLDivElement;
-  private readonly chargeWrap: HTMLDivElement;
-  private readonly chargeLabel: HTMLSpanElement;
-  private readonly chargeFill: HTMLDivElement;
-  private readonly hotbarItems: HTMLDivElement[] = [];
-  private readonly enemyLayer: HTMLDivElement;
+export class GameHud<TElement extends HudElementLike<TElement> = HTMLElement> {
+  readonly root: TElement;
+  private readonly createNode: HudCreateElementFn<TElement>;
+  private readonly defaultViewportWidth: number | undefined;
+  private readonly defaultViewportHeight: number | undefined;
+  private readonly objectiveBanner: TElement;
+  private readonly centerOverlay: TElement;
+  private readonly centerTitle: TElement;
+  private readonly centerPrompt: TElement;
+  private readonly resetButton: TElement;
+  private readonly resetHoldWrap: TElement;
+  private readonly resetHoldFill: TElement;
+  private readonly crosshair: TElement;
+  private readonly toastEl: TElement;
+  private readonly hpFill: TElement;
+  private readonly hpText: TElement;
+  private readonly staminaFill: TElement;
+  private readonly staminaText: TElement;
+  private readonly ammoBox: TElement;
+  private readonly ammoText: TElement;
+  private readonly reloadPrompt: TElement;
+  private readonly reloadFill: TElement;
+  private readonly chargeWrap: TElement;
+  private readonly chargeLabel: TElement;
+  private readonly chargeFill: TElement;
+  private readonly hotbarItems: TElement[] = [];
+  private readonly enemyLayer: TElement;
   private readonly enemyBars = new Map<
     string,
-    { root: HTMLDivElement; fill: HTMLDivElement; label: HTMLDivElement }
+    { root: TElement; fill: TElement; label: TElement }
   >();
 
-  private readonly tmpVec = new Vector3();
-  private readonly vitalsBox: HTMLDivElement;
-  private readonly bottomCenterStack: HTMLDivElement;
+  private readonly projectedEnemyPos = new Vector3();
+  private readonly vitalsBox: TElement;
+  private readonly bottomCenterStack: TElement;
   private onResetClick: (() => void) | null;
-  private toastTimeoutId: number | null = null;
+  private toastTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private lastToastText: string | null = null;
   private touchLayout = false;
   private layoutMode: HudLayoutMode = 'desktop';
   private lastViewportWidth: number | undefined;
   private disposed = false;
 
-  constructor(options: HudOptions) {
+  constructor(options: HudOptions<TElement>) {
     this.onResetClick = options.onResetClick ?? null;
+    this.createNode = options.createElement ?? createDomHudElement<TElement>;
+    this.defaultViewportWidth = options.defaultViewportWidth;
+    this.defaultViewportHeight = options.defaultViewportHeight;
+
+    const el = (tag: HudTagName, className: string, text?: string): TElement =>
+      hudEl(tag, className, text, this.createNode);
+
     this.root = el('div', 'pointer-events-none absolute inset-0 z-20 text-foreground select-none');
-    this.root.dataset.testid = 'player-hud';
-    this.root.dataset.hudLayout = 'desktop';
+    this.root.dataset['testid'] = 'player-hud';
+    this.root.dataset['hudLayout'] = 'desktop';
 
     this.objectiveBanner = el(
       'div',
       `${shadcnSurface.hudPanel} absolute left-1/2 hidden -translate-x-1/2 font-semibold tracking-wide whitespace-nowrap ${HUD_LAYOUT_CLASSES.objectiveBanner.desktop.join(' ')}`,
     );
-    this.objectiveBanner.dataset.testid = 'hud-objective-banner';
+    this.objectiveBanner.dataset['testid'] = 'hud-objective-banner';
 
     this.toastEl = el(
       'div',
       `${shadcnSurface.hudPanel} absolute left-1/2 hidden -translate-x-1/2 px-3.5 py-1.5 text-xs font-medium text-foreground whitespace-nowrap ${HUD_LAYOUT_CLASSES.toastEl.desktop.join(' ')}`,
     );
-    this.toastEl.dataset.testid = 'hud-toast';
+    this.toastEl.dataset['testid'] = 'hud-toast';
 
     this.crosshair = el(
       'div',
       'absolute top-1/2 left-1/2 hidden size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-neutral-100/90 shadow-md',
     );
-    this.crosshair.dataset.testid = 'hud-crosshair';
+    this.crosshair.dataset['testid'] = 'hud-crosshair';
 
     this.centerOverlay = el(
       'div',
       `${shadcnSurface.card} absolute top-[42%] left-1/2 hidden -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 px-8 py-6 text-center`,
     );
-    this.centerOverlay.dataset.testid = 'hud-center-overlay';
+    this.centerOverlay.dataset['testid'] = 'hud-center-overlay';
     this.centerTitle = el('div', 'text-2xl font-bold tracking-tight text-foreground');
     this.centerPrompt = el('div', 'text-xs text-muted-foreground');
     this.resetButton = el(
@@ -144,7 +168,7 @@ export class GameHud {
       `${buttonVariants({ variant: 'default', size: 'default' })} pointer-events-auto mt-1`,
       '重新开始 (F8)',
     );
-    this.resetButton.dataset.testid = 'hud-reset-button';
+    this.resetButton.dataset['testid'] = 'hud-reset-button';
     this.resetButton.addEventListener('click', this.handleResetClick);
     this.centerOverlay.append(this.centerTitle, this.centerPrompt, this.resetButton);
 
@@ -164,12 +188,12 @@ export class GameHud {
       'div',
       `${shadcnSurface.hudPanel} absolute flex flex-col ${HUD_LAYOUT_CLASSES.vitalsBox.desktop.join(' ')}`,
     );
-    vitalsBox.dataset.testid = 'hud-vitals-box';
+    vitalsBox.dataset['testid'] = 'hud-vitals-box';
     this.vitalsBox = vitalsBox;
-    const hpRow = createHudBarRow('HP', 'bg-red-500');
+    const hpRow = createHudBarRow('HP', 'bg-red-500', this.createNode);
     this.hpFill = hpRow.fill;
     this.hpText = hpRow.valueText;
-    const stamRow = createHudBarRow('STA', 'bg-emerald-500');
+    const stamRow = createHudBarRow('STA', 'bg-emerald-500', this.createNode);
     this.staminaFill = stamRow.fill;
     this.staminaText = stamRow.valueText;
     vitalsBox.append(hpRow.container, stamRow.container);
@@ -178,7 +202,7 @@ export class GameHud {
       'div',
       `${shadcnSurface.hudPanel} absolute hidden flex-col gap-2 ${HUD_LAYOUT_CLASSES.ammoBox.desktop.join(' ')}`,
     );
-    this.ammoBox.dataset.testid = 'hud-ammo-box';
+    this.ammoBox.dataset['testid'] = 'hud-ammo-box';
     const ammoTop = el('div', 'flex items-center justify-between gap-2 text-xs font-semibold');
     this.ammoText = el('span', 'font-mono tabular-nums text-foreground');
     this.reloadPrompt = el('span', 'text-[11px] text-muted-foreground');
@@ -204,12 +228,12 @@ export class GameHud {
     );
     this.bottomCenterStack = bottomCenterStack;
     const hotbar = el('div', `${shadcnSurface.hudPanel} flex items-center gap-1.5 p-1.5`);
-    hotbar.dataset.testid = 'hud-hotbar';
-    for (const item of WEAPON_SLOTS) {
+    hotbar.dataset['testid'] = 'hud-hotbar';
+    for (const weaponSlot of WEAPON_SLOTS) {
       const slotEl = el('div', SLOT_INACTIVE_CLS);
-      slotEl.dataset.slot = String(item.slot);
-      const numEl = el('span', 'font-mono text-[10.5px] opacity-75', String(item.slot));
-      const lblEl = el('span', '', item.label);
+      slotEl.dataset['slot'] = String(weaponSlot.slot);
+      const numEl = el('span', 'font-mono text-[10.5px] opacity-75', String(weaponSlot.slot));
+      const lblEl = el('span', '', weaponSlot.label);
       slotEl.append(numEl, lblEl);
       this.hotbarItems.push(slotEl);
       hotbar.append(slotEl);
@@ -219,7 +243,7 @@ export class GameHud {
       'div',
       'inline-flex items-center gap-1.5 rounded-md border border-border bg-neutral-950/80 px-2.5 py-1 text-[11px] text-muted-foreground shadow-sm backdrop-blur-md',
     );
-    studioTip.dataset.testid = 'hud-studio-f3-hint';
+    studioTip.dataset['testid'] = 'hud-studio-f3-hint';
     const f3Kbd = el('kbd', `${shadcnSurface.kbd} h-4 px-1 text-[10px] text-foreground`, 'F3');
     studioTip.append(el('span', '', '按'), f3Kbd, el('span', '', '呼出编辑 Studio UI'));
     bottomCenterStack.append(hotbar, studioTip);
@@ -268,11 +292,6 @@ export class GameHud {
     this.layoutMode = nextMode;
   }
 
-  /**
-   * Touch (landscape mobile) layout: vitals move to the top-left corner so the left thumb owns the
-   * joystick area, the keyboard hotbar / F3 hint hide (the touch panel has its own weapon strip), and
-   * the ammo box moves above the right-hand action cluster.
-   */
   setTouchLayout(enabled: boolean): void {
     this.touchLayout = enabled;
     this.syncLayoutMode(this.lastViewportWidth);
@@ -282,8 +301,8 @@ export class GameHud {
     if (this.disposed || !message) return;
     this.toastEl.textContent = message;
     setVisible(this.toastEl, true, 'block');
-    if (this.toastTimeoutId !== null) window.clearTimeout(this.toastTimeoutId);
-    this.toastTimeoutId = window.setTimeout(() => {
+    if (this.toastTimeoutId !== null) clearTimeout(this.toastTimeoutId);
+    this.toastTimeoutId = setTimeout(() => {
       if (!this.disposed) setVisible(this.toastEl, false, 'block');
       this.toastTimeoutId = null;
     }, durationMs);
@@ -293,7 +312,8 @@ export class GameHud {
     if (this.disposed) return;
 
     const fallbackWidth =
-      typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+      this.defaultViewportWidth ??
+      (typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280);
     const vw = snap.viewportWidth ?? fallbackWidth;
     this.lastViewportWidth = vw;
     this.syncLayoutMode(vw);
@@ -307,9 +327,8 @@ export class GameHud {
     this.staminaFill.style.width = `${stamPct.toFixed(1)}%`;
     this.staminaText.textContent = `${Math.ceil(snap.stamina)} / ${Math.ceil(snap.maxStamina)}`;
 
-    for (let i = 0; i < this.hotbarItems.length; i++) {
-      const slotEl = this.hotbarItems[i]!;
-      slotEl.className = i + 1 === snap.activeSlot ? SLOT_ACTIVE_CLS : SLOT_INACTIVE_CLS;
+    for (const [index, slotEl] of this.hotbarItems.entries()) {
+      slotEl.className = index + 1 === snap.activeSlot ? SLOT_ACTIVE_CLS : SLOT_INACTIVE_CLS;
     }
 
     if (snap.isRangedWeapon) {
@@ -375,38 +394,50 @@ export class GameHud {
   private updateEnemyBars(snap: HudSnapshot): void {
     const activeIds = new Set<string>();
     const cam = snap.camera ?? null;
-    const vw = snap.viewportWidth ?? window.innerWidth;
-    const vh = snap.viewportHeight ?? window.innerHeight;
+    const fallbackWidth =
+      this.defaultViewportWidth ??
+      (typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280);
+    const fallbackHeight =
+      this.defaultViewportHeight ??
+      (typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720);
+    const vw = snap.viewportWidth ?? fallbackWidth;
+    const vh = snap.viewportHeight ?? fallbackHeight;
 
     if (cam) {
       for (const enemy of snap.enemies) {
         if (enemy.hp <= 0) continue;
         const opacity = computeEnemyBarOpacity(cam.position, enemy.worldPosition);
         if (opacity <= 0.01) continue;
-        this.tmpVec
+        this.projectedEnemyPos
           .set(enemy.worldPosition[0], enemy.worldPosition[1] + 2.15, enemy.worldPosition[2])
           .project(cam);
-        if (this.tmpVec.z < -1 || this.tmpVec.z > 1) continue;
-        const sx = (this.tmpVec.x * 0.5 + 0.5) * vw;
-        const sy = (-this.tmpVec.y * 0.5 + 0.5) * vh;
+        if (this.projectedEnemyPos.z < -1 || this.projectedEnemyPos.z > 1) continue;
+        const sx = (this.projectedEnemyPos.x * 0.5 + 0.5) * vw;
+        const sy = (-this.projectedEnemyPos.y * 0.5 + 0.5) * vh;
         if (sx < -60 || sx > vw + 60 || sy < -40 || sy > vh + 40) continue;
 
         activeIds.add(enemy.id);
         let entry = this.enemyBars.get(enemy.id);
         if (!entry) {
-          const root = el(
+          const root = hudEl(
             'div',
             'absolute flex w-28 -translate-x-1/2 -translate-y-full flex-col gap-1',
+            undefined,
+            this.createNode,
           );
-          const label = el(
+          const label = hudEl(
             'div',
             'text-center text-[11px] font-medium text-neutral-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]',
+            undefined,
+            this.createNode,
           );
-          const track = el(
+          const track = hudEl(
             'div',
             'h-1.5 w-full overflow-hidden rounded-full border border-border bg-neutral-950/85',
+            undefined,
+            this.createNode,
           );
-          const fill = el('div', 'h-full w-full bg-red-500');
+          const fill = hudEl('div', 'h-full w-full bg-red-500', undefined, this.createNode);
           track.append(fill);
           root.append(label, track);
           this.enemyLayer.append(root);
@@ -416,7 +447,7 @@ export class GameHud {
         entry.root.style.left = `${sx.toFixed(1)}px`;
         entry.root.style.top = `${sy.toFixed(1)}px`;
         entry.root.style.opacity = opacity.toFixed(3);
-        entry.root.dataset.testid = `hud-enemy-bar-${enemy.id}`;
+        entry.root.dataset['testid'] = `hud-enemy-bar-${enemy.id}`;
         setVisible(entry.root, true, 'flex');
         entry.label.textContent = enemy.label ?? '遗迹守卫';
         const pct =
@@ -437,7 +468,7 @@ export class GameHud {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (this.toastTimeoutId !== null) window.clearTimeout(this.toastTimeoutId);
+    if (this.toastTimeoutId !== null) clearTimeout(this.toastTimeoutId);
     this.resetButton.removeEventListener('click', this.handleResetClick);
     this.root.remove();
     this.enemyBars.clear();

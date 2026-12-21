@@ -218,7 +218,7 @@ export function NodeInspector({
 
             <div className="flex flex-col gap-1">
               <span className="text-[11px] font-medium text-muted-foreground">所属分组</span>
-              <Select<string>
+              <Select
                 value={primaryInstance.parentId ?? ROOT_GROUP_VALUE}
                 onValueChange={(val) => {
                   if (val === null) return;

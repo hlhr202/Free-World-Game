@@ -18,34 +18,6 @@ import {
 import type { PrefabMaterialSpec, PrimitiveMeshSpec } from '@free-world/shared';
 import type { RockInstanceMetadata } from '../rendering/foliage/sparse-foliage';
 import type { BeaconMaterialLike } from './encounter/encounter-system';
-
-export function registerRockStaticColliders(
-  rocks: readonly RockInstanceMetadata[],
-  physics: WorldPropsPhysicsBridge,
-  outHandles: number[],
-): void {
-  const quat = new Quaternion();
-  const up = new Vector3(0, 1, 0);
-  for (const rock of rocks) {
-    quat.setFromAxisAngle(up, rock.yawRadians);
-    outHandles.push(
-      physics.registerStaticCollider(
-        rock.id,
-        {
-          kind: 'cuboid',
-          halfExtents: [...rock.halfExtents],
-          position: [
-            rock.position[0],
-            rock.position[1] + rock.halfExtents[1] * 0.5,
-            rock.position[2],
-          ],
-          rotation: [quat.x, quat.y, quat.z, quat.w],
-        },
-        COLLISION_GROUP_STATIC_ENV,
-      ),
-    );
-  }
-}
 import {
   BROKEN_WALL_MODEL_URL,
   COLLISION_GROUP_STATIC_ENV,
@@ -83,6 +55,34 @@ export {
   type StaticColliderDesc,
   type WorldPropsPhysicsBridge,
 };
+
+export function registerRockStaticColliders(
+  rocks: readonly RockInstanceMetadata[],
+  physics: WorldPropsPhysicsBridge,
+  outHandles: number[],
+): void {
+  const quat = new Quaternion();
+  const up = new Vector3(0, 1, 0);
+  for (const rock of rocks) {
+    quat.setFromAxisAngle(up, rock.yawRadians);
+    outHandles.push(
+      physics.registerStaticCollider(
+        rock.id,
+        {
+          kind: 'cuboid',
+          halfExtents: [...rock.halfExtents],
+          position: [
+            rock.position[0],
+            rock.position[1] + rock.halfExtents[1] * 0.5,
+            rock.position[2],
+          ],
+          rotation: [quat.x, quat.y, quat.z, quat.w],
+        },
+        COLLISION_GROUP_STATIC_ENV,
+      ),
+    );
+  }
+}
 
 function buildPrimitiveGeometry(mesh: PrimitiveMeshSpec): BufferGeometry {
   if (mesh.kind === 'Box') return new BoxGeometry(...mesh.size);
@@ -126,11 +126,11 @@ function getPrimitiveExtents(mesh: PrimitiveMeshSpec): [number, number, number] 
 }
 
 function tagSubtreeForPicking(root: Object3D, nodeId: string, rootInstanceId: string): void {
-  root.userData.instanceId = nodeId;
-  root.userData.levelInstanceId = rootInstanceId;
+  root.userData['instanceId'] = nodeId;
+  root.userData['levelInstanceId'] = rootInstanceId;
   root.traverse((obj) => {
-    obj.userData.instanceId = nodeId;
-    obj.userData.levelInstanceId = rootInstanceId;
+    obj.userData['instanceId'] = nodeId;
+    obj.userData['levelInstanceId'] = rootInstanceId;
     const m = obj as Mesh;
     if (m.isMesh) {
       m.castShadow = true;
@@ -191,9 +191,9 @@ export function buildPropNodeHierarchy(
       const mesh = new Mesh(buildPrimitiveGeometry(body.mesh), mat);
       mesh.castShadow = body.mesh.kind !== 'Plane';
       mesh.receiveShadow = true;
-      mesh.userData.proceduralOwned = true;
-      mesh.userData.instanceId = nodeId;
-      mesh.userData.levelInstanceId = ctx.rootInstanceId;
+      mesh.userData['proceduralOwned'] = true;
+      mesh.userData['instanceId'] = nodeId;
+      mesh.userData['levelInstanceId'] = ctx.rootInstanceId;
       parentGroup.add(mesh);
       if (
         node.spec.semantic?.kind === 'SceneElement' &&
@@ -258,8 +258,8 @@ export function buildPropNodeHierarchy(
       child.transform.rotation.w,
     );
     childGroup.scale.set(...child.transform.scale);
-    childGroup.userData.instanceId = `${nodeId}/${child.id}`;
-    childGroup.userData.levelInstanceId = ctx.rootInstanceId;
+    childGroup.userData['instanceId'] = `${nodeId}/${child.id}`;
+    childGroup.userData['levelInstanceId'] = ctx.rootInstanceId;
     parentGroup.add(childGroup);
 
     const cRelPos = childGroup.position
@@ -350,7 +350,7 @@ export function evaluateColliderBlueprint(
 export function disposeProceduralSubtree(root: Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as Mesh;
-    if (mesh.isMesh && mesh.userData.proceduralOwned === true) {
+    if (mesh.isMesh && mesh.userData['proceduralOwned'] === true) {
       mesh.geometry?.dispose();
       if (Array.isArray(mesh.material)) {
         for (const m of mesh.material) m.dispose();

@@ -15,8 +15,8 @@ function resolveChromiumExecutable(): string | undefined {
       const dirs = fs
         .readdirSync(cacheDir)
         .filter((d) => d.startsWith('chromium-'))
-        .sort()
-        .reverse();
+        .toSorted()
+        .toReversed();
       for (const dir of dirs) {
         candidates.push(
           path.join(
@@ -63,7 +63,7 @@ export default defineConfig({
   webServer: {
     command: 'pnpm dev --port 5173 --strictPort',
     url: 'http://localhost:5173/__debug/health',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env['CI'],
     timeout: 60_000,
   },
   use: {

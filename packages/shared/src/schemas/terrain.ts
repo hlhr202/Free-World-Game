@@ -162,8 +162,16 @@ export const TerrainRecipeCatalogSchema = z.object({
   schemaEpoch: z.number().int(),
   activeProfile: z.string(),
   activeRecipe: z.string(),
-  profiles: z.record(z.string(), TerrainProfileSchema),
-  recipes: z.record(z.string(), TerrainRecipeSchema),
+  profiles: z
+    .object({
+      default: TerrainProfileSchema,
+    })
+    .catchall(TerrainProfileSchema),
+  recipes: z
+    .object({
+      'showcase/cdlod': TerrainRecipeSchema,
+    })
+    .catchall(TerrainRecipeSchema),
 });
 
 export const MacroSurfaceChannelSchema = z.object({
@@ -202,7 +210,11 @@ export const TerrainMaterialSchema = z.object({
 export const TerrainMaterialCatalogSchema = z.object({
   schemaEpoch: z.number().int(),
   activeMaterial: z.string(),
-  materials: z.record(z.string(), TerrainMaterialSchema),
+  materials: z
+    .object({
+      default: TerrainMaterialSchema,
+    })
+    .catchall(TerrainMaterialSchema),
 });
 
 export type TerrainProfile = z.infer<typeof TerrainProfileSchema>;

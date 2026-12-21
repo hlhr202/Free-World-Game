@@ -1,4 +1,4 @@
-import * as THREE from 'three/webgpu';
+import type * as THREE from 'three/webgpu';
 import type { FrustumPlaneLike } from './foliage-direct-instancing';
 import type { ForestUniformBag, TreeStandardNodeMaterial } from './tree-material';
 
@@ -17,6 +17,13 @@ export function selectTreeLodCpu(
   if (proj * err[3] < (curr >= 3 ? sp : mg)) return 3;
   if (proj * err[2] < (curr >= 2 ? sp : mg)) return 2;
   return proj * err[1] < (curr >= 1 ? sp : mg) ? 1 : 0;
+}
+
+function toTreeLodLevel(value: number): 0 | 1 | 2 | 3 {
+  if (value <= 0) return 0;
+  if (value === 1) return 1;
+  if (value === 2) return 2;
+  return 3;
 }
 
 export interface ShadowCascadeSliceLike {
@@ -44,11 +51,6 @@ export interface ForestCpuCullParams {
   outSlots: Float32Array;
 }
 
-/**
- * Zero-allocation CPU counterpart to `buildForestCullCompute`, used on Safari / WebKit
- * so all 90 main + CSM shadow tree batches render via direct `drawIndexed(..., instanceCount)`
- * with contiguous `(treeId, dither)` slot ranges and zero `drawIndexedIndirect` calls.
- */
 export class ForestCpuCuller {
   readonly bucketCounts: Uint32Array;
   readonly bucketOffsets: Uint32Array;
@@ -123,22 +125,26 @@ export class ForestCpuCuller {
 
     for (let i = 0; i < count; i++) {
       const base = i * 8;
-      const seed = treeData[base + 7]!;
+      const seed = treeData[base + 7] ?? 0;
       const scaledSeed = seed * 0.0001234567;
       const densFrac = scaledSeed - Math.floor(scaledSeed);
       if (densFrac > densityLimit) continue;
 
-      const sXZ = treeData[base + 4]!;
-      const sY = treeData[base + 5]!;
+      const sXZ = treeData[base + 4] ?? 0;
+      const sY = treeData[base + 5] ?? 0;
       const scale = Math.max(sXZ, sY);
-      const variant = Math.min(this.variantCount - 1, Math.max(0, Math.trunc(treeData[base + 6]!)));
-      const cx = treeData[base]!;
-      const cy = treeData[base + 1]! + sY * 7.5;
-      const cz = treeData[base + 2]!;
+      const variant = Math.min(
+        this.variantCount - 1,
+        Math.max(0, Math.trunc(treeData[base + 6] ?? 0)),
+      );
+      const cx = treeData[base] ?? 0;
+      const cy = (treeData[base + 1] ?? 0) + sY * 7.5;
+      const cz = treeData[base + 2] ?? 0;
       const rad = scale * 10.5;
 
       for (let c = 0; c < activeCascades; c++) {
-        const sc = shadowCascades[c]!;
+        const sc = shadowCascades[c];
+        if (!sc) continue;
         const lx = sc.rowX.x * cx + sc.rowX.y * cy + sc.rowX.z * cz + sc.rowX.w;
         const ly = sc.rowY.x * cx + sc.rowY.y * cy + sc.rowY.z * cz + sc.rowY.w;
         if (
@@ -148,7 +154,7 @@ export class ForestCpuCuller {
           ly - rad <= sc.rect.w
         ) {
           const sb = this.mainBucketCount + c * this.variantCount + variant;
-          this.bucketCounts[sb]!++;
+          this.bucketCounts[sb] = (this.bucketCounts[sb] ?? 0) + 1;
           this.emitBuckets[emitCount] = sb;
           this.emitTreeIds[emitCount] = i;
           this.emitDithers[emitCount] = 31.0;
@@ -157,8 +163,7 @@ export class ForestCpuCuller {
       }
 
       let visMain = true;
-      for (let p = 0; p < planes.length; p++) {
-        const pl = planes[p]!;
+      for (const pl of planes) {
         if (pl.normal.x * cx + pl.normal.y * cy + pl.normal.z * cz + pl.constant < -rad) {
           visMain = false;
           break;
@@ -168,9 +173,9 @@ export class ForestCpuCuller {
 
       const camDist = Math.hypot(cx - camX, cy - camY, cz - camZ);
       const stIdx = i * 4;
-      const curr = this.lodState[stIdx]! as 0 | 1 | 2 | 3;
-      const prev = this.lodState[stIdx + 1]! as 0 | 1 | 2 | 3;
-      let prog = this.lodState[stIdx + 2]!;
+      const curr = toTreeLodLevel(this.lodState[stIdx] ?? 3);
+      const prev = toTreeLodLevel(this.lodState[stIdx + 1] ?? 3);
+      let prog = this.lodState[stIdx + 2] ?? 15;
       const target = selectTreeLodCpu(camDist, scale, focalPx, curr, splitPx, mergePx, lodErrors);
 
       let nC = curr;
@@ -192,20 +197,20 @@ export class ForestCpuCuller {
         const step = Math.floor(prog);
         const bCurr = vBase + nC;
         const bPrev = vBase + nP;
-        this.bucketCounts[bCurr]!++;
+        this.bucketCounts[bCurr] = (this.bucketCounts[bCurr] ?? 0) + 1;
         this.emitBuckets[emitCount] = bCurr;
         this.emitTreeIds[emitCount] = i;
         this.emitDithers[emitCount] = 16.0 + step;
         emitCount++;
 
-        this.bucketCounts[bPrev]!++;
+        this.bucketCounts[bPrev] = (this.bucketCounts[bPrev] ?? 0) + 1;
         this.emitBuckets[emitCount] = bPrev;
         this.emitTreeIds[emitCount] = i;
         this.emitDithers[emitCount] = step;
         emitCount++;
       } else {
         const bCurr = vBase + nC;
-        this.bucketCounts[bCurr]!++;
+        this.bucketCounts[bCurr] = (this.bucketCounts[bCurr] ?? 0) + 1;
         this.emitBuckets[emitCount] = bCurr;
         this.emitTreeIds[emitCount] = i;
         this.emitDithers[emitCount] = 31.0;
@@ -217,18 +222,18 @@ export class ForestCpuCuller {
     for (let b = 0; b < this.totalBuckets; b++) {
       this.bucketOffsets[b] = totalSlots;
       this.cursors[b] = totalSlots;
-      totalSlots += this.bucketCounts[b]!;
+      totalSlots += this.bucketCounts[b] ?? 0;
     }
 
     const maxWritableSlots = outSlots.length >>> 1;
     for (let k = 0; k < emitCount; k++) {
-      const b = this.emitBuckets[k]!;
-      const dst = this.cursors[b]!;
+      const b = this.emitBuckets[k] ?? 0;
+      const dst = this.cursors[b] ?? 0;
       this.cursors[b] = dst + 1;
       if (dst < maxWritableSlots) {
         const o = dst * 2;
-        outSlots[o] = this.emitTreeIds[k]!;
-        outSlots[o + 1] = this.emitDithers[k]!;
+        outSlots[o] = this.emitTreeIds[k] ?? 0;
+        outSlots[o + 1] = this.emitDithers[k] ?? 31;
       }
     }
 
@@ -244,28 +249,30 @@ export interface DirectTreeBatch {
 }
 
 export function extractTreePrims(root: THREE.Group): {
-  trunk?: THREE.BufferGeometry;
-  foliage?: THREE.BufferGeometry;
-  first?: THREE.BufferGeometry;
+  trunk?: THREE.BufferGeometry | undefined;
+  foliage?: THREE.BufferGeometry | undefined;
+  first?: THREE.BufferGeometry | undefined;
 } {
-  const res: {
-    trunk?: THREE.BufferGeometry;
-    foliage?: THREE.BufferGeometry;
-    first?: THREE.BufferGeometry;
+  const extracted: {
+    trunk?: THREE.BufferGeometry | undefined;
+    foliage?: THREE.BufferGeometry | undefined;
+    first?: THREE.BufferGeometry | undefined;
   } = {};
   root.traverse((obj) => {
     const m = obj as THREE.Mesh;
     if (!m.isMesh || !m.geometry) return;
-    if (!res.first) res.first = m.geometry;
+    if (!extracted.first) extracted.first = m.geometry;
     const mn = Array.isArray(m.material) ? '' : (m.material?.name ?? '').toLowerCase();
-    const lb = String(m.userData?.label ?? m.name ?? '').toLowerCase();
-    if (mn.includes('trunk') || mn.includes('bark') || lb.includes('trunk')) res.trunk = m.geometry;
+    const rawLabel: unknown = m.userData['label'];
+    const lb = (typeof rawLabel === 'string' ? rawLabel : (m.name ?? '')).toLowerCase();
+    if (mn.includes('trunk') || mn.includes('bark') || lb.includes('trunk'))
+      extracted.trunk = m.geometry;
     else if (mn.includes('foliage') || mn.includes('leaf') || lb.includes('foliage'))
-      res.foliage = m.geometry;
-    else if (!res.trunk) res.trunk = m.geometry;
-    else if (!res.foliage) res.foliage = m.geometry;
+      extracted.foliage = m.geometry;
+    else if (!extracted.trunk) extracted.trunk = m.geometry;
+    else if (!extracted.foliage) extracted.foliage = m.geometry;
   });
-  return res;
+  return extracted;
 }
 
 export function syncDirectForestBatches(
@@ -306,11 +313,10 @@ export function syncDirectForestBatches(
     bucketSlotsAttr.addUpdateRange(0, totalSlots * 2);
     bucketSlotsAttr.needsUpdate = true;
   }
-  for (let i = 0; i < batches.length; i++) {
-    const batch = batches[i]!;
-    const cnt = culler.bucketCounts[batch.bucketIdx]!;
+  for (const batch of batches) {
+    const cnt = culler.bucketCounts[batch.bucketIdx] ?? 0;
     if (batch.mat.bucketBaseUniform) {
-      batch.mat.bucketBaseUniform.value = culler.bucketOffsets[batch.bucketIdx]!;
+      batch.mat.bucketBaseUniform.value = culler.bucketOffsets[batch.bucketIdx] ?? 0;
     }
     batch.instGeo.instanceCount = cnt;
     batch.mesh.visible = cnt > 0;
@@ -335,14 +341,17 @@ export function syncForestShadowCascades(
   state.prevPos.copy(camera.position);
   state.prevDir.copy(state.tmpDir);
   state.hasPrev = true;
+  if (!bag.shadowCtl || !bag.shadowCasc) return;
   const count = Math.min(maxCascades, shadowCameras.length);
-  bag.shadowCtl!.value.y = count;
+  bag.shadowCtl.value.y = count;
   for (let c = 0; c < count; c++) {
-    const cam = shadowCameras[c] as THREE.OrthographicCamera;
-    const sc = bag.shadowCasc![c]!;
+    const shadowCam = shadowCameras[c];
+    const sc = bag.shadowCasc[c];
+    if (!shadowCam || !sc) continue;
+    const cam = shadowCam as THREE.OrthographicCamera;
     const e = cam.matrixWorldInverse.elements;
-    sc.rowX.value.set(e[0]!, e[4]!, e[8]!, e[12]!);
-    sc.rowY.value.set(e[1]!, e[5]!, e[9]!, e[13]!);
+    sc.rowX.value.set(e[0], e[4], e[8], e[12]);
+    sc.rowY.value.set(e[1], e[5], e[9], e[13]);
     const half = Math.max(cam.right - cam.left, cam.top - cam.bottom) * 0.5;
     const g = 2 + moved + half * (0.05 + 2 * Math.min(turned, 0.5));
     sc.rect.value.set(cam.left - g, cam.right + g, cam.bottom - g, cam.top + g);

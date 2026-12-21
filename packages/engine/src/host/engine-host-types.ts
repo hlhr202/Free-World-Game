@@ -1,7 +1,6 @@
 import { Matrix4, Quaternion, Vector3, type PerspectiveCamera, type Scene } from 'three/webgpu';
-import type { DocumentStore } from '@free-world/shared';
+import { DEFAULT_GAMEPLAY_CATALOG, type DocumentStore } from '@free-world/shared';
 import type { EditorHandle, EditorMode } from '../core/editor-host';
-import type { InputManager } from '../core/input';
 import type { LiveDebugSnapshot } from '../core/live-debug-bridge';
 import type {
   TerrainBuildState,
@@ -13,12 +12,8 @@ import {
   CAMERA_INITIAL_YAW,
   evaluateCameraRigMath,
 } from '../gameplay/camera/camera-rig';
-import type { GameplaySession } from '../gameplay/gameplay-session';
 import { resolvePlayerSpawnFromLevel } from '../gameplay/gameplay-session-views';
-import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
-import type { CloudSystem } from '../rendering/clouds/cloud-system';
 import type { QualityTier } from '../rendering/quality';
-import type { TerrainSystem } from '../rendering/terrain/terrain-system';
 
 export type { TerrainBuildState, TerrainBuildStatus };
 
@@ -26,23 +21,89 @@ export interface EditorCameraPose {
   position: [number, number, number];
   quaternion: [number, number, number, number];
   fov: number;
-  orthographic?: boolean;
-  orthoHalfHeight?: number;
-  target?: [number, number, number];
+  orthographic?: boolean | undefined;
+  orthoHalfHeight?: number | undefined;
+  target?: [number, number, number] | undefined;
 }
 
 export type CameraPose = EditorCameraPose;
 
-export interface EngineHost {
+export interface EngineHostChildElementLike {
+  readonly parentElement: unknown;
+  readonly style: {
+    display: string;
+    width: string;
+    height: string;
+  };
+}
+
+export interface EngineHostViewportElementLike<TChild = Node> extends EngineHostChildElementLike {
+  readonly isConnected: boolean;
+  readonly clientWidth: number;
+  readonly clientHeight: number;
+  getBoundingClientRect?: () => { readonly width: number; readonly height: number };
+  prepend(...nodes: TChild[]): void;
+  append(...nodes: TChild[]): void;
+}
+
+export interface EngineHostInputPort {
+  releasePointerLock(): void;
+}
+
+export interface EngineHostGameplayPort<TOverlayNode = HTMLElement> {
+  readonly hud: {
+    readonly root: TOverlayNode & { readonly style: { display: string } };
+  };
+  readonly debugGizmos: {
+    readonly perfOverlay: TOverlayNode;
+    setCombatGizmosVisible(visible: boolean): void;
+    isCombatGizmosVisible(): boolean;
+    setPhysicsGizmosVisible(visible: boolean): void;
+    isPhysicsGizmosVisible(): boolean;
+    setPerfOverlayVisible(visible: boolean): void;
+    isPerfOverlayVisible(): boolean;
+  };
+  setEditMode(editMode: boolean): void;
+  setPaused(paused: boolean): void;
+  syncEditModeActorsFromLevel(): void;
+  resetCombatEncounter(options?: { showToast?: boolean; syncCamera?: boolean }): void;
+  spawnTestEnemyInFrontOfPlayer(archetypeId?: string, distanceM?: number): string;
+}
+
+export interface EngineHostAtmospherePort {
+  readonly timeOfDay?: {
+    getNormalizedTime?: () => number;
+  };
+  getCelestialState(): {
+    readonly normalizedTime: number;
+    readonly activeAnchor: string | null;
+  };
+  setNormalizedTime(normalizedTime: number): void;
+  transitionToAnchor(anchor: string, durationSeconds?: number): unknown;
+  update(dt: number): unknown;
+}
+
+export interface EngineHostCloudPort {
+  getWeatherState(): { readonly targetName: string };
+  setProfile(profile: string, durationSeconds?: number): void;
+}
+
+export interface EngineHostTerrainPort {
+  sampleHeightAt(x: number, z: number): number;
+}
+
+export interface EngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasElement> {
   isStudioOpen(): boolean;
   setStudioOpen(open: boolean): void;
   getMode(): EditorMode;
   setMode(mode: EditorMode): void;
   subscribe(listener: () => void): () => void;
 
-  mountCanvasTo(container: HTMLElement | null): void;
-  getViewportElement(): HTMLElement;
-  getCanvas(): HTMLCanvasElement;
+  mountCanvasTo(
+    container: (TViewport & EngineHostViewportElementLike<NoInfer<TViewport | TCanvas>>) | null,
+  ): void;
+  getViewportElement(): TViewport;
+  getCanvas(): TCanvas;
   getViewportSize(): { width: number; height: number };
 
   getCamera(): PerspectiveCamera;
@@ -84,24 +145,29 @@ export interface EngineHost {
   getDiagnosticsSnapshot(): LiveDebugSnapshot | null;
 }
 
-export interface EngineHostController extends EngineHost {
+export interface EngineHostController<
+  TViewport = HTMLElement,
+  TCanvas = HTMLCanvasElement,
+> extends EngineHost<TViewport, TCanvas> {
   attachEditorHandle(handle: EditorHandle | null): void;
   pollEditorHandle(): void;
   isEditCameraActive(): boolean;
   dispose(): void;
 }
 
-export interface CreateEngineHostOptions {
+export interface CreateEngineHostOptions<TViewport = HTMLElement, TCanvas = HTMLCanvasElement> {
   store: DocumentStore;
-  defaultContainer: HTMLElement;
-  canvas: HTMLCanvasElement;
+  defaultContainer: TViewport & EngineHostViewportElementLike<NoInfer<TViewport | TCanvas>>;
+  canvas: TCanvas & EngineHostChildElementLike;
   scene: Scene;
   camera: PerspectiveCamera;
-  input: InputManager;
-  gameplaySession: GameplaySession;
-  atmosphere: AtmosphereSystem;
-  cloudSystem: CloudSystem;
-  terrainSystem: TerrainSystem;
+  input: EngineHostInputPort;
+  gameplaySession: EngineHostGameplayPort<
+    NoInfer<TViewport> & EngineHostViewportElementLike<NoInfer<TViewport | TCanvas>>
+  >;
+  atmosphere: EngineHostAtmospherePort;
+  cloudSystem: EngineHostCloudPort;
+  terrainSystem: EngineHostTerrainPort;
   terrainRebuild: TerrainHotRebuildController;
   resizePipeline: (width: number, height: number, clampedDpr: number) => void;
   getMaxPixelRatio: () => number;
@@ -159,7 +225,7 @@ export function readCameraPose(cam: PerspectiveCamera): EditorCameraPose {
   };
 }
 
-export function buildOverviewCameraPose(terrainSystem: TerrainSystem): EditorCameraPose {
+export function buildOverviewCameraPose(terrainSystem: EngineHostTerrainPort): EditorCameraPose {
   const [tx, tz] = DEFAULT_OVERVIEW_TARGET_XZ;
   const groundY = terrainSystem.sampleHeightAt(tx, tz);
   const target: [number, number, number] = [tx, groundY + 1.5, tz];
@@ -214,12 +280,12 @@ export function mergeEditorCameraPose(
 
 export function computeSpawnPreviewCameraPose(
   store: DocumentStore,
-  terrainSystem: TerrainSystem,
+  terrainSystem: EngineHostTerrainPort,
 ): EditorCameraPose {
   const state = store.getState();
   const level = state.getEffectiveState('level');
   const gp = state.getEffectiveState('gameplay');
-  const profile = gp.profiles[gp.activeProfile] ?? Object.values(gp.profiles)[0]!;
+  const profile = gp.profiles[gp.activeProfile] ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default;
   const spawn = resolvePlayerSpawnFromLevel(level);
   const spawnY = terrainSystem.sampleHeightAt(spawn.x, spawn.z);
   const yaw = spawn.hasCustomRotation ? spawn.yaw : CAMERA_INITIAL_YAW;

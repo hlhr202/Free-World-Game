@@ -1,8 +1,10 @@
-import { DEFAULT_VEGETATION_CATALOG } from '@free-world/shared';
-import type { TerrainConstraint, TerrainRecipe } from '@free-world/shared';
-import type { VegetationProfile } from '@free-world/shared';
-
-type EcologyFilter = VegetationProfile['tree']['layers'][number]['intent']['ecology'];
+import {
+  DEFAULT_VEGETATION_CATALOG,
+  type TerrainConstraint,
+  type TerrainRecipe,
+  type TreeSpecies,
+  type VegetationProfile,
+} from '@free-world/shared';
 import {
   bilinearSampleField,
   CanonicalEncoder,
@@ -12,11 +14,17 @@ import {
   type TerrainSnapshotResult,
 } from './terrain-noise';
 
+type EcologyFilter = VegetationProfile['tree']['layers'][number]['intent']['ecology'];
+
 export const TREE_STRIDE = 8;
 export const TREE_RESIDENT_CAP = 6144;
 export const SPARSE_STRIDE = 8;
 export const SPARSE_FOLIAGE_CAP = 8192;
 export const STRUCTURAL_ROCK_CAP = 1024;
+
+const ALPINE_TIMBERLINE_MAX_ELEVATION_M = 96.0;
+const SUBALPINE_TREELINE_UPPER_BAND_M = 66.0;
+const DENSE_GRASS_ALPINE_CAP_M = 112.0;
 
 export const SPARSE_SPECIES_IDS = [
   'woodland_low_shrub_v1',
@@ -36,6 +44,28 @@ export interface EcosystemPlacementResult {
   vegMacro513: Uint8Array;
 }
 
+export function getDefaultVegetationProfile(): VegetationProfile {
+  const profile = DEFAULT_VEGETATION_CATALOG.profiles['default'];
+  if (!profile) {
+    throw new Error('Missing required default vegetation profile in DEFAULT_VEGETATION_CATALOG');
+  }
+  return profile;
+}
+
+function getPrimaryTreeSpecies(): TreeSpecies {
+  const species = DEFAULT_VEGETATION_CATALOG.treeSpecies[0];
+  if (!species) {
+    throw new Error('Missing required primary tree species in DEFAULT_VEGETATION_CATALOG');
+  }
+  return species;
+}
+
+function mixHashU32(value: number): number {
+  let mixed = Math.imul(value ^ (value >>> 16), 0x7feb352d) >>> 0;
+  mixed = Math.imul(mixed ^ (mixed >>> 15), 0x846ca68b) >>> 0;
+  return (mixed ^ (mixed >>> 16)) >>> 0;
+}
+
 function hashCellSlot(
   seed: number,
   layerTag: number,
@@ -50,12 +80,12 @@ function hashCellSlot(
       Math.imul(cz, 0xc2b2ae35) ^
       Math.imul(slot, 0x27d4eb2f)) >>>
     0;
-  const mix = (x: number): number => {
-    x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
-    x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
-    return (x ^ (x >>> 16)) >>> 0;
-  };
-  return [mix(h0), mix(h0 ^ 0x68bc21eb), mix(h0 ^ 0x02e5be93), mix(h0 ^ 0x967a889b)];
+  return [
+    mixHashU32(h0),
+    mixHashU32(h0 ^ 0x68bc21eb),
+    mixHashU32(h0 ^ 0x02e5be93),
+    mixHashU32(h0 ^ 0x967a889b),
+  ];
 }
 
 const toUnit = (u32: number): number => (u32 >>> 8) / 16777216;
@@ -67,15 +97,20 @@ function minDistToConstraints(
   constraints: readonly TerrainConstraint[],
 ): number {
   let best = Infinity;
-  for (let i = 0; i < constraints.length; i++) {
-    const pts = constraints[i]!.pointsXzM;
-    const r = constraints[i]!.radiusM;
+  for (const constraint of constraints) {
+    const pts = constraint.pointsXzM;
+    const r = constraint.radiusM;
+    const firstPt = pts[0];
+    if (!firstPt) continue;
     if (pts.length === 1) {
-      best = Math.min(best, Math.hypot(wx - pts[0]![0], wz - pts[0]![1]) - r);
+      best = Math.min(best, Math.hypot(wx - firstPt[0], wz - firstPt[1]) - r);
     } else {
       for (let j = 0; j < pts.length - 1; j++) {
-        const [ax, az] = pts[j]!;
-        const [bx, bz] = pts[j + 1]!;
+        const ptA = pts[j];
+        const ptB = pts[j + 1];
+        if (!ptA || !ptB) continue;
+        const [ax, az] = ptA;
+        const [bx, bz] = ptB;
         const sx = bx - ax;
         const sz = bz - az;
         const l2 = sx * sx + sz * sz;
@@ -111,15 +146,15 @@ function sampleEcologyAt(snap: TerrainSnapshotResult, wx: number, wz: number) {
   const w01 = (1 - tx) * tz;
   const w11 = tx * tz;
   const ny =
-    snap.normals513[i00 * 3 + 1]! * w00 +
-    snap.normals513[i10 * 3 + 1]! * w10 +
-    snap.normals513[i01 * 3 + 1]! * w01 +
-    snap.normals513[i11 * 3 + 1]! * w11;
+    (snap.normals513[i00 * 3 + 1] ?? 0) * w00 +
+    (snap.normals513[i10 * 3 + 1] ?? 0) * w10 +
+    (snap.normals513[i01 * 3 + 1] ?? 0) * w01 +
+    (snap.normals513[i11 * 3 + 1] ?? 0) * w11;
   const bilerp4 = (arr: Float32Array, ch: number): number =>
-    arr[i00 * 4 + ch]! * w00 +
-    arr[i10 * 4 + ch]! * w10 +
-    arr[i01 * 4 + ch]! * w01 +
-    arr[i11 * 4 + ch]! * w11;
+    (arr[i00 * 4 + ch] ?? 0) * w00 +
+    (arr[i10 * 4 + ch] ?? 0) * w10 +
+    (arr[i01 * 4 + ch] ?? 0) * w01 +
+    (arr[i11 * 4 + ch] ?? 0) * w11;
   return {
     y: bilinearSampleField(snap.heights513, snap.domain, wx, wz),
     slopeDeg: Math.acos(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI),
@@ -139,8 +174,7 @@ function softBand(v: number, lo: number, hi: number, feather: number): number {
 }
 
 function passesEcology(s: ReturnType<typeof sampleEcologyAt>, eco: EcologyFilter): boolean {
-  // Enforce natural alpine timberline (~96m) so exposed high mountain ridges stay bare rock
-  const maxTreeElev = Math.min(eco.heightM[1], 96.0);
+  const maxTreeElev = Math.min(eco.heightM[1], ALPINE_TIMBERLINE_MAX_ELEVATION_M);
   return (
     inRange(s.y, [eco.heightM[0], maxTreeElev]) &&
     inRange(s.slopeDeg, eco.slopeDegrees) &&
@@ -195,7 +229,7 @@ function sampleSparseLattice(
   const minZ = originZ + edgeMargin;
   const cellsX = Math.floor((extentX - edgeMargin * 2) / spacingM);
   const cellsZ = Math.floor((extentZ - edgeMargin * 2) / spacingM);
-  const temp: SparseCandidate[] = [];
+  const candidates: SparseCandidate[] = [];
   for (let cz = 0; cz < cellsZ; cz++) {
     for (let cx = 0; cx < cellsX; cx++) {
       const [h0, h1, h2, h3] = hashCellSlot(ecoSeed, tag, cx, cz, 0);
@@ -207,7 +241,7 @@ function sampleSparseLattice(
       const sample = sampleEcologyAt(snap, wx, wz);
       if (!passesEcology(sample, eco)) continue;
       const [v0, v1, v2, v3] = hashCellSlot(ecoSeed, tag + 1, cx, cz, h2 & 0xff);
-      temp.push({
+      candidates.push({
         p: h2,
         x: wx,
         y: sample.y + yOffset,
@@ -220,18 +254,25 @@ function sampleSparseLattice(
       });
     }
   }
-  temp.sort((a, b) => b.p - a.p || a.x - b.x || a.z - b.z);
-  const limit = Math.min(cap, temp.length);
-  for (let i = 0; i < limit; i++) {
-    const it = temp[i]!;
-    out.push(it.x, it.y, it.z, it.yaw, it.sXZ, it.sY, it.sp, it.vr);
+  const sortedCandidates = candidates.toSorted((a, b) => b.p - a.p || a.x - b.x || a.z - b.z);
+  for (const candidate of sortedCandidates.slice(0, cap)) {
+    out.push(
+      candidate.x,
+      candidate.y,
+      candidate.z,
+      candidate.yaw,
+      candidate.sXZ,
+      candidate.sY,
+      candidate.sp,
+      candidate.vr,
+    );
   }
 }
 
 export function generateEcosystemPlacements(
   recipe: TerrainRecipe,
   snapshot: TerrainSnapshotResult,
-  vegetation: VegetationProfile = DEFAULT_VEGETATION_CATALOG.profiles.default!,
+  vegetation: VegetationProfile = getDefaultVegetationProfile(),
 ): EcosystemPlacementResult {
   const ecoSeed = deriveEcosystemSeed(recipe.rootSeed, vegetation.seed);
   const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = snapshot.domain;
@@ -240,7 +281,7 @@ export function generateEcosystemPlacements(
   let trees = new Float32Array(0);
   let treeCount = 0;
   const treeLayer = vegetation.tree.enabled ? vegetation.tree.layers[0] : undefined;
-  const speciesSpec = DEFAULT_VEGETATION_CATALOG.treeSpecies[0]!;
+  const speciesSpec = getPrimaryTreeSpecies();
   if (treeLayer) {
     const cap = Math.min(TREE_RESIDENT_CAP, treeLayer.value.residentBudget);
     const eco = treeLayer.intent.ecology;
@@ -280,14 +321,14 @@ export function generateEcosystemPlacements(
         if (minDistToConstraints(wx, wz, recipe.constraints) < clearanceM) continue;
         const sample = sampleEcologyAt(snapshot, wx, wz);
         if (!passesEcology(sample, eco)) continue;
-        // Organic subalpine treeline thinning: trees only root on grassy/loamy soil and thin out below bare rock
         const soilCover = sample.grass + sample.damp;
-        const treeAffinity =
-          softBand(sample.y, eco.heightM[0], 66.0, 20.0) *
+        const subalpineTreeAffinity =
+          softBand(sample.y, eco.heightM[0], SUBALPINE_TREELINE_UPPER_BAND_M, 20.0) *
           smoothstep(0.52, 0.18, sample.rock) *
           smoothstep(0.24, 0.56, soilCover);
         const [v0, v1, v2, v3] = hashCellSlot(ecoSeed, 2, cx, cz, h2 & 0xff);
-        if (treeAffinity < 0.06 || toUnit((v2 ^ v3) >>> 0) > treeAffinity) continue;
+        if (subalpineTreeAffinity < 0.06 || toUnit((v2 ^ v3) >>> 0) > subalpineTreeAffinity)
+          continue;
         cands.push({
           p: h2,
           x: wx,
@@ -301,14 +342,14 @@ export function generateEcosystemPlacements(
         });
       }
     }
-    cands.sort((a, b) => b.p - a.p || a.x - b.x || a.z - b.z);
+    const sortedCandidates = cands.toSorted((a, b) => b.p - a.p || a.x - b.x || a.z - b.z);
 
     const minSpacingSq = 4.8 * 4.8;
     const gridW = Math.ceil(extentX / 5) + 1;
     const buckets = new Map<number, number[]>();
     const accepted: typeof cands = [];
-    for (let i = 0; i < cands.length && accepted.length < cap; i++) {
-      const cand = cands[i]!;
+    for (const cand of sortedCandidates) {
+      if (accepted.length >= cap) break;
       const gx = Math.floor((cand.x - originX) / 5);
       const gz = Math.floor((cand.z - originZ) / 5);
       let tooClose = false;
@@ -316,9 +357,12 @@ export function generateEcosystemPlacements(
         for (let dx = -1; dx <= 1 && !tooClose; dx++) {
           const list = buckets.get((gz + dz) * gridW + (gx + dx));
           if (!list) continue;
-          for (let k = 0; k < list.length; k++) {
-            const o = accepted[list[k]!]!;
-            if ((o.x - cand.x) ** 2 + (o.z - cand.z) ** 2 < minSpacingSq) {
+          for (const existingIdx of list) {
+            const existing = accepted[existingIdx];
+            if (
+              existing &&
+              (existing.x - cand.x) ** 2 + (existing.z - cand.z) ** 2 < minSpacingSq
+            ) {
               tooClose = true;
               break;
             }
@@ -336,9 +380,8 @@ export function generateEcosystemPlacements(
 
     treeCount = accepted.length;
     trees = new Float32Array(treeCount * TREE_STRIDE);
-    for (let i = 0; i < treeCount; i++) {
-      const t = accepted[i]!;
-      trees.set([t.x, t.y, t.z, t.yaw, t.sXZ, t.sY, t.v, t.s24], i * TREE_STRIDE);
+    for (const [index, t] of accepted.entries()) {
+      trees.set([t.x, t.y, t.z, t.yaw, t.sXZ, t.sY, t.v, t.s24], index * TREE_STRIDE);
     }
   }
 
@@ -394,21 +437,20 @@ export function generateEcosystemPlacements(
   const cellZ = extentZ / (samplesZ - 1);
   for (let i = 0; i < samplesX * samplesZ; i++) {
     const slope =
-      Math.acos(Math.max(-1, Math.min(1, snapshot.normals513[i * 3 + 1]!))) * (180 / Math.PI);
-    const gp = snapshot.signals513[i * 4]!;
-    const gw = snapshot.semanticWeights513[i * 4]!;
-    const dw = snapshot.semanticWeights513[i * 4 + 1]!;
-    const rw = snapshot.semanticWeights513[i * 4 + 2]!;
-    const mw = snapshot.semanticWeights513[i * 4 + 3]!;
-    const moist = snapshot.signals513[i * 4 + 1]!;
-    const exp = snapshot.signals513[i * 4 + 2]!;
-    let rawCov = 0;
+      Math.acos(Math.max(-1, Math.min(1, snapshot.normals513[i * 3 + 1] ?? 1))) * (180 / Math.PI);
+    const gp = snapshot.signals513[i * 4] ?? 0;
+    const gw = snapshot.semanticWeights513[i * 4] ?? 0;
+    const dw = snapshot.semanticWeights513[i * 4 + 1] ?? 0;
+    const rw = snapshot.semanticWeights513[i * 4 + 2] ?? 0;
+    const mw = snapshot.semanticWeights513[i * 4 + 3] ?? 0;
+    const moist = snapshot.signals513[i * 4 + 1] ?? 0;
+    const exp = snapshot.signals513[i * 4 + 2] ?? 0;
+    let featheredDenseCoverage = 0;
     if (denseEco) {
-      // Continuous feathered ecology envelope — eliminates abrupt boolean contour cutoffs on slopes
       const hFade = softBand(
-        snapshot.heights513[i]!,
+        snapshot.heights513[i] ?? 0,
         denseEco.heightM[0],
-        Math.min(denseEco.heightM[1], 112.0),
+        Math.min(denseEco.heightM[1], DENSE_GRASS_ALPINE_CAP_M),
         22.0,
       );
       const sFade =
@@ -438,15 +480,17 @@ export function generateEcosystemPlacements(
           exp,
         );
       const gpFade = Math.pow(1 - clamp01(gp), 1.6);
-      rawCov = clamp01(hFade * sFade * gFade * dFade * rFade * mFade * eFade * gpFade);
+      featheredDenseCoverage = clamp01(
+        hFade * sFade * gFade * dFade * rFade * mFade * eFade * gpFade,
+      );
     }
-    vegMacro513[i * 4] = Math.round(rawCov * 255);
-    vegMacro513[i * 4 + 1] = Math.round(rawCov * clamp01(gw + 0.35 * mw) * 255);
+    vegMacro513[i * 4] = Math.round(featheredDenseCoverage * 255);
+    vegMacro513[i * 4 + 1] = Math.round(featheredDenseCoverage * clamp01(gw + 0.35 * mw) * 255);
     vegMacro513[i * 4 + 3] = Math.round(clamp01(gp) * 255);
   }
   for (let i = 0; i < treeCount; i++) {
-    const cx = Math.round((trees[i * TREE_STRIDE]! - originX) / cellX);
-    const cz = Math.round((trees[i * TREE_STRIDE + 2]! - originZ) / cellZ);
+    const cx = Math.round(((trees[i * TREE_STRIDE] ?? 0) - originX) / cellX);
+    const cz = Math.round(((trees[i * TREE_STRIDE + 2] ?? 0) - originZ) / cellZ);
     for (let dz = -2; dz <= 2; dz++) {
       const pz = cz + dz;
       if (pz < 0 || pz >= samplesZ) continue;
@@ -458,7 +502,7 @@ export function generateEcosystemPlacements(
           Math.round(Math.max(0, 1 - Math.hypot(dx * cellX, dz * cellZ) / 7.5) * 255),
         );
         const bIdx = (pz * samplesX + px) * 4 + 2;
-        if (v > vegMacro513[bIdx]!) vegMacro513[bIdx] = v;
+        if (v > (vegMacro513[bIdx] ?? 0)) vegMacro513[bIdx] = v;
       }
     }
   }

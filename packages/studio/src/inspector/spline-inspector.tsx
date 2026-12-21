@@ -19,11 +19,16 @@ import type { StudioLogEntry, StudioSelection } from './types';
 export interface SplineInspectorProps {
   store: DocumentStore;
   selection:
-    | { kind: 'constraint'; constraintIndex: number; pointIndex?: number }
-    | { kind: 'mountainChain'; operatorIndex: number; chainIndex: number; pointIndex?: number };
+    | { kind: 'constraint'; constraintIndex: number; pointIndex?: number | undefined }
+    | {
+        kind: 'mountainChain';
+        operatorIndex: number;
+        chainIndex: number;
+        pointIndex?: number | undefined;
+      };
   onSelect: (selection: StudioSelection) => void;
-  onActivateSplineTool?: () => void;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onActivateSplineTool?: (() => void) | undefined;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }
 
 const CONSTRAINT_KIND_LABELS: Record<TerrainConstraint['kind'], string> = {
@@ -202,9 +207,11 @@ export function SplineInspector({
           }
           onSwapPoints={(a, b) =>
             updateConstraint((c) => {
-              const tmp = c.pointsXzM[a]!;
-              c.pointsXzM[a] = c.pointsXzM[b]!;
-              c.pointsXzM[b] = tmp;
+              const pointA = c.pointsXzM[a];
+              const pointB = c.pointsXzM[b];
+              if (!pointA || !pointB) return;
+              c.pointsXzM[a] = pointB;
+              c.pointsXzM[b] = pointA;
             }, '调整路径节点顺序')
           }
           onDeletePoint={(idx) =>
@@ -354,9 +361,11 @@ export function SplineInspector({
         }
         onSwapPoints={(a, b) =>
           updateChain((c) => {
-            const tmp = c.anchorsXzM[a]!;
-            c.anchorsXzM[a] = c.anchorsXzM[b]!;
-            c.anchorsXzM[b] = tmp;
+            const pointA = c.anchorsXzM[a];
+            const pointB = c.anchorsXzM[b];
+            if (!pointA || !pointB) return;
+            c.anchorsXzM[a] = pointB;
+            c.anchorsXzM[b] = pointA;
           }, '调整山脉节点顺序')
         }
         onDeletePoint={(idx) =>

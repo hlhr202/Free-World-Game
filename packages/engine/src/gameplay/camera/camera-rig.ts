@@ -38,8 +38,8 @@ export interface CameraRigMathInput {
   aimBlend: number;
   dt: number;
   config: CameraConfig;
-  impulse?: CameraImpulseState | null;
-  springArmCast?: SpringArmCastFn;
+  impulse?: CameraImpulseState | null | undefined;
+  springArmCast?: SpringArmCastFn | undefined;
 }
 
 export interface CameraRigEvalResult {
@@ -57,9 +57,9 @@ export interface CameraRigUpdateParams {
   playerPosition: Vec3Obj;
   aiming: boolean;
   dt: number;
-  physics?: PhysicsWorld;
-  camera?: PerspectiveCamera;
-  excludeColliderHandle?: number;
+  physics?: PhysicsWorld | undefined;
+  camera?: PerspectiveCamera | undefined;
+  excludeColliderHandle?: number | undefined;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -265,7 +265,7 @@ export class CameraRig {
   private impulseCounter = 0;
 
   constructor(config?: CameraConfig) {
-    this.config = config ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default!.camera;
+    this.config = config ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default.camera;
   }
 
   setConfig(config: CameraConfig): void {
@@ -331,9 +331,10 @@ export class CameraRig {
     const maxPitch = params.aiming ? this.config.aim.pitchMax : this.config.orbit.pitchMax;
     this.pitch = clamp(this.pitch, minPitch, maxPitch);
 
-    const springArmCast: SpringArmCastFn | undefined = params.physics
+    const physicsWorld = params.physics;
+    const springArmCast: SpringArmCastFn | undefined = physicsWorld
       ? (origin, radius, dir, maxDist) =>
-          params.physics!.castSphere(
+          physicsWorld.castSphere(
             origin,
             radius,
             dir,

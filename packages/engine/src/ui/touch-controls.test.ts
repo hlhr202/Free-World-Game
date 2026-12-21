@@ -1,6 +1,10 @@
-import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vite-plus/test';
-import { InputManager } from '../core/input';
+import {
+  InputManager,
+  type InputDocumentLike,
+  type InputTargetLike,
+  type InputWindowLike,
+} from '../core/input';
 import {
   DEFAULT_LOCOMOTION_CONFIG,
   createInitialPlayerFsmState,
@@ -14,28 +18,36 @@ import {
 } from './touch-controls';
 import { TOUCH_BUTTONS, TOUCH_SKILL_META, TOUCH_WEAPONS } from './touch-icons';
 
-function createTestInputManager(): { im: InputManager; win: EventEmitter } {
-  const win = new EventEmitter();
-  const doc = new EventEmitter();
-  const target = new EventEmitter();
-  (globalThis as Record<string, unknown>).HTMLInputElement = class {};
-  (globalThis as Record<string, unknown>).HTMLTextAreaElement = class {};
-  (globalThis as Record<string, unknown>).HTMLSelectElement = class {};
-  globalThis.window = Object.assign(win, {
-    addEventListener: win.on.bind(win),
-    removeEventListener: win.off.bind(win),
-  }) as unknown as Window & typeof globalThis;
-  globalThis.document = Object.assign(doc, {
-    activeElement: null,
-    pointerLockElement: null,
-    addEventListener: doc.on.bind(doc),
-    removeEventListener: doc.off.bind(doc),
-  }) as unknown as Document;
-  const canvas = Object.assign(target, {
-    addEventListener: target.on.bind(target),
-    removeEventListener: target.off.bind(target),
-  }) as unknown as HTMLElement;
-  return { im: new InputManager(canvas), win };
+class FakeEventTarget implements InputWindowLike, InputTargetLike {
+  private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
+
+  addEventListener(event: string, listener: (payload: never) => void): void {
+    const bucket = this.listeners.get(event) ?? new Set();
+    bucket.add(listener as (payload: unknown) => void);
+    this.listeners.set(event, bucket);
+  }
+
+  removeEventListener(event: string, listener: (payload: never) => void): void {
+    this.listeners.get(event)?.delete(listener as (payload: unknown) => void);
+  }
+
+  emit(event: string, payload?: unknown): void {
+    for (const listener of this.listeners.get(event) ?? []) {
+      listener(payload);
+    }
+  }
+}
+
+class FakeDocument extends FakeEventTarget implements InputDocumentLike {
+  activeElement: unknown = null;
+  pointerLockElement: unknown = null;
+}
+
+function createTestInputManager(): { im: InputManager; win: FakeEventTarget } {
+  const win = new FakeEventTarget();
+  const doc = new FakeDocument();
+  const canvas = new FakeEventTarget();
+  return { im: new InputManager(canvas, { win, doc }), win };
 }
 
 describe('mobile landscape touch controls', () => {
@@ -52,19 +64,16 @@ describe('mobile landscape touch controls', () => {
   });
 
   it('solves floating analog joystick deadzone, ramp, and base follow beyond radius', () => {
-    // Inside deadzone -> zero movement
     const dead = computeFloatingStick(120, 260, 120, 260 - STICK_RADIUS * STICK_DEAD_ZONE * 0.8);
     expect(dead.forward).toBe(0);
     expect(dead.right).toBe(0);
     expect(dead.centerX).toBe(120);
 
-    // Halfway between deadzone and rim -> partial analog speed
     const midDist = STICK_RADIUS * ((1 + STICK_DEAD_ZONE) * 0.5);
     const half = computeFloatingStick(120, 260, 120, 260 - midDist);
     expect(half.forward).toBeCloseTo(0.5, 4);
     expect(half.right).toBeCloseTo(0, 5);
 
-    // Dragged 30px past rim to the right -> base pulls 30px right and output clamps to +1 right
     const pulled = computeFloatingStick(120, 260, 120 + STICK_RADIUS + 30, 260);
     expect(pulled.centerX).toBeCloseTo(150, 5);
     expect(pulled.knobX).toBeCloseTo(STICK_RADIUS, 5);
@@ -78,10 +87,8 @@ describe('mobile landscape touch controls', () => {
     expect(TOUCH_SKILL_META[6]?.toggle).toBe(true);
     expect(TOUCH_SKILL_META[1]).toBeUndefined();
 
-    for (let i = 0; i < TOUCH_BUTTONS.length; i++) {
-      for (let j = i + 1; j < TOUCH_BUTTONS.length; j++) {
-        const a = TOUCH_BUTTONS[i]!;
-        const b = TOUCH_BUTTONS[j]!;
+    for (const [index, a] of TOUCH_BUTTONS.entries()) {
+      for (const b of TOUCH_BUTTONS.slice(index + 1)) {
         const ax = a.right + a.size * 0.5;
         const ay = a.bottom + a.size * 0.5;
         const bx = b.right + b.size * 0.5;
@@ -98,13 +105,11 @@ describe('mobile landscape touch controls', () => {
     im.setVirtualMoveAxes(0.4, -0.3);
     expect(im.getMoveAxes()).toEqual({ forward: 0.4, right: -0.3 });
 
-    // Physical WASD overrides virtual joystick while pressed
     win.emit('keydown', { code: 'KeyW', preventDefault() {} });
     expect(im.getMoveAxes()).toEqual({ forward: 1, right: 0 });
     win.emit('keyup', { code: 'KeyW' });
     expect(im.getMoveAxes()).toEqual({ forward: 0.4, right: -0.3 });
 
-    // Virtual button tap & hold semantics + look delta
     im.pressVirtual('Digit5');
     im.releaseVirtual('Digit5');
     expect(im.consumeWeaponSlot()).toBe(5);
@@ -112,7 +117,6 @@ describe('mobile landscape touch controls', () => {
     expect(im.consumePointerDelta()).toEqual({ dx: 24, dy: -12 });
     im.endFrame();
 
-    // Analog walk speed vs full keyboard sprint speed in locomotion FSM
     const walkState = createInitialPlayerFsmState();
     const walkOut = tickPlayerFsm(
       walkState,
@@ -128,7 +132,6 @@ describe('mobile landscape touch controls', () => {
     );
     expect(walkOut.desiredDeltaZ).toBeCloseTo(-DEFAULT_LOCOMOTION_CONFIG.speed * 0.4 * 0.1, 4);
 
-    // Diagonal keyboard (1, 1) still clamps to 1.0x speed
     const diagState = createInitialPlayerFsmState();
     const diagOut = tickPlayerFsm(
       diagState,
@@ -145,7 +148,6 @@ describe('mobile landscape touch controls', () => {
     const diagDist = Math.hypot(diagOut.desiredDeltaX, diagOut.desiredDeltaZ);
     expect(diagDist).toBeCloseTo(DEFAULT_LOCOMOTION_CONFIG.speed * 0.1, 4);
 
-    // Blur zeroes virtual axes
     win.emit('blur');
     expect(im.getMoveAxes()).toEqual({ forward: 0, right: 0 });
     im.dispose();

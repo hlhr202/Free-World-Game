@@ -206,7 +206,7 @@ export function WeaponMeleePanel({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-foreground">第 {idx + 1} 段</span>
-                <Select<string>
+                <Select
                   value={clipRef.clip}
                   onValueChange={(nextClip) => {
                     if (!nextClip) return;
@@ -214,7 +214,7 @@ export function WeaponMeleePanel({
                       slotId,
                       (w) => {
                         if (w.module.kind === 'MeleeCombo' && w.module.combo.segmentClips[idx]) {
-                          w.module.combo.segmentClips[idx]!.clip = nextClip;
+                          w.module.combo.segmentClips[idx].clip = nextClip;
                         }
                       },
                       '更换连段动画片段',

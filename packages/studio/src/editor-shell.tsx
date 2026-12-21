@@ -8,7 +8,7 @@ export * from './state/studio-types';
 export function mountEditor(host: EditorMountContext): EditorHandle {
   const parent = host.container ?? document.getElementById('app') ?? document.body;
   const mountEl = document.createElement('div');
-  mountEl.dataset.testid = 'studio-editor-host';
+  mountEl.dataset['testid'] = 'studio-editor-host';
   parent.appendChild(mountEl);
 
   let fallbackOpen = true;

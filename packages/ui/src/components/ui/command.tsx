@@ -132,12 +132,15 @@ export function CommandSeparator({ className, ...props }: CommandSeparatorProps)
   );
 }
 
-export type CommandItemProps = ComponentProps<typeof CommandPrimitive.Item>;
+export type CommandItemProps = Omit<ComponentProps<typeof CommandPrimitive.Item>, 'disabled'> & {
+  disabled?: boolean | undefined;
+};
 
-export function CommandItem({ className, ...props }: CommandItemProps) {
+export function CommandItem({ className, disabled, ...props }: CommandItemProps) {
   return (
     <CommandPrimitive.Item
       data-slot="command-item"
+      {...(disabled !== undefined ? { disabled } : {})}
       className={cn(
         'relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-xs outline-none select-none transition-colors',
         'data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground',

@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { NumberScrubber } from './number-scrubber';
@@ -28,8 +29,21 @@ export interface Vec3FieldProps<T extends Vec3Value = Vec3Object> {
   className?: string | undefined;
 }
 
+type AnyVec3FieldProps =
+  | Vec3FieldProps<[number, number, number]>
+  | Vec3FieldProps<readonly [number, number, number]>
+  | Vec3FieldProps;
+
 function isVec3Tuple(val: Vec3Value): val is Vec3Tuple {
   return Array.isArray(val);
+}
+
+function isTupleVec3FieldProps(
+  props: AnyVec3FieldProps,
+): props is
+  | Vec3FieldProps<[number, number, number]>
+  | Vec3FieldProps<readonly [number, number, number]> {
+  return isVec3Tuple(props.value);
 }
 
 function readAxis(val: Vec3Value, axis: 0 | 1 | 2): number {
@@ -39,14 +53,16 @@ function readAxis(val: Vec3Value, axis: 0 | 1 | 2): number {
   return axis === 0 ? val.x : axis === 1 ? val.y : val.z;
 }
 
-function writeAxis<T extends Vec3Value>(val: T, axis: 0 | 1 | 2, nextComp: number): T {
-  const x = axis === 0 ? nextComp : readAxis(val, 0);
-  const y = axis === 1 ? nextComp : readAxis(val, 1);
-  const z = axis === 2 ? nextComp : readAxis(val, 2);
-  if (isVec3Tuple(val)) {
-    return [x, y, z] as unknown as T;
+function emitAxisUpdate(props: AnyVec3FieldProps, axis: 0 | 1 | 2, nextComponent: number): void {
+  const x = axis === 0 ? nextComponent : readAxis(props.value, 0);
+  const y = axis === 1 ? nextComponent : readAxis(props.value, 1);
+  const z = axis === 2 ? nextComponent : readAxis(props.value, 2);
+  if (isTupleVec3FieldProps(props)) {
+    const nextTuple: [number, number, number] = [x, y, z];
+    props.onChange(nextTuple);
+    return;
   }
-  return { x, y, z } as unknown as T;
+  props.onChange({ x, y, z });
 }
 
 const AXIS_CONFIG = [
@@ -70,22 +86,25 @@ const AXIS_CONFIG = [
   },
 ] as const;
 
-export function Vec3Field<T extends Vec3Value = Vec3Object>({
-  label,
-  value,
-  onChange,
-  unit,
-  step = 0.1,
-  precision = 2,
-  min,
-  max,
-  disabled = false,
-  resetLabel,
-  onReset,
-  onTransactionStart,
-  onTransactionEnd,
-  className,
-}: Vec3FieldProps<T>) {
+export function Vec3Field(props: Vec3FieldProps<[number, number, number]>): ReactElement;
+export function Vec3Field(props: Vec3FieldProps<readonly [number, number, number]>): ReactElement;
+export function Vec3Field(props: Vec3FieldProps): ReactElement;
+export function Vec3Field(props: AnyVec3FieldProps): ReactElement {
+  const {
+    label,
+    value,
+    unit,
+    step = 0.1,
+    precision = 2,
+    min,
+    max,
+    disabled = false,
+    resetLabel,
+    onReset,
+    onTransactionStart,
+    onTransactionEnd,
+    className,
+  } = props;
   const resetTitle = resetLabel ?? `重置${label}`;
 
   return (
@@ -114,7 +133,7 @@ export function Vec3Field<T extends Vec3Value = Vec3Object>({
             labelClassName={axis.pillClass}
             ariaLabel={`${label} ${axis.key}`}
             value={readAxis(value, axis.index)}
-            onChange={(nextComp) => onChange(writeAxis(value, axis.index, nextComp))}
+            onChange={(nextComp) => emitAxisUpdate(props, axis.index, nextComp)}
             unit={unit}
             step={step}
             precision={precision}

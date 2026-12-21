@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { DEFAULT_TERRAIN_RECIPE_CATALOG } from '@free-world/shared';
-import { DEFAULT_VEGETATION_CATALOG } from '@free-world/shared';
 import {
   generateEcosystemPlacements,
+  getDefaultVegetationProfile,
   SPARSE_SPECIES_IDS,
   SPARSE_STRIDE,
   TREE_RESIDENT_CAP,
@@ -24,8 +24,8 @@ import {
 } from './terrain.worker';
 
 describe('terrain-noise & 7-stage pipeline', () => {
-  const recipe = DEFAULT_TERRAIN_RECIPE_CATALOG.recipes['showcase/cdlod']!;
-  const vegetation = DEFAULT_VEGETATION_CATALOG.profiles.default!;
+  const recipe = DEFAULT_TERRAIN_RECIPE_CATALOG.recipes['showcase/cdlod'];
+  const vegetation = getDefaultVegetationProfile();
 
   it('derives deterministic 4-lane FNV-1a node seeds and bounded OpenSimplex2 samples', () => {
     const s1 = deriveNodeSeed(recipe.rootSeed, 'base', 'base_landform', 1, 'octave_0');
@@ -70,11 +70,10 @@ describe('terrain-noise & 7-stage pipeline', () => {
 
   it('builds CDLOD mip chain (513->257->129->65->33->17) and 200x200m playable core', () => {
     const snap = generateTerrainSnapshot(recipe);
-    const expectedDims = [513, 257, 129, 65, 33, 17];
+    const expectedDims = [513, 257, 129, 65, 33, 17] as const;
     expect(snap.heightMips).toHaveLength(expectedDims.length);
-    for (let i = 0; i < expectedDims.length; i++) {
-      const d = expectedDims[i]!;
-      expect(snap.heightMips[i]!.length).toBe(d * d);
+    for (const [index, dim] of expectedDims.entries()) {
+      expect(snap.heightMips[index]?.length).toBe(dim * dim);
     }
     expect(snap.heights513.length).toBe(513 * 513);
     expect(snap.normals513.length).toBe(513 * 513 * 3);
@@ -104,26 +103,24 @@ describe('terrain-noise & 7-stage pipeline', () => {
       expect(Math.abs(h)).toBeLessThan(0.25);
     }
 
-    // Outer boundary drop (PlateauDownfold dropM: 100) vs inner plateau
-    const edgeH = snap.heights513[0]!;
-    const innerH = bilinearSampleField(snap.heights513, snap.domain, 0, 0);
-    expect(edgeH).toBeLessThan(innerH - 50);
+    const outerBoundaryHeightM = snap.heights513[0] ?? 0;
+    const innerPlateauHeightM = bilinearSampleField(snap.heights513, snap.domain, 0, 0);
+    expect(outerBoundaryHeightM).toBeLessThan(innerPlateauHeightM - 50);
 
-    // Semantic weights sum == 1.0 +/- 1e-5 & unit normals
     const total = samplesX * samplesZ;
     let maxWeightErr = 0;
     let maxNormalErr = 0;
     for (let i = 0; i < total; i++) {
-      const w0 = snap.semanticWeights513[i * 4]!;
-      const w1 = snap.semanticWeights513[i * 4 + 1]!;
-      const w2 = snap.semanticWeights513[i * 4 + 2]!;
-      const w3 = snap.semanticWeights513[i * 4 + 3]!;
+      const w0 = snap.semanticWeights513[i * 4] ?? -1;
+      const w1 = snap.semanticWeights513[i * 4 + 1] ?? -1;
+      const w2 = snap.semanticWeights513[i * 4 + 2] ?? -1;
+      const w3 = snap.semanticWeights513[i * 4 + 3] ?? -1;
       if (w0 < 0 || w1 < 0 || w2 < 0 || w3 < 0) throw new Error('Negative semantic weight');
       maxWeightErr = Math.max(maxWeightErr, Math.abs(w0 + w1 + w2 + w3 - 1.0));
 
-      const nx = snap.normals513[i * 3]!;
-      const ny = snap.normals513[i * 3 + 1]!;
-      const nz = snap.normals513[i * 3 + 2]!;
+      const nx = snap.normals513[i * 3] ?? 0;
+      const ny = snap.normals513[i * 3 + 1] ?? 0;
+      const nz = snap.normals513[i * 3 + 2] ?? 0;
       if (ny <= 0) throw new Error('Non-upward terrain normal');
       maxNormalErr = Math.max(maxNormalErr, Math.abs(Math.hypot(nx, ny, nz) - 1.0));
     }
@@ -147,15 +144,18 @@ describe('terrain-noise & 7-stage pipeline', () => {
     expect(ecoA.trees.length).toBe(ecoA.treeCount * TREE_STRIDE);
     expect(hashFloat32ArrayFnv1a(ecoA.trees)).toBe(hashFloat32ArrayFnv1a(ecoB.trees));
 
+    const arenaOriginExclusionRadiusM = 18.5;
+    const playerSpawnExclusionRadiusM = 11.0;
+
     for (let i = 0; i < ecoA.treeCount; i++) {
       const o = i * TREE_STRIDE;
-      const x = ecoA.trees[o]!;
-      const y = ecoA.trees[o + 1]!;
-      const z = ecoA.trees[o + 2]!;
-      const yaw = ecoA.trees[o + 3]!;
-      const sXZ = ecoA.trees[o + 4]!;
-      const sY = ecoA.trees[o + 5]!;
-      const variant = ecoA.trees[o + 6]!;
+      const x = ecoA.trees[o] ?? Number.NaN;
+      const y = ecoA.trees[o + 1] ?? Number.NaN;
+      const z = ecoA.trees[o + 2] ?? Number.NaN;
+      const yaw = ecoA.trees[o + 3] ?? Number.NaN;
+      const sXZ = ecoA.trees[o + 4] ?? Number.NaN;
+      const sY = ecoA.trees[o + 5] ?? Number.NaN;
+      const variant = ecoA.trees[o + 6] ?? Number.NaN;
 
       expect(x).toBeGreaterThanOrEqual(-800);
       expect(x).toBeLessThanOrEqual(800);
@@ -171,15 +171,14 @@ describe('terrain-noise & 7-stage pipeline', () => {
       expect(Number.isInteger(variant)).toBe(true);
       expect(variant).toBeGreaterThanOrEqual(0);
       expect(variant).toBeLessThan(6);
-      // Arena & player spawn exclusion
-      expect(Math.hypot(x, z)).toBeGreaterThanOrEqual(18.5);
-      expect(Math.hypot(x, z + 14)).toBeGreaterThanOrEqual(11.0);
+      expect(Math.hypot(x, z)).toBeGreaterThanOrEqual(arenaOriginExclusionRadiusM);
+      expect(Math.hypot(x, z + 14)).toBeGreaterThanOrEqual(playerSpawnExclusionRadiusM);
     }
 
     expect(ecoA.sparseCount).toBeGreaterThan(50);
     expect(ecoA.sparseFoliage.length).toBe(ecoA.sparseCount * SPARSE_STRIDE);
     for (let i = 0; i < ecoA.sparseCount; i++) {
-      const sp = ecoA.sparseFoliage[i * SPARSE_STRIDE + 6]!;
+      const sp = ecoA.sparseFoliage[i * SPARSE_STRIDE + 6] ?? -1;
       expect(sp).toBeGreaterThanOrEqual(0);
       expect(sp).toBeLessThan(SPARSE_SPECIES_IDS.length);
     }
@@ -221,8 +220,8 @@ describe('terrain-noise & 7-stage pipeline', () => {
         },
         0,
       );
-      for (let c = 0; c < 4; c++) {
-        maxStepDelta = Math.max(maxStepDelta, Math.abs(cur[c]! - prev[c]!));
+      for (const channel of [0, 1, 2, 3] as const) {
+        maxStepDelta = Math.max(maxStepDelta, Math.abs(cur[channel] - prev[channel]));
       }
       prev = cur;
     }
@@ -239,18 +238,21 @@ describe('terrain-noise & 7-stage pipeline', () => {
     expect(snap.domain.maxHeight).toBeGreaterThan(140);
     expect(snap.domain.maxHeight).toBeLessThan(280);
 
-    // Ensure inner domain (including road embankments & alpine headwalls) has zero vertical cliff shocks or spikes
     const { samplesX, samplesZ, extentX } = snap.domain;
     const cellM = extentX / (samplesX - 1);
-    let maxInnerSlope = 0;
+    let maxInnerDomainSlope = 0;
     for (let z = 48; z < samplesZ - 48; z++) {
       for (let x = 48; x < samplesX - 48; x++) {
-        const c = snap.heights513[z * samplesX + x]!;
-        const r = snap.heights513[z * samplesX + x + 1]!;
-        const d = snap.heights513[(z + 1) * samplesX + x]!;
-        maxInnerSlope = Math.max(maxInnerSlope, Math.abs(c - r) / cellM, Math.abs(c - d) / cellM);
+        const centerH = snap.heights513[z * samplesX + x] ?? 0;
+        const rightH = snap.heights513[z * samplesX + x + 1] ?? 0;
+        const downH = snap.heights513[(z + 1) * samplesX + x] ?? 0;
+        maxInnerDomainSlope = Math.max(
+          maxInnerDomainSlope,
+          Math.abs(centerH - rightH) / cellM,
+          Math.abs(centerH - downH) / cellM,
+        );
       }
     }
-    expect(maxInnerSlope).toBeLessThan(2.25);
+    expect(maxInnerDomainSlope).toBeLessThan(2.25);
   });
 });

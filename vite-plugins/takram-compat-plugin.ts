@@ -4,12 +4,6 @@ const GEOSPATIAL_WEBGPU_SUFFIX = '/@takram/three-geospatial/build/webgpu.js';
 const GEOSPATIAL_LAYOUT_NAME_RE =
   /if\s*\(\s*"layout"\s*in\s*s\s*&&\s*s\.layout\s+instanceof\s+([A-Za-z_$][\w$]*)\s*\)\s*\{\s*if\s*\(\s*s\.layout\.name\s*==\s*null\s*\)\s*throw\s+new\s+Error\("Struct name is required\."\);\s*return\s+s\.layout\.name;\s*\}/;
 
-/**
- * Compatibility transform for `@takram/three-atmosphere@0.19.1/webgpu` and
- * `@takram/three-geospatial@0.9.1/webgpu` running against `three@0.187.0`, where
- * `tsl.struct()` returns a function proxy with `.isStructTypeNode` and `.name`
- * directly rather than `.layout`.
- */
 const NODE_UTILS_ATMOS_RE =
   /import\s*\{\s*hash\s+as\s+([A-Za-z_$][\w$]*)\s*\}\s*from\s*"three\/src\/nodes\/core\/NodeUtils\.js";/;
 const NODE_UTILS_GEO_RE =
@@ -28,10 +22,10 @@ export function transformTakramWebgpuCompat(
       'import { NodeUtils as __takramNodeUtils } from "three/tsl"; const $1 = __takramNodeUtils.hash;',
     );
     const cubeMatch = /,\s*WebGLCubeRenderTarget\s+as\s+([A-Za-z_$][\w$]*)/.exec(patched);
-    if (cubeMatch) {
-      const alias = cubeMatch[1]!;
+    const cubeAlias = cubeMatch?.[1];
+    if (cubeMatch && cubeAlias) {
       patched = patched.replace(cubeMatch[0], '');
-      patched = `import { CubeRenderTarget as ${alias} } from "three/webgpu";\n${patched}`;
+      patched = `import { CubeRenderTarget as ${cubeAlias} } from "three/webgpu";\n${patched}`;
     }
     patched = patched.replaceAll('Vs(o)', 'setTimeout(o, 0)');
     if (patched === code) return null;

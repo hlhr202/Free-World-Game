@@ -44,18 +44,15 @@ function readDismissed(key: string): boolean {
   }
 }
 
-function writeDismissed(key: string): void {
+function writeDismissed(key: string): boolean {
   try {
     window.localStorage.setItem(key, '1');
+    return true;
   } catch {
-    /* storage unavailable (private mode) - session-only dismissal */
+    return false;
   }
 }
 
-/**
- * Surfaces the WebGPU adapter in the F4 perf overlay and pops a dismissible advisory when the
- * browser is on an integrated/software adapter or when the frame rate stays low after boot.
- */
 export class GpuAdvisory {
   readonly diagnosis: GpuDiagnosis;
   private readonly opts: GpuAdvisoryOptions;
@@ -144,7 +141,7 @@ export class GpuAdvisory {
   private showPanel(title: string, body: string, dismissKey: string | null): void {
     this.panel?.remove();
     const panel = document.createElement('div');
-    panel.dataset.testid = 'gpu-advisory';
+    panel.dataset['testid'] = 'gpu-advisory';
     panel.className = `${shadcnSurface.hudPanel} pointer-events-auto absolute bottom-24 left-1/2 z-30 w-[min(560px,calc(100vw-32px))] -translate-x-1/2 px-4 py-3 text-sm`;
     const titleEl = document.createElement('div');
     titleEl.className = 'mb-1 font-semibold text-amber-200';

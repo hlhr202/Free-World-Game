@@ -1,4 +1,3 @@
-import type { Camera as ThreeCamera, Object3D as ThreeObject3D } from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import {
   Group,
@@ -53,12 +52,9 @@ export class ViewportGizmoDriver {
 
   constructor(private readonly opts: ViewportGizmoDriverOptions) {
     this.gizmoPivot.name = 'StudioGizmoPivot';
-    this.transformControls = new TransformControls(
-      opts.camera as unknown as ThreeCamera,
-      opts.canvas,
-    );
+    this.transformControls = new TransformControls(opts.camera, opts.canvas);
     this.transformControls.enabled = false;
-    this.gizmoHelper = this.transformControls.getHelper() as unknown as Object3D;
+    this.gizmoHelper = this.transformControls.getHelper();
     this.gizmoHelper.visible = false;
     opts.scene.add(this.gizmoPivot, this.gizmoHelper);
     this.transformControls.addEventListener('dragging-changed', this.onGizmoDragging);
@@ -103,11 +99,17 @@ export class ViewportGizmoDriver {
       this.opts.helpers.updateSelectionBox([], this.opts.resolveSceneObject);
     }
 
-    if (this.tool === 'hand' || !sel) return this.detach();
+    if (this.tool === 'hand' || !sel) {
+      this.detach();
+      return;
+    }
 
     if (sel.kind === 'constraint' || sel.kind === 'mountainChain') {
       const pos = this.opts.splines.getActivePointWorldPos(sel);
-      if (!pos) return this.detach();
+      if (!pos) {
+        this.detach();
+        return;
+      }
       this.gizmoPivot.position.copy(pos);
       this.gizmoPivot.quaternion.identity();
       this.gizmoPivot.scale.set(1, 1, 1);
@@ -116,7 +118,7 @@ export class ViewportGizmoDriver {
       this.transformControls.showY = false;
       this.transformControls.showZ = true;
       this.transformControls.enabled = true;
-      this.transformControls.attach(this.gizmoPivot as unknown as ThreeObject3D);
+      this.transformControls.attach(this.gizmoPivot);
       this.gizmoHelper.visible = true;
       return;
     }
@@ -128,7 +130,11 @@ export class ViewportGizmoDriver {
         .filter((inst): inst is NonNullable<typeof inst> =>
           Boolean(inst && !isInstanceLockedInLevel(inst, level)),
         );
-      if (unlocked.length === 0) return this.detach();
+      const firstUnlocked = unlocked[0];
+      if (!firstUnlocked) {
+        this.detach();
+        return;
+      }
 
       const center = new Vector3();
       for (const inst of unlocked) {
@@ -139,7 +145,7 @@ export class ViewportGizmoDriver {
       }
       center.divideScalar(unlocked.length);
 
-      const primary = unlocked.find((i) => i.id === sel.primaryId) ?? unlocked[0]!;
+      const primary = unlocked.find((i) => i.id === sel.primaryId) ?? firstUnlocked;
       const r = primary.transform.rotation;
       this.gizmoPivot.position.copy(center);
       if (unlocked.length === 1 && this.space === 'local') {
@@ -153,7 +159,7 @@ export class ViewportGizmoDriver {
       this.transformControls.showY = true;
       this.transformControls.showZ = true;
       this.transformControls.enabled = true;
-      this.transformControls.attach(this.gizmoPivot as unknown as ThreeObject3D);
+      this.transformControls.attach(this.gizmoPivot);
       this.gizmoHelper.visible = true;
       return;
     }

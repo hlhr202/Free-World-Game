@@ -9,7 +9,7 @@ export type SplineHandleTag =
 
 export function readSplineHandleTag(obj: Object3D | null): SplineHandleTag | null {
   for (let curr: Object3D | null = obj; curr; curr = curr.parent) {
-    const tag = curr.userData?.splineHandle as SplineHandleTag | undefined;
+    const tag = curr.userData['splineHandle'] as SplineHandleTag | undefined;
     if (tag && (tag.kind === 'constraint' || tag.kind === 'mountainChain')) return tag;
   }
   return null;
@@ -201,12 +201,14 @@ export function computeSplineSelectionBounds(
   if (selection.kind === 'constraint') {
     const c = recipe.constraints[selection.constraintIndex];
     if (!c) return null;
-    if (selection.pointIndex !== undefined && c.pointsXzM[selection.pointIndex]) {
-      const p = c.pointsXzM[selection.pointIndex]!;
-      return {
-        center: new Vector3(p[0], sampleTerrainHeight(p[0], p[1]), p[1]),
-        radius: Math.max(6, c.radiusM * 1.5),
-      };
+    if (selection.pointIndex !== undefined) {
+      const p = c.pointsXzM[selection.pointIndex];
+      if (p) {
+        return {
+          center: new Vector3(p[0], sampleTerrainHeight(p[0], p[1]), p[1]),
+          radius: Math.max(6, c.radiusM * 1.5),
+        };
+      }
     }
     pts = c.pointsXzM;
   } else if (selection.kind === 'mountainChain') {

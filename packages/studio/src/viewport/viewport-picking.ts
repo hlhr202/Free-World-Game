@@ -1,4 +1,10 @@
-import { Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from 'three/webgpu';
+import {
+  type Raycaster,
+  type Vector2,
+  Vector3,
+  type Object3D,
+  type PerspectiveCamera,
+} from 'three/webgpu';
 import type { GameplaySession } from '@free-world/engine';
 import type { DocumentStore } from '@free-world/shared';
 import {
@@ -18,7 +24,8 @@ import { readSplineHandleTag, type EditorSplineSystem } from './spline-handles';
 
 export function resolvePickedInstanceId(obj: Object3D | null): string | null {
   for (let curr: Object3D | null = obj; curr; curr = curr.parent) {
-    if (typeof curr.userData?.instanceId === 'string') return curr.userData.instanceId;
+    const rawInstanceId: unknown = curr.userData['instanceId'];
+    if (typeof rawInstanceId === 'string') return rawInstanceId;
     if (curr.name.startsWith('Enemy_')) return curr.name.slice(6);
   }
   return null;
@@ -34,10 +41,12 @@ export function performViewportSingleClick(params: {
   selection: StudioSelection;
   helpers: StudioSpatialHelpers;
   splines: EditorSplineSystem;
-  gameplaySession?: GameplaySession;
+  gameplaySession?: GameplaySession | undefined;
   sampleTerrainHeight: (x: number, z: number) => number;
   onSelect: (selection: StudioSelection) => void;
-  onNotice?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
+  onNotice?:
+    | ((message: string, level?: 'info' | 'success' | 'warning' | 'error') => void)
+    | undefined;
 }): void {
   const {
     e,
@@ -80,7 +89,10 @@ export function performViewportSingleClick(params: {
   if (splines.isSplinesVisible()) {
     const splineHits = raycaster.intersectObjects([...splines.getHandleMeshes()], false);
     const tag = splineHits[0] ? readSplineHandleTag(splineHits[0].object) : null;
-    if (tag) return onSelect(tag);
+    if (tag) {
+      onSelect(tag);
+      return;
+    }
   }
 
   const level = store.getState().getEffectiveState('level');
@@ -117,10 +129,9 @@ export function performViewportSingleClick(params: {
     const nextIds = exists
       ? selection.ids.filter((id) => id !== pickedId)
       : [...selection.ids, pickedId];
+    const lastNextId = nextIds.at(-1);
     onSelect(
-      nextIds.length > 0
-        ? { kind: 'instances', ids: nextIds, primaryId: nextIds[nextIds.length - 1]! }
-        : null,
+      lastNextId !== undefined ? { kind: 'instances', ids: nextIds, primaryId: lastNextId } : null,
     );
     return;
   }
@@ -163,10 +174,9 @@ export function performViewportMarqueeSelect(params: {
   const additive = e.shiftKey || e.metaKey || e.ctrlKey;
   const prevIds = additive && selection?.kind === 'instances' ? selection.ids : [];
   const merged = Array.from(new Set([...prevIds, ...boxedIds]));
+  const lastMergedId = merged.at(-1);
   onSelect(
-    merged.length > 0
-      ? { kind: 'instances', ids: merged, primaryId: merged[merged.length - 1]! }
-      : null,
+    lastMergedId !== undefined ? { kind: 'instances', ids: merged, primaryId: lastMergedId } : null,
   );
 }
 
@@ -178,7 +188,9 @@ export function instantiateDroppedAsset(params: {
   worldPos: readonly [number, number, number];
   sampleTerrainHeight: (x: number, z: number) => number;
   onSelect: (selection: StudioSelection) => void;
-  onNotice?: (message: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
+  onNotice?:
+    | ((message: string, level?: 'info' | 'success' | 'warning' | 'error') => void)
+    | undefined;
 }): string {
   const { store, payload, worldPos, sampleTerrainHeight, onSelect, onNotice } = params;
   if (payload.kind === 'prefab') {

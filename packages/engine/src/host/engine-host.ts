@@ -12,7 +12,14 @@ import {
   type CreateEngineHostOptions,
   type EditorCameraPose,
   type EngineHost,
+  type EngineHostAtmospherePort,
+  type EngineHostChildElementLike,
+  type EngineHostCloudPort,
   type EngineHostController,
+  type EngineHostGameplayPort,
+  type EngineHostInputPort,
+  type EngineHostTerrainPort,
+  type EngineHostViewportElementLike,
   type TerrainBuildState,
   type TerrainBuildStatus,
 } from './engine-host-types';
@@ -22,12 +29,22 @@ export type {
   CreateEngineHostOptions,
   EditorCameraPose,
   EngineHost,
+  EngineHostAtmospherePort,
+  EngineHostChildElementLike,
+  EngineHostCloudPort,
   EngineHostController,
+  EngineHostGameplayPort,
+  EngineHostInputPort,
+  EngineHostTerrainPort,
+  EngineHostViewportElementLike,
   TerrainBuildState,
   TerrainBuildStatus,
 };
 
-export function createEngineHost(opts: CreateEngineHostOptions): EngineHostController {
+export function createEngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasElement>(
+  opts: CreateEngineHostOptions<TViewport, TCanvas>,
+): EngineHostController<TViewport, TCanvas> {
+  type ViewportEl = TViewport & EngineHostViewportElementLike<NoInfer<TViewport | TCanvas>>;
   const { camera, canvas, defaultContainer, gameplaySession } = opts;
   const listeners = new Set<() => void>();
   const nativeUpdateProjection = camera.updateProjectionMatrix.bind(camera);
@@ -37,8 +54,8 @@ export function createEngineHost(opts: CreateEngineHostOptions): EngineHostContr
   let editCameraActive = false;
   let editorCameraInitialized = false;
   let timeScale = 1.0;
-  let dockedContainer: HTMLElement | null = null;
-  let activeViewportEl: HTMLElement = defaultContainer;
+  let dockedContainer: ViewportEl | null = null;
+  let activeViewportEl: ViewportEl = defaultContainer;
   let resizeObserver: ResizeObserver | null = null;
   let viewportWidth = Math.max(
     1,
@@ -114,7 +131,7 @@ export function createEngineHost(opts: CreateEngineHostOptions): EngineHostContr
     opts.resizePipeline(viewportWidth, viewportHeight, Math.min(rawDpr, opts.getMaxPixelRatio()));
   };
 
-  const attachViewportElement = (targetEl: HTMLElement): void => {
+  const attachViewportElement = (targetEl: ViewportEl): void => {
     activeViewportEl = targetEl;
     if (canvas.parentElement !== targetEl) targetEl.prepend(canvas);
     canvas.style.width = '100%';
@@ -127,7 +144,7 @@ export function createEngineHost(opts: CreateEngineHostOptions): EngineHostContr
       targetEl.append(gameplaySession.debugGizmos.perfOverlay);
     }
     resizeObserver?.disconnect();
-    if (typeof ResizeObserver !== 'undefined') {
+    if (typeof ResizeObserver !== 'undefined' && targetEl instanceof Element) {
       resizeObserver = new ResizeObserver(() => syncViewportResize());
       resizeObserver.observe(targetEl);
     }
@@ -189,7 +206,7 @@ export function createEngineHost(opts: CreateEngineHostOptions): EngineHostContr
   attachViewportElement(defaultContainer);
   if (typeof window !== 'undefined') window.addEventListener('resize', syncViewportResize);
 
-  const host: EngineHostController = {
+  const host: EngineHostController<TViewport, TCanvas> = {
     isStudioOpen: () => studioOpen,
     setStudioOpen(nextOpen: boolean): void {
       if (disposed || studioOpen === nextOpen) return;
@@ -250,7 +267,7 @@ export function createEngineHost(opts: CreateEngineHostOptions): EngineHostContr
       return () => void listeners.delete(listener);
     },
 
-    mountCanvasTo(container: HTMLElement | null): void {
+    mountCanvasTo(container: ViewportEl | null): void {
       if (disposed) return;
       dockedContainer = container;
       attachViewportElement(container ?? defaultContainer);

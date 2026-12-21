@@ -1,6 +1,7 @@
 import type { Quaternion, Vector3, Object3D } from 'three/webgpu';
 import type {
   LevelDocument,
+  LevelGroup,
   LevelInstance,
   PrefabConcreteSpec,
   PrefabsCatalog,
@@ -60,13 +61,7 @@ export interface ColliderBlueprint {
 
 export interface ExternalGltfEntry {
   scene: Object3D;
-  scenes?: readonly Object3D[];
-}
-
-interface LevelGroupLike {
-  id: string;
-  parentId?: string | null;
-  visible?: boolean;
+  scenes?: readonly Object3D[] | undefined;
 }
 
 export function normalizeExternalAssetUrl(assetPath: string): string {
@@ -76,16 +71,15 @@ export function normalizeExternalAssetUrl(assetPath: string): string {
 }
 
 export function isInstanceEffectivelyVisible(inst: LevelInstance, level: LevelDocument): boolean {
-  const meta = inst as { visible?: boolean; parentId?: string | null };
-  if (meta.visible === false) return false;
-  const groups = (level as { groups?: readonly LevelGroupLike[] }).groups;
-  if (!meta.parentId || !Array.isArray(groups) || groups.length === 0) return true;
+  if (inst.visible === false) return false;
+  const groups = level.groups;
+  if (!inst.parentId || !groups || groups.length === 0) return true;
 
-  const byId = new Map<string, LevelGroupLike>();
-  for (const g of groups) byId.set(g.id, g);
+  const byId = new Map<string, LevelGroup>();
+  for (const grp of groups) byId.set(grp.id, grp);
 
   const visited = new Set<string>();
-  let currId: string | null | undefined = meta.parentId;
+  let currId: string | null | undefined = inst.parentId;
   while (currId && !visited.has(currId)) {
     visited.add(currId);
     const grp = byId.get(currId);

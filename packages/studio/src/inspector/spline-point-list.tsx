@@ -4,10 +4,10 @@ import { Button, NumberScrubber } from '@free-world/ui';
 export interface SplinePointListProps {
   title: string;
   points: ReadonlyArray<readonly [number, number]>;
-  selectedPointIndex?: number;
+  selectedPointIndex?: number | undefined;
   minPoints: number;
-  step?: number;
-  accentColor?: 'amber' | 'sky';
+  step?: number | undefined;
+  accentColor?: 'amber' | 'sky' | undefined;
   onSelectPoint: (index: number) => void;
   onAddPoint: () => void;
   onUpdatePoint: (index: number, nextPt: [number, number]) => void;

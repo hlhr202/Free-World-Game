@@ -139,9 +139,10 @@ export function triplanarHex(
   decodeN: boolean,
 ): N4 {
   const y = sampleHexLayer(texNode, layer, wPos.xz.mul(s), wDx.xz.mul(s), wDy.xz.mul(s), decodeN);
-  // UDN reoriented triplanar normal: perturb around macro slope normal geomN rather than flattening slopes to (0,1,0)
-  const yN = decodeN ? safeNorm(geomN.add(vec3(y.x, float(0.0), y.y).mul(0.58)), geomN) : y.xyz;
-  const out = (decodeN ? vec4(yN, clamp(y.a, 0.04, 1.0)) : y).toVar();
+  const reorientedTopNormal = decodeN
+    ? safeNorm(geomN.add(vec3(y.x, float(0.0), y.y).mul(0.58)), geomN)
+    : y.xyz;
+  const out = (decodeN ? vec4(reorientedTopNormal, clamp(y.a, 0.04, 1.0)) : y).toVar();
   If(w.y.add(w.z).greaterThan(0.0005), () => {
     const [x, z] = [y.toVar(), y.toVar()];
     If(w.y.greaterThan(0.0005), () => {

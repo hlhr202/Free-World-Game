@@ -13,14 +13,16 @@ export type { StudioBottomTab, StudioDragAssetPayload, StudioLogEntry };
 
 export interface StudioBottomDockProps {
   store: DocumentStore;
-  engineHost?: EngineHost;
+  engineHost?: EngineHost | undefined;
   activeTab: StudioBottomTab;
   onTabChange: (tab: StudioBottomTab) => void;
   logs: readonly StudioLogEntry[];
-  onClearLogs?: () => void;
-  onPlacePrefab?: (prefabId: string) => void;
-  onPlaceExternalModel?: (payload: { assetPath: string; name: string; category: string }) => void;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onClearLogs?: (() => void) | undefined;
+  onPlacePrefab?: ((prefabId: string) => void) | undefined;
+  onPlaceExternalModel?:
+    | ((payload: { assetPath: string; name: string; category: string }) => void)
+    | undefined;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }
 
 export function StudioBottomDock({

@@ -13,7 +13,7 @@ export const [BASAL_LEAF_START, BASAL_TIP_RESPONSE] = [13, 0.52];
 export const [EMERGING_LEAF_START, EMERGING_TIP_RESPONSE] = [17, 0.2];
 export const [MEADOW_BLADE_COUNT, MEADOW_TILLER_COUNT, MEADOW_VARIANT_COUNT] = [22, 3, 6];
 
-export const FOOTPRINT_RADII_M: readonly number[] = [
+export const FOOTPRINT_RADII_M: readonly [number, number, number, number, number, number] = [
   0.336507, 0.343466, 0.350427, 0.357389, 0.364352, 0.371317,
 ];
 
@@ -26,6 +26,9 @@ export const INTERMEDIATE_ROWS: readonly (readonly number[])[] =
   '0,2,3,5,7,9,11,13 0,2,4,6,8,10,12,14,16,18 0,2,4,6,8,10,12,14 0,1,3,5,7,9,11,13,15,17,20 0,1,3,5,7,9,11,13,14,15,16 0,2,4,6,8,10,12,14 0,1,3,5,7,9,11,13,15,17,20 0,1,3,5,7,8,10,12,14,15 0,2,4,6,8,10,12,14 0,2,4,6,8,10,12,14,16,18 0,1,2,4,6,8,10,12,14 0,2,4,6,8,10,12,14 0,2,4,6,8,10,12,14,16,18 0,1,2,3,4,6,8,10 0,1,3,5,7,10,13,16,19,22 0,2,3,5,7,9,11,13 0,2,3,4,5,6,7,9 0,2,4,6,8,9 0,2,5,7,9 0,2,5,7,8 0,3,5,7,9 0,2,5,7,9'
     .split(' ')
     .map((s) => s.split(',').map(Number));
+
+const GOLDEN_ANGLE_RADIANS = 2.39996323;
+const COMPACT_FORWARD_FAN_SPREAD_RADIANS = 1.45;
 
 export interface BladeRange {
   first: number;
@@ -47,6 +50,14 @@ export interface TuftMeshData {
   blades: BladeRange[];
   vertices: TuftVertex[];
   indices: number[];
+}
+
+function requireTuftVertex(vertices: readonly TuftVertex[], index: number): TuftVertex {
+  const vertex = vertices[index];
+  if (!vertex) {
+    throw new Error(`Tuft vertex index ${index} out of bounds (${vertices.length})`);
+  }
+  return vertex;
 }
 
 export function crownShear(
@@ -122,9 +133,8 @@ export function sampleMeadowTuft(
     const emerging = blade >= EMERGING_LEAF_START;
     const sampledAge = (ageBand + bladeRandom(variant, blade, 2)) / 11.0;
     const age = emerging ? 0.24 * sampledAge : sampledAge;
-    // Coherent forward-biased fan in runtimeCompact mode avoids 180-deg opposing blade collisions
     const angle = runtimeCompact
-      ? (bladeRandom(variant, blade, 3) - 0.5) * 1.45
+      ? (bladeRandom(variant, blade, 3) - 0.5) * COMPACT_FORWARD_FAN_SPREAD_RADIANS
       : turn + (bladeRandom(variant, blade, 3) - 0.5) * 3.4;
     const [dirX, dirZ] = [Math.cos(angle), Math.sin(angle)];
     const basalLeaf = blade >= BASAL_LEAF_START;
@@ -143,13 +153,14 @@ export function sampleMeadowTuft(
 
     let [rootX, rootZ] = [0, 0];
     if (runtimeCompact) {
-      // Permuted LOD-invariant Vogel disk keeps shared blades 0..9 and 0..13 at identical roots across LOD 0/1/2
-      const slot =
+      const permutedVogelSlot =
         (((blade * 13) % MEADOW_BLADE_COUNT) + 0.3 + 0.55 * bladeRandom(variant, blade, 7)) /
         MEADOW_BLADE_COUNT;
-      const rDisk = Math.sqrt(slot) * 0.165;
+      const rDisk = Math.sqrt(permutedVogelSlot) * 0.165;
       const theta =
-        blade * 2.39996323 + variant * 1.04719755 + bladeRandom(variant, blade, 12) * 0.45;
+        blade * GOLDEN_ANGLE_RADIANS +
+        variant * 1.04719755 +
+        bladeRandom(variant, blade, 12) * 0.45;
       rootX = Math.cos(theta) * rDisk;
       rootZ = Math.sin(theta) * rDisk;
     } else {
@@ -200,10 +211,10 @@ export function sampleMeadowTuft(
 
     const tipResponse = emerging ? EMERGING_TIP_RESPONSE : basalLeaf ? BASAL_TIP_RESPONSE : 1.0;
     const closeKnots: number[] = [];
-    if (spans) {
-      const bladeSpans = spans[blade]!;
+    const bladeSpans = spans?.[blade];
+    if (bladeSpans) {
       for (let i = 0; i < segments; i++) {
-        const cnt = bladeSpans[i]!;
+        const cnt = bladeSpans[i] ?? 0;
         for (let j = 0; j < cnt; j++) closeKnots.push((i + j / cnt) / segments);
       }
       closeKnots.push(1.0);
@@ -214,7 +225,7 @@ export function sampleMeadowTuft(
     const tillerRand = bladeRandom(variant, tiller, 10);
 
     for (let row = 0; row <= rows; row++) {
-      const fraction = closeKnots.length > 0 ? closeKnots[row]! : row / rows;
+      const fraction = closeKnots.length > 0 ? (closeKnots[row] ?? 1.0) : row / rows;
       const t = Math.pow(fraction, spacing);
       const ang = rootTilt + turnAngle * t;
       const sin = Math.sin(ang);
@@ -279,7 +290,7 @@ export function sampleMeadowTuft(
     maxRadius = Math.max(maxRadius, Math.hypot(vert.position[0], vert.position[2]));
   const horizontal = runtimeCompact
     ? 1.0
-    : (FOOTPRINT_RADII_M[variant] ?? FOOTPRINT_RADII_M[0]!) / (maxRadius || 1);
+    : (FOOTPRINT_RADII_M[variant] ?? FOOTPRINT_RADII_M[0]) / (maxRadius || 1);
   for (const vert of vertices) {
     vert.position[0] *= horizontal;
     vert.position[2] *= horizontal;
@@ -374,18 +385,18 @@ function forEachCollarVertex(
     bladeIdx: number,
   ) => void,
 ): void {
-  for (let bIdx = 0; bIdx < tuft.blades.length; bIdx++) {
-    const blade = tuft.blades[bIdx]!;
-    const f = tuft.vertices[blade.first]!.position;
-    const r = tuft.vertices[blade.first + blade.columns - 1]!.position;
+  for (const [bIdx, blade] of tuft.blades.entries()) {
+    const f = requireTuftVertex(tuft.vertices, blade.first).position;
+    const r = requireTuftVertex(tuft.vertices, blade.first + blade.columns - 1).position;
     const c: readonly [number, number, number] =
       blade.columns === 3
-        ? tuft.vertices[blade.first + 1]!.position
+        ? requireTuftVertex(tuft.vertices, blade.first + 1).position
         : [(f[0] + r[0]) * 0.5, (f[1] + r[1]) * 0.5, (f[2] + r[2]) * 0.5];
-    const tip = tuft.vertices[blade.tip]!.position;
-    const resp = tuft.vertices[blade.tip]!.tipResponse;
+    const tipVert = requireTuftVertex(tuft.vertices, blade.tip);
+    const tip = tipVert.position;
+    const resp = tipVert.tipResponse;
     for (let i = blade.first; i <= blade.tip; i++) {
-      const vert = tuft.vertices[i]!;
+      const vert = requireTuftVertex(tuft.vertices, i);
       const p = vert.position;
       const edgeIdx = Math.floor(vert.u * 2.0);
       const e = edgeIdx === 0 ? f : edgeIdx === 2 ? r : c;
@@ -447,12 +458,14 @@ export const buildMeadowTuftGeometry = (variant = 0, lod = 0): BufferGeometry =>
 export function buildIntermediateTuftGeometry(variant = 0): BufferGeometry {
   const close = closeTuft(variant);
   const [vertices, indices, blades]: [TuftVertex[], number[], BladeRange[]] = [[], [], []];
-  for (let b = 0; b < close.blades.length; b++) {
-    const [blade, rows, first] = [close.blades[b]!, INTERMEDIATE_ROWS[b]!, vertices.length];
+  for (const [b, blade] of close.blades.entries()) {
+    const rows = INTERMEDIATE_ROWS[b];
+    if (!rows) continue;
+    const first = vertices.length;
     for (const r of rows) {
       const slot = blade.first + r * blade.columns;
       for (let c = 0; c < (slot === blade.tip ? 1 : blade.columns); c++)
-        vertices.push(close.vertices[slot + c]!);
+        vertices.push(requireTuftVertex(close.vertices, slot + c));
     }
     blades.push({ first, columns: blade.columns, tip: vertices.length - 1 });
     appendBladeIndices(indices, first, rows.length - 1, blade.columns);
@@ -472,12 +485,16 @@ export function buildGrassTemplateBank(lod: number): GrassTemplateBank {
   const tufts = Array.from({ length: MEADOW_VARIANT_COUNT }, (_, v) =>
     sampleMeadowTuft(v, lod === 0 ? 0 : lod === 1 ? 1 : 2, 1, undefined, true),
   );
-  const geometry = buildGeometryFromTuft(tufts[0]!);
-  const vertexCount = tufts[0]!.vertices.length;
-  const indexCount = tufts[0]!.indices.length;
+  const primaryTuft = tufts[0];
+  if (!primaryTuft) {
+    throw new Error('Meadow tuft template bank requires at least one variant');
+  }
+  const geometry = buildGeometryFromTuft(primaryTuft);
+  const vertexCount = primaryTuft.vertices.length;
+  const indexCount = primaryTuft.indices.length;
   const data = new Float32Array(MEADOW_VARIANT_COUNT * vertexCount * 20);
-  for (let v = 0; v < MEADOW_VARIANT_COUNT; v++) {
-    forEachCollarVertex(tufts[v]!, (i, vert, r, t, resp, bIdx) => {
+  for (const [v, tuft] of tufts.entries()) {
+    forEachCollarVertex(tuft, (i, vert, r, t, resp, bIdx) => {
       const b = (v * vertexCount + i) * 20;
       data.set(vert.position, b);
       data[b + 3] = vert.u;

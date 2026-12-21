@@ -1,4 +1,4 @@
-import * as THREE from 'three/webgpu';
+import type * as THREE from 'three/webgpu';
 import { type MeshPhysicalNodeMaterial, RepeatWrapping, Vector3, Vector4 } from 'three/webgpu';
 import * as tsl from 'three/tsl';
 import type { TerrainMaterial as TerrainMaterialConfig } from '@free-world/shared';
@@ -53,8 +53,8 @@ export interface TerrainMaterialHandle {
   setMacroTexture: (tex: THREE.DataTexture) => void;
   setVegMacroTexture: (tex: THREE.DataTexture) => void;
   setArrayTextures: (
-    albedo: THREE.CompressedArrayTexture | THREE.DataArrayTexture,
-    normRough: THREE.CompressedArrayTexture | THREE.DataArrayTexture,
+    albedo: THREE.CompressedArrayTexture | THREE.CompressedTexture | THREE.DataArrayTexture,
+    normRough: THREE.CompressedArrayTexture | THREE.CompressedTexture | THREE.DataArrayTexture,
   ) => void;
   setCloudShadowNode: (nodeOrFn: CloudShadowNodeInput) => void;
   sampleFarShadow: (worldPos: THREE.Node<'vec3'>) => THREE.Node<'float'>;
@@ -65,9 +65,24 @@ export interface TerrainMaterialHandle {
 
 const { Fn, If, clamp, dot, float, int, max, mix, select, texture, vec2, vec3, vec4 } = tsl;
 const LAYER_SKIP_W = 0.03;
+const TRIPLANAR_NORMAL_DEADZONE = 0.05;
+const MEADOW_CANOPY_RAMP_START_M = 7.0;
+const MEADOW_CANOPY_RAMP_END_M = 34.0;
+const MOSSY_ROCK_PEAK_SCALE = 1.65;
+const POROUS_DETAIL_ROUGHNESS_MIN = 0.58;
+const POROUS_DETAIL_ROUGHNESS_MAX = 0.96;
+const ALPINE_FROST_LEDGE_MIN_Y_M = 138.0;
+const ALPINE_FROST_LEDGE_MAX_Y_M = 185.0;
+const KAPLANYAN_SPECULAR_VARIANCE_CAP = 0.28;
+
+function bindTerrainDataTexture(texNode: TexVec4): (textureValue: THREE.DataTexture) => void {
+  return (textureValue: THREE.DataTexture) => {
+    texNode.value = textureValue;
+  };
+}
 
 export function createTerrainMaterial(
-  initialConfig: TerrainMaterialConfig = DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default!,
+  initialConfig: TerrainMaterialConfig = DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default,
 ): TerrainMaterialHandle {
   const meadowCanopyTex = createMeadowCanopyTexture();
   const ownedTextures: THREE.Texture[] = [meadowCanopyTex];
@@ -143,9 +158,8 @@ export function createTerrainMaterial(
     );
     const uv = clamp(wPos.xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0));
     const geomN = safeNorm(texture(normalMacroTexNode, uv).xyz.mul(2.0).sub(1.0), vec3(0, 1, 0));
-    // Deadzone-normalized n^4 triplanar weights: C1-smooth across all slopes with zero step seam
     const n2 = geomN.mul(geomN);
-    const n4 = max(n2.mul(n2).sub(vec3(0.05)), vec3(0.0));
+    const n4 = max(n2.mul(n2).sub(vec3(TRIPLANAR_NORMAL_DEADZONE)), vec3(0.0));
     const tri = vec3(n4.y, n4.x, n4.z).div(max(n4.x.add(n4.y).add(n4.z), 0.0001));
     const rawSem = max(texture(semanticTexNode, uv), vec4(0.0));
     const semSum = rawSem.r.add(rawSem.g).add(rawSem.b).add(rawSem.a);
@@ -175,9 +189,12 @@ export function createTerrainMaterial(
     const meadowElig = mix(sem.r.add(sem.a.mul(0.35)), veg, 0.36).mul(
       tsl.smoothstep(0.0, 0.35, veg.add(sem.r)),
     );
-    // Smoothly ramp meadow canopy fill across 7..34m world distance in lockstep with multi-stage 3D grass thinning
     const camDist = wPos.distance(uCameraPos);
-    const meadowDistW = mix(float(0.24), float(1.0), tsl.smoothstep(7.0, 34.0, camDist));
+    const meadowDistW = mix(
+      float(0.24),
+      float(1.0),
+      tsl.smoothstep(MEADOW_CANOPY_RAMP_START_M, MEADOW_CANOPY_RAMP_END_M, camDist),
+    );
     const meadowW = meadowDistW.mul(
       clamp(sil.mul(meadowElig).mul(uMeadowAppearance.w.mul(0.92)), 0.0, 1.0),
     );
@@ -187,16 +204,13 @@ export function createTerrainMaterial(
       int(2),
       select(sem.g.greaterThanEqual(grassSum), int(1), int(0)),
     );
-    // Smooth monotonic mossy-rock transition (peaks gently at 50/50 grass-rock, zero cliff-drop)
-    const rockyMeadow = sem.b.mul(grassSum).mul(1.65);
+    const rockyMeadow = sem.b.mul(grassSum).mul(MOSSY_ROCK_PEAK_SCALE);
     const wetUnder = clamp(sem.a.mul(veg), 0.0, 1.0);
     const creviceNoise = canopy.r.sub(0.5);
     const blendTri = (texNode: TexVec4, decodeN: boolean, singleThresh: number): N4 => {
       const tap = (l: NI) =>
         triplanarHex(texNode, l, uFrequencyPolicy.x, wPos, wDx, wDy, tri, geomN, decodeN);
       const fb = decodeN ? vec4(geomN, macro.a) : vec4(macro.rgb, 1.0);
-      // Skip layers whose (8-bit, bilinear) weight is a sliver: 0.001 never skipped anything, so every
-      // pixel paid all 3 hex/triplanar layers. Kept weights ramp from 0 at the skip threshold (no seam).
       const gSum = grassSum;
       const keepW = (w: NF) =>
         select(
@@ -222,15 +236,14 @@ export function createTerrainMaterial(
           c2.assign(tap(int(2)));
         });
       });
-      // Non-squaring perceptual crevice modulation: smooth macro slope gradient + organic micro breakup
-      const pH = (c: N4, bias: number) =>
+      const perceptualCreviceHeight = (c: N4, bias: number) =>
         (decodeN
           ? float(1.0).sub(c.a)
           : tsl.sqrt(max(dot(c.rgb, vec3(0.3, 0.59, 0.11)), 0.0001))
         ).sub(bias);
-      const d0 = pH(c0, 0.34).add(creviceNoise.mul(0.28));
-      const d1 = pH(c1, 0.38).sub(creviceNoise.mul(0.12));
-      const d2 = pH(c2, 0.42).sub(creviceNoise.mul(0.32));
+      const d0 = perceptualCreviceHeight(c0, 0.34).add(creviceNoise.mul(0.28));
+      const d1 = perceptualCreviceHeight(c1, 0.38).sub(creviceNoise.mul(0.12));
+      const d2 = perceptualCreviceHeight(c2, 0.42).sub(creviceNoise.mul(0.32));
       const modW = (w: NF, d: NF) => max(w.add(w.mul(float(1.0).sub(w)).mul(d.mul(1.35))), 0.0);
       const [bw0, bw1, bw2] = [modW(w0, d0), modW(w1, d1), modW(w2, d2)];
       const sumBw = bw0.add(bw1).add(bw2);
@@ -285,10 +298,12 @@ export function createTerrainMaterial(
       1.0,
     );
     const baseN = safeNorm(mix(s.geomN, detail.xyz, nBlend), s.geomN).toVar();
-    // Remap porous soil/grass/rock detail roughness into [0.58..0.96] so micro-pockets never look like wet plastic or trigger SSR
-    const detailRough = mix(float(0.58), float(0.96), detail.a);
+    const detailRough = mix(
+      float(POROUS_DETAIL_ROUGHNESS_MIN),
+      float(POROUS_DETAIL_ROUGHNESS_MAX),
+      detail.a,
+    );
     const roughVar = mix(s.macro.a, detailRough, s.mesoVis).toVar();
-    // Distant alpine cliff tangent + vertical-bitangent 2-octave normal relief for crisp 3D facets
     If(s.farRockW.greaterThan(0.01), () => {
       const { tA, tB } = sampleCliffOctaves(normalArrayNode, s.wPos, s.wDx, s.wDy);
       const nA = tA.xyz.mul(2.0).sub(1.0);
@@ -330,10 +345,9 @@ export function createTerrainMaterial(
         .sin(strataPhase)
         .mul(0.048)
         .add(tsl.sin(strataPhase.mul(2.9)).mul(0.022));
-      // High-contrast granite/slate detail + subtle frost only on nearly flat high ledges (> 138m, ny > 0.84)
       const rockMod = albedo.mul(float(0.54).add(rockDetail.mul(1.42))).add(vec3(strata));
       const frostLedge = tsl
-        .smoothstep(138.0, 185.0, s.wPos.y)
+        .smoothstep(ALPINE_FROST_LEDGE_MIN_Y_M, ALPINE_FROST_LEDGE_MAX_Y_M, s.wPos.y)
         .mul(tsl.smoothstep(0.83, 0.94, s.geomN.y))
         .mul(tsl.smoothstep(0.18, 0.34, rockDetail.g));
       const alpineCol = mix(rockMod, vec3(0.56, 0.59, 0.64), frostLedge.mul(0.48));
@@ -358,9 +372,8 @@ export function createTerrainMaterial(
     const sem = select(semSum.greaterThan(0.0001), rawSem.div(semSum), vec4(1, 0, 0, 0));
     const vegTex = texture(vegMacroTexNode, uv);
     const veg = vegTex.g;
-    const rocky = sem.b.mul(sem.r.add(sem.a)).mul(1.65);
+    const rocky = sem.b.mul(sem.r.add(sem.a)).mul(MOSSY_ROCK_PEAK_SCALE);
     const wet = clamp(sem.a.mul(veg), 0.0, 1.0);
-    // Grazing micro-cavity & horizon specular occlusion eliminates silver-white Fresnel rim wires and back-slope plastic sheen
     const macroN = safeNorm(texture(normalMacroTexNode, uv).xyz.mul(2.0).sub(1.0), vec3(0, 1, 0));
     const viewDirW = safeNorm(uCameraPos.sub(tsl.positionWorld), vec3(0, 1, 0));
     const grazingOcc = tsl.smoothstep(0.05, 0.44, clamp(dot(macroN, viewDirW), 0.0, 1.0));
@@ -393,10 +406,11 @@ export function createTerrainMaterial(
     uFarShadowParams,
   });
   const viewNormal = tsl.transformNormalByViewMatrix(nrOut.xyz, tsl.cameraViewMatrix);
-  // Kaplanyan geometric specular anti-aliasing suppresses sub-pixel normal-map sun glint white dots
   const nDx = tsl.dFdx(viewNormal);
   const nDy = tsl.dFdy(viewNormal);
-  const nVar = tsl.min(float(0.28), dot(nDx, nDx).add(dot(nDy, nDy))).mul(0.8);
+  const nVar = tsl
+    .min(float(KAPLANYAN_SPECULAR_VARIANCE_CAP), dot(nDx, nDx).add(dot(nDy, nDy)))
+    .mul(0.8);
   const material = new TerrainPhysicalNodeMaterial({ metalness: 0.0 });
   material.positionNode = displacedPos();
   material.colorNode = evalAlbedo();
@@ -426,9 +440,6 @@ export function createTerrainMaterial(
   };
   applyMaterialConfig(initialConfig);
 
-  const bind = (n: TexVec4) => (t: THREE.DataTexture) => {
-    n.value = t;
-  };
   return {
     material,
     uniforms: {
@@ -448,14 +459,14 @@ export function createTerrainMaterial(
     },
     heightTexNode,
     meadowCanopyTexture: meadowCanopyTex,
-    setHeightTexture: bind(heightTexNode),
+    setHeightTexture: bindTerrainDataTexture(heightTexNode),
     setHorizonShadowTexture: (t) => {
       horizonShadowTexNode.value = t;
     },
-    setNormalTexture: bind(normalMacroTexNode),
-    setSemanticTexture: bind(semanticTexNode),
-    setMacroTexture: bind(macroTexNode),
-    setVegMacroTexture: bind(vegMacroTexNode),
+    setNormalTexture: bindTerrainDataTexture(normalMacroTexNode),
+    setSemanticTexture: bindTerrainDataTexture(semanticTexNode),
+    setMacroTexture: bindTerrainDataTexture(macroTexNode),
+    setVegMacroTexture: bindTerrainDataTexture(vegMacroTexNode),
     setArrayTextures: (a, nr) => {
       a.wrapS = a.wrapT = RepeatWrapping;
       a.needsUpdate = true;

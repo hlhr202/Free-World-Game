@@ -102,7 +102,7 @@ export function GroupInspectorPanel({
 
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-medium text-muted-foreground">上级分组</span>
-          <Select<string>
+          <Select
             value={group.parentId ?? ROOT_GROUP_VALUE}
             onValueChange={(val) => {
               if (val === null) return;
@@ -190,17 +190,16 @@ export function BatchInstancesPanel({
   groups: readonly LevelGroup[];
   levelDirty: boolean;
   onSnapToGround: (ids: string[]) => void;
-  onFocusSelection?: () => void;
+  onFocusSelection?: (() => void) | undefined;
 }) {
   const allVisible = selectedInstances.every((inst) => inst.visible ?? true);
   const allLocked =
     selectedInstances.length > 0 && selectedInstances.every((inst) => Boolean(inst.locked));
+  const firstInstance = selectedInstances[0];
   const sharedParent =
-    selectedInstances.length > 0 &&
-    selectedInstances.every(
-      (inst) => (inst.parentId ?? null) === (selectedInstances[0]!.parentId ?? null),
-    )
-      ? (selectedInstances[0]!.parentId ?? ROOT_GROUP_VALUE)
+    firstInstance !== undefined &&
+    selectedInstances.every((inst) => (inst.parentId ?? null) === (firstInstance.parentId ?? null))
+      ? (firstInstance.parentId ?? ROOT_GROUP_VALUE)
       : '';
 
   const batchUpdate = (mutator: (inst: LevelInstance) => void, label: string) => {
@@ -232,7 +231,7 @@ export function BatchInstancesPanel({
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/70 bg-neutral-900/45 p-2.5">
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-medium text-muted-foreground">所属分组</span>
-          <Select<string>
+          <Select
             value={sharedParent}
             onValueChange={(val) => {
               if (!val) return;

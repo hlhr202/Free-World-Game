@@ -12,14 +12,14 @@ export type StandardDebugCommandType =
 export type DebugCommandType = StandardDebugCommandType | (string & {});
 
 export interface SetTimeOfDayPayload {
-  normalizedTime?: number;
-  anchor?: string;
-  durationSeconds?: number;
+  normalizedTime?: number | undefined;
+  anchor?: string | undefined;
+  durationSeconds?: number | undefined;
 }
 
 export interface SetCloudProfilePayload {
   profile: string;
-  durationSeconds?: number;
+  durationSeconds?: number | undefined;
 }
 
 export interface LiveDebugSnapshot {
@@ -68,36 +68,36 @@ export interface QueuedDebugCommand {
   createdAt: number;
 }
 
-export type DebugCommandHandler = (payload: unknown) => unknown | Promise<unknown>;
+export type DebugCommandHandler = (payload: unknown) => unknown;
 
 export interface ScreenshotUploadResult {
   ok: boolean;
-  bytes?: number;
-  width?: number;
-  height?: number;
-  capturedAt?: number;
-  error?: string;
+  bytes?: number | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  capturedAt?: number | undefined;
+  error?: string | undefined;
 }
 
 export interface LiveDebugHooks {
-  enabled?: boolean;
-  baseUrl?: string;
-  snapshotIntervalMs?: number;
-  pollIntervalMs?: number;
-  commandLongPoll?: boolean;
-  longPollTimeoutMs?: number;
-  fetchImpl?: typeof fetch;
-  canvas?: HTMLCanvasElement | (() => HTMLCanvasElement | null) | null;
-  captureCanvasDataUrl?: () => string | null | Promise<string | null>;
-  onBeforeScreenshot?: () => void | Promise<void>;
+  enabled?: boolean | undefined;
+  baseUrl?: string | undefined;
+  snapshotIntervalMs?: number | undefined;
+  pollIntervalMs?: number | undefined;
+  commandLongPoll?: boolean | undefined;
+  longPollTimeoutMs?: number | undefined;
+  fetchImpl?: typeof fetch | undefined;
+  canvas?: HTMLCanvasElement | (() => HTMLCanvasElement | null) | null | undefined;
+  captureCanvasDataUrl?: (() => string | null | Promise<string | null>) | undefined;
+  onBeforeScreenshot?: (() => void | Promise<void>) | undefined;
   getSnapshot: () => Partial<LiveDebugSnapshot> | Record<string, unknown> | null;
-  setQuality?: (tier: QualityTier) => unknown | Promise<unknown>;
-  setTimeOfDay?: (payload: SetTimeOfDayPayload) => unknown | Promise<unknown>;
-  setCloudProfile?: (payload: SetCloudProfilePayload) => unknown | Promise<unknown>;
-  toggleEditor?: (open?: boolean) => unknown | Promise<unknown>;
-  togglePlayMode?: (playing?: boolean) => unknown | Promise<unknown>;
-  resetEncounter?: () => unknown | Promise<unknown>;
-  handlers?: Record<string, DebugCommandHandler>;
+  setQuality?: ((tier: QualityTier) => unknown) | undefined;
+  setTimeOfDay?: ((payload: SetTimeOfDayPayload) => unknown) | undefined;
+  setCloudProfile?: ((payload: SetCloudProfilePayload) => unknown) | undefined;
+  toggleEditor?: ((open?: boolean) => unknown) | undefined;
+  togglePlayMode?: ((playing?: boolean) => unknown) | undefined;
+  resetEncounter?: (() => unknown) | undefined;
+  handlers?: Record<string, DebugCommandHandler> | undefined;
 }
 
 export interface LiveDebugBridge {
@@ -185,7 +185,7 @@ function parseOptionalBoolean(payload: unknown, key: string): boolean | undefine
 }
 
 export function createLiveDebugBridge(hooks: LiveDebugHooks): LiveDebugBridge {
-  const enabled = hooks.enabled ?? Boolean(import.meta.env?.DEV);
+  const enabled = hooks.enabled ?? import.meta.env.DEV;
   const baseUrl = (hooks.baseUrl ?? '').replace(/\/+$/, '');
   const snapshotIntervalMs = Math.max(100, hooks.snapshotIntervalMs ?? 500);
   const pollIntervalMs = Math.max(50, hooks.pollIntervalMs ?? 250);
@@ -209,7 +209,7 @@ export function createLiveDebugBridge(hooks: LiveDebugHooks): LiveDebugBridge {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal,
+      signal: signal ?? null,
     });
 
   const pushSnapshotNow = async (): Promise<boolean> => {
@@ -320,22 +320,18 @@ export function createLiveDebugBridge(hooks: LiveDebugHooks): LiveDebugBridge {
     result: unknown,
     error?: string,
   ): Promise<void> => {
-    try {
-      await postJson(
-        '/__debug/command-result',
-        {
-          id: cmd.id,
-          type: cmd.type,
-          ok,
-          result,
-          error,
-          completedAt: Date.now(),
-        },
-        abortController?.signal,
-      );
-    } catch {
-      // Ignore transient network errors during teardown or server restart
-    }
+    await postJson(
+      '/__debug/command-result',
+      {
+        id: cmd.id,
+        type: cmd.type,
+        ok,
+        result,
+        error,
+        completedAt: Date.now(),
+      },
+      abortController?.signal,
+    ).catch(() => null);
   };
 
   const pollCommandsOnce = async (): Promise<void> => {
@@ -347,11 +343,13 @@ export function createLiveDebugBridge(hooks: LiveDebugHooks): LiveDebugBridge {
         : '/__debug/commands';
       const res = await fetchFn(url(endpoint), {
         method: 'GET',
-        signal: abortController?.signal,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { commands?: QueuedDebugCommand[] };
-        const commands = Array.isArray(data.commands) ? data.commands : [];
+        signal: abortController?.signal ?? null,
+      }).catch(() => null);
+      if (res?.ok) {
+        const parsedPayload = (await res.json().catch(() => null)) as {
+          commands?: QueuedDebugCommand[];
+        } | null;
+        const commands = Array.isArray(parsedPayload?.commands) ? parsedPayload.commands : [];
         for (const cmd of commands) {
           if (!running) break;
           try {
@@ -363,8 +361,6 @@ export function createLiveDebugBridge(hooks: LiveDebugHooks): LiveDebugBridge {
           }
         }
       }
-    } catch {
-      // Ignore transient poll errors or AbortError on stop()
     } finally {
       pollInFlight = false;
       if (running) scheduleNextPoll();

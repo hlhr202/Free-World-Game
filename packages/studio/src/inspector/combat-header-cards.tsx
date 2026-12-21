@@ -70,7 +70,7 @@ export function CombatSessionBar({
   hasAnySessionOverride: boolean;
   dirty: boolean;
   writeToSession: boolean;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-neutral-900/75 p-2.5">
@@ -129,9 +129,9 @@ export function CombatDebugBar({
   activeEnemyKey,
   onLog,
 }: {
-  engineHost?: EngineHost;
+  engineHost?: EngineHost | undefined;
   activeEnemyKey: string;
-  onLog?: (message: string, level?: StudioLogEntry['level']) => void;
+  onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }) {
   const [combatGizmos, setCombatGizmos] = useState(
     () => engineHost?.isCombatGizmosVisible() ?? false,

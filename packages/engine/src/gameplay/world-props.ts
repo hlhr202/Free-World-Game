@@ -7,7 +7,7 @@ import {
   type PrefabsCatalog,
   type TransformSpec,
 } from '@free-world/shared';
-import type { AssetRegistry } from '../core/asset-registry';
+import type { GltfAssetLoader } from '../core/asset-registry';
 import type { RockInstanceMetadata } from '../rendering/foliage/sparse-foliage';
 import type { BeaconMaterialLike } from './encounter/encounter-system';
 import {
@@ -55,11 +55,11 @@ interface PropRecord {
 }
 
 export interface WorldPropsSystemOptions {
-  physics?: WorldPropsPhysicsBridge | null;
-  sampleTerrainHeight?: (x: number, z: number) => number;
-  usePrimitiveFallback?: boolean;
-  prefabs?: PrefabsCatalog;
-  assets?: AssetRegistry | null;
+  physics?: WorldPropsPhysicsBridge | null | undefined;
+  sampleTerrainHeight?: ((x: number, z: number) => number) | undefined;
+  usePrimitiveFallback?: boolean | undefined;
+  prefabs?: PrefabsCatalog | undefined;
+  assets?: GltfAssetLoader | null | undefined;
 }
 
 export class WorldPropsSystem {
@@ -76,7 +76,7 @@ export class WorldPropsSystem {
   private sampleTerrainHeight: ((x: number, z: number) => number) | null;
   private usePrimitiveFallback: boolean;
   private prefabsCatalog: PrefabsCatalog;
-  private assets: AssetRegistry | null;
+  private assets: GltfAssetLoader | null;
   private lastLevel: LevelDocument | null = null;
   private lastRockMetadata: readonly RockInstanceMetadata[] = [];
   private storeUnsubscribe: (() => void) | null = null;
@@ -91,7 +91,7 @@ export class WorldPropsSystem {
     this.assets = options.assets ?? null;
   }
 
-  setAssetRegistry(assets: AssetRegistry | null): void {
+  setAssetRegistry(assets: GltfAssetLoader | null): void {
     this.assets = assets;
     if (assets && this.lastLevel && !this.disposed) {
       this.syncFromLevel(this.lastLevel, this.prefabsCatalog);
@@ -124,7 +124,7 @@ export class WorldPropsSystem {
     if (this.lastLevel) this.syncFromLevel(this.lastLevel, this.prefabsCatalog);
   }
 
-  async loadAssets(assets: AssetRegistry): Promise<void> {
+  async loadAssets(assets: GltfAssetLoader): Promise<void> {
     if (this.disposed) return;
     this.assets = assets;
     const builtins: Array<[string, string]> = [
@@ -134,12 +134,8 @@ export class WorldPropsSystem {
     ];
     await Promise.all(
       builtins.map(async ([prefabId, url]) => {
-        try {
-          const gltf = await assets.loadGltf(url);
-          if (!this.disposed) this.modelScenes.set(prefabId, gltf.scene);
-        } catch {
-          /* Primitive fallback active */
-        }
+        const gltf = await assets.loadGltf(url).catch(() => null);
+        if (gltf && !this.disposed) this.modelScenes.set(prefabId, gltf.scene);
       }),
     );
     if (!this.disposed && this.lastLevel) {
@@ -269,9 +265,9 @@ export class WorldPropsSystem {
     const root = new Group();
     root.name = inst.id;
     root.visible = visible;
-    root.userData.instanceId = inst.id;
-    root.userData.levelInstanceId = inst.id;
-    root.userData.prefabId = inst.prefab;
+    root.userData['instanceId'] = inst.id;
+    root.userData['levelInstanceId'] = inst.id;
+    root.userData['prefabId'] = inst.prefab;
 
     const colliderBlueprints: ColliderBlueprint[] = [];
     const beaconMaterials: BeaconMaterialLike[] = [];

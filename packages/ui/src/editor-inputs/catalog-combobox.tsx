@@ -21,9 +21,20 @@ export interface CatalogOption {
   disabled?: boolean | undefined;
 }
 
-/**
- * Deterministic Chinese + English ID + multi-token command filter (0..1 score).
- */
+function matchesOrderedCharacterSubsequence(fullText: string, query: string): boolean {
+  let queryCharIndex = 0;
+  for (
+    let textIndex = 0;
+    textIndex < fullText.length && queryCharIndex < query.length;
+    textIndex += 1
+  ) {
+    if (fullText[textIndex] === query[queryCharIndex]) {
+      queryCharIndex += 1;
+    }
+  }
+  return queryCharIndex === query.length;
+}
+
 export function catalogCommandFilter(
   itemValue: string,
   search: string,
@@ -52,14 +63,7 @@ export function catalogCommandFilter(
     return 0.8;
   }
 
-  // Ordered character subsequence fallback for abbreviated IDs (e.g. "espawn" -> "enemy_spawn")
-  let qIdx = 0;
-  for (let i = 0; i < fullText.length && qIdx < query.length; i += 1) {
-    if (fullText[i] === query[qIdx]) {
-      qIdx += 1;
-    }
-  }
-  return qIdx === query.length ? 0.35 : 0;
+  return matchesOrderedCharacterSubsequence(fullText, query) ? 0.35 : 0;
 }
 
 export interface CatalogComboboxProps {

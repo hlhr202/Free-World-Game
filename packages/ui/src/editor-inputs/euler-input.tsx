@@ -43,9 +43,6 @@ export function normalizeQuat(q: QuaternionValue): QuaternionValue {
   };
 }
 
-/**
- * Converts a quaternion to intrinsic XYZ Euler angles in degrees (matching Three.js `Euler('XYZ')`).
- */
 export function quatToEulerDeg(quat: QuaternionValue): EulerAnglesDeg {
   const { x, y, z, w } = normalizeQuat(quat);
 
@@ -90,9 +87,6 @@ export function quatToEulerDeg(quat: QuaternionValue): EulerAnglesDeg {
   };
 }
 
-/**
- * Converts intrinsic XYZ Euler angles in degrees to a strictly unit-norm quaternion (matching Three.js `Euler('XYZ')`).
- */
 export function eulerDegToQuat(euler: EulerAnglesDeg): QuaternionValue {
   const hx = (Number.isFinite(euler.x) ? euler.x : 0) * DEG_TO_RAD * 0.5;
   const hy = (Number.isFinite(euler.y) ? euler.y : 0) * DEG_TO_RAD * 0.5;

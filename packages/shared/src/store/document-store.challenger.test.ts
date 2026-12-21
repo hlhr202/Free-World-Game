@@ -1,14 +1,24 @@
 import fsp from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   createDebugState,
   handleAuthoringEndpoint,
+  type HttpResponseWriter,
 } from '../../../../vite-plugins/debug-endpoints';
+import type { LevelInstance } from '../schemas';
 import { createDocumentStore } from './document-store';
+
+function requireFirstInstance(instances: readonly LevelInstance[]): LevelInstance {
+  const first = instances[0];
+  if (!first) {
+    throw new Error('Expected level document to contain at least one instance');
+  }
+  return first;
+}
 
 async function invokeAuthoring(
   method: string,
@@ -17,28 +27,34 @@ async function invokeAuthoring(
   authoredDir: string,
   bodyStr?: string,
 ): Promise<{ handled: boolean; status: number; body: string }> {
-  const req = Readable.from(bodyStr !== undefined ? [Buffer.from(bodyStr)] : []) as IncomingMessage;
-  req.method = method;
-  req.url = url;
-  req.headers = { 'content-type': 'application/json' };
+  const request = Readable.from(
+    bodyStr !== undefined ? [Buffer.from(bodyStr)] : [],
+  ) as IncomingMessage;
+  request.method = method;
+  request.url = url;
+  request.headers = { 'content-type': 'application/json' };
   let status = 200;
   let body = '';
-  const res = {
+  const response: HttpResponseWriter = {
     statusCode: 200,
-    setHeader() {},
-    writeHead(s: number) {
-      status = s;
+    setHeader() {
       return this;
     },
-    end(chunk?: unknown) {
-      if (chunk) body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    writeHead(statusCode: number) {
+      status = statusCode;
       return this;
     },
-  } as unknown as ServerResponse;
+    end(chunk?: string | Uint8Array) {
+      if (chunk !== undefined) {
+        body += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+      }
+      return this;
+    },
+  };
 
   const handled = await handleAuthoringEndpoint(
-    req,
-    res,
+    request,
+    response,
     webRoot,
     authoredDir,
     createDebugState('dev'),
@@ -51,8 +67,8 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
     const store = createDocumentStore();
     store.getState().updateDraft(
       'level',
-      (d) => {
-        d.instances[0]!.transform.translation[0] = 10;
+      (draft) => {
+        requireFirstInstance(draft.instances).transform.translation[0] = 10;
       },
       'move 10',
     );
@@ -62,8 +78,8 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
     store.getState().enterPlaySnapshot();
     store.getState().updateDraft(
       'level',
-      (d) => {
-        d.instances[0]!.transform.translation[0] = 99;
+      (draft) => {
+        requireFirstInstance(draft.instances).transform.translation[0] = 99;
       },
       'play move',
     );
@@ -74,8 +90,8 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
     store.getState().exitPlaySnapshot();
 
     expect(store.getState().domains.level.draftSource).toBe(prePlayDraft);
-    expect(store.getState().getEffectiveState('environment').clouds.fair?.coverage).toBe(0.5);
-    expect(store.getState().getEffectiveState('environment').clouds.fair?.density).toBe(0.62);
+    expect(store.getState().getEffectiveState('environment').clouds.fair.coverage).toBe(0.5);
+    expect(store.getState().getEffectiveState('environment').clouds.fair.density).toBe(0.62);
     expect(store.getState().domains.gameplay.sessionOverride).toBeNull();
     expect(store.getState().undoStack).toHaveLength(1);
     expect(store.getState().redoStack).toHaveLength(0);
@@ -85,15 +101,15 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
     const store = createDocumentStore();
     store.getState().updateDraft(
       'level',
-      (d) => {
-        d.instances[0]!.transform.translation[0] = 10;
+      (draft) => {
+        requireFirstInstance(draft.instances).transform.translation[0] = 10;
       },
       'move 10',
     );
     store.getState().updateDraft(
       'level',
-      (d) => {
-        d.instances[0]!.transform.translation[0] = 20;
+      (draft) => {
+        requireFirstInstance(draft.instances).transform.translation[0] = 20;
       },
       'move 20',
     );
@@ -105,15 +121,16 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
     expect(store.getState().undoStack).toHaveLength(2);
     expect(store.getState().redoStack).toHaveLength(0);
     expect(store.getState().undo()).toBe(true);
-    expect(store.getState().domains.level.draftSource.instances[0]!.transform.translation[0]).toBe(
-      10,
-    );
+    expect(
+      requireFirstInstance(store.getState().domains.level.draftSource.instances).transform
+        .translation[0],
+    ).toBe(10);
   });
 
   it('rejects path traversal, %2e%2e, null bytes, and unknown domains on /__authoring/save & /load', async () => {
-    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'authoring-sec-'));
+    const tempDirectory = await fsp.mkdtemp(path.join(os.tmpdir(), 'authoring-sec-'));
     try {
-      const badDomains: unknown[] = [
+      const invalidDomains: unknown[] = [
         '../evil',
         '..\\evil',
         '%2e%2e/evil',
@@ -128,16 +145,16 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
         123,
         ['level'],
       ];
-      for (const domain of badDomains) {
-        const res = await invokeAuthoring(
+      for (const domain of invalidDomains) {
+        const result = await invokeAuthoring(
           'POST',
           '/__authoring/save',
-          tmpDir,
-          tmpDir,
+          tempDirectory,
+          tempDirectory,
           JSON.stringify({ domain, data: { ok: true } }),
         );
-        expect(res.handled).toBe(true);
-        expect([400, 403]).toContain(res.status);
+        expect(result.handled).toBe(true);
+        expect([400, 403]).toContain(result.status);
       }
 
       for (const url of [
@@ -147,14 +164,14 @@ describe('DocumentStore F5 isolation & authoring security challenger probes', ()
         '/__authoring/load/%ZZ',
         '/__authoring/load/unknown_domain',
       ]) {
-        const res = await invokeAuthoring('GET', url, tmpDir, tmpDir);
-        expect(res.handled).toBe(true);
-        expect([400, 403]).toContain(res.status);
+        const result = await invokeAuthoring('GET', url, tempDirectory, tempDirectory);
+        expect(result.handled).toBe(true);
+        expect([400, 403]).toContain(result.status);
       }
 
-      expect(await fsp.readdir(tmpDir)).toEqual([]);
+      expect(await fsp.readdir(tempDirectory)).toEqual([]);
     } finally {
-      await fsp.rm(tmpDir, { recursive: true, force: true });
+      await fsp.rm(tempDirectory, { recursive: true, force: true });
     }
   });
 });

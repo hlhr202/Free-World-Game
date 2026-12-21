@@ -172,7 +172,6 @@ describe('resolveWildcardPath & lookupFieldMeta', () => {
     expect(runSpeed?.unit).toBe('m/s');
     expect(runSpeed?.min).toBe(0.5);
 
-    // Also supports profile-relative convenience lookup
     expect(lookupFieldMeta('gameplay', ['locomotion', 'speed'])).toEqual(runSpeed);
     expect(
       lookupFieldMeta('gameplay', ['enemyArchetypes', 'placeholder_grunt', 'ai', 'aggroRange'])

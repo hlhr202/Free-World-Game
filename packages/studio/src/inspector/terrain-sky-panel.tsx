@@ -32,7 +32,7 @@ export function TerrainSkyPanel({
   engineHost,
 }: {
   store: DocumentStore;
-  engineHost?: EngineHost;
+  engineHost?: EngineHost | undefined;
 }) {
   const state = useDocumentState(store);
   const envCat = state.getEffectiveState('environment');

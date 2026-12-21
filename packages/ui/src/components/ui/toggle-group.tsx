@@ -11,7 +11,7 @@ const ToggleGroupStyleContext = createContext<ToggleVariantProps>({
 });
 
 type BaseToggleGroupRest = Omit<
-  ToggleGroupPrimitive.Props<string>,
+  ToggleGroupPrimitive.Props,
   'value' | 'defaultValue' | 'onValueChange' | 'multiple'
 >;
 
@@ -30,7 +30,7 @@ export type ToggleGroupProps =
         multiple?: boolean | undefined;
         value?: readonly string[] | undefined;
         defaultValue?: readonly string[] | undefined;
-        onValueChange?: ToggleGroupPrimitive.Props<string>['onValueChange'];
+        onValueChange?: ToggleGroupPrimitive.Props['onValueChange'];
       });
 
 export function ToggleGroup(props: ToggleGroupProps) {

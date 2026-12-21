@@ -25,6 +25,19 @@ import {
   updateSplinePointPosition,
 } from '../viewport/spline-mutations';
 
+function findRequiredLevelInstance(
+  level: ReturnType<
+    ReturnType<typeof createDocumentStore>['getState']
+  >['domains']['level']['draftSource'],
+  instanceId: string,
+) {
+  const found = level.instances.find((i) => i.id === instanceId);
+  if (!found) {
+    throw new Error(`Expected instance ${instanceId} in level`);
+  }
+  return found;
+}
+
 describe('Studio workbench level & spline state actions', () => {
   it('manages nested groups, cycle guards, inherited visibility, and lock protection', () => {
     const store = createDocumentStore();
@@ -37,7 +50,7 @@ describe('Studio workbench level & spline state actions', () => {
     renameLevelInstance(store, instId, '北门石柱');
 
     let level = store.getState().getEffectiveState('level');
-    let inst = level.instances.find((i) => i.id === instId)!;
+    let inst = findRequiredLevelInstance(level, instId);
     expect(inst.name).toBe('北门石柱');
     expect(isInstanceVisibleInLevel(inst, level)).toBe(true);
     expect(isInstanceLockedInLevel(inst, level)).toBe(false);
@@ -45,14 +58,12 @@ describe('Studio workbench level & spline state actions', () => {
     toggleGroupVisible(store, g1);
     toggleGroupLocked(store, g1);
     level = store.getState().getEffectiveState('level');
-    inst = level.instances.find((i) => i.id === instId)!;
+    inst = findRequiredLevelInstance(level, instId);
     expect(isInstanceVisibleInLevel(inst, level)).toBe(false);
     expect(isInstanceLockedInLevel(inst, level)).toBe(true);
 
-    // Locked instances cannot be deleted
     expect(deleteInstances(store, [instId])).toBe(0);
 
-    // Unlocking allows deletion and ground snapping (scene/pillar height=5m -> +2.5m half-height)
     toggleGroupLocked(store, g1);
     moveInstancesToGroup(store, [instId], null);
     expect(snapInstancesToGround(store, [instId], () => 12.5)).toBe(1);
@@ -119,7 +130,6 @@ describe('Studio workbench level & spline state actions', () => {
     updateSplinePointPosition(store, appendedSel, 28.5, -21.25);
     store.getState().commitTransaction();
 
-    // Entire multi-frame spline drag coalesced into a single undo entry
     expect(store.getState().undoStack.length).toBe(undoBeforeTx + 1);
     const { recipe } = getActiveTerrainRecipeEntry(store);
     expect(recipe?.constraints[idx]?.pointsXzM[3]).toEqual([28.5, -21.25]);
@@ -128,7 +138,6 @@ describe('Studio workbench level & spline state actions', () => {
     expect(delRes.removed).toBe(true);
     expect(getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.pointsXzM).toHaveLength(3);
 
-    // Ensure generated undo labels contain zero banned jargon words
     for (const entry of store.getState().undoStack) {
       expect(findBannedJargonWord(entry.label)).toBeNull();
     }

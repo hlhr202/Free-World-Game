@@ -7,7 +7,7 @@
     "dev": "vp dev",
     "build": "vp build",
     "preview": "vp preview",
-    "check": "vp check",
+    "check": "vp check --deny-warnings && node tools/repo-hygiene-check.ts",
     "test": "vp test run",
     "test:watch": "vp test"
   },

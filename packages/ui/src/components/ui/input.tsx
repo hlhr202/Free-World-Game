@@ -64,10 +64,8 @@ export function TabsList({ className, ...props }: HTMLAttributes<HTMLDivElement>
 }
 
 export interface TabsTriggerProps {
-  /** BaseCN `<Tabs>` tab value when rendered inside `<Tabs>`. */
   value?: string | number | undefined;
   disabled?: boolean | undefined;
-  /** Legacy standalone active flag when rendered outside `<Tabs>`. */
   active?: boolean | undefined;
   className?: string | undefined;
   onClick?: (() => void) | undefined;
