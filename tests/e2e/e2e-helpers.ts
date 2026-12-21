@@ -28,10 +28,19 @@ export interface DebugEngineHostView {
   subscribeTerrainBuildState: (
     fn: (st: { status: string; lastBuildTimeMs: number | null; error: string | null }) => void,
   ) => () => void;
+  getCloudNoiseBuildState: () => {
+    status: 'idle' | 'building' | 'error';
+    lastBuildTimeMs: number | null;
+    error: string | null;
+  };
+  subscribeCloudNoiseBuildState: (
+    fn: (st: { status: string; lastBuildTimeMs: number | null; error: string | null }) => void,
+  ) => () => void;
 }
 
 declare global {
   interface Window {
+    __CLOUD_NOISE_REBUILT__?: boolean;
     __GPU_DRAW_STATS__?: {
       drawIndexedIndirectCalls: number;
       instancedDrawIndexedCalls: number;

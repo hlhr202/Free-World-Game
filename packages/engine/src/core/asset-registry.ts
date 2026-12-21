@@ -1,14 +1,8 @@
 import {
-  Data3DTexture,
-  LinearFilter,
   LoadingManager,
-  NoColorSpace,
-  RepeatWrapping,
-  RGBAFormat,
   SRGBColorSpace,
   type Texture,
   TextureLoader,
-  UnsignedByteType,
   type ColorSpace,
   type CompressedTexture,
   type Object3D,
@@ -16,6 +10,23 @@ import {
 } from 'three/webgpu';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import {
+  DEFAULT_TERRAIN_PREVIEW_MAX_DIMENSION_PX,
+  GrowableByteAccumulator,
+  inspectKtx2MipTailPrefix,
+  repackKtx2MipTailPreviewBuffer,
+} from './ktx2-progressive-stream';
+
+export interface ProgressiveKtx2LoadOptions {
+  readonly colorSpace?: ColorSpace | undefined;
+  readonly previewMaxDimensionPx?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface ProgressiveKtx2StreamResult {
+  readonly initialTexturePromise: Promise<CompressedTexture>;
+  readonly highResolutionUpgradePromise: Promise<CompressedTexture | null>;
+}
 
 export interface GltfLoadedAsset {
   readonly scene: Object3D;
@@ -33,134 +44,6 @@ export interface AssetLoadProgress {
   itemsStarted: number;
   itemsCompleted: number;
   activeUrl: string | null;
-}
-
-export type CloudAtlasSource =
-  | HTMLImageElement
-  | HTMLCanvasElement
-  | ImageBitmap
-  | { width: number; height: number; data: Uint8Array | Uint8ClampedArray };
-
-export interface CloudAtlasDescriptor {
-  gridCols: number;
-  gridRows: number;
-  tileSize: number;
-  padPx: number;
-}
-
-export const CLOUD_SHAPE_ATLAS_SPEC: CloudAtlasDescriptor = {
-  gridCols: 16,
-  gridRows: 8,
-  tileSize: 128,
-  padPx: 1,
-};
-
-export const CLOUD_DETAIL_ATLAS_SPEC: CloudAtlasDescriptor = {
-  gridCols: 8,
-  gridRows: 8,
-  tileSize: 64,
-  padPx: 1,
-};
-
-export function unpackCloudAtlasRGBA8(
-  pixels: Uint8Array | Uint8ClampedArray,
-  imgWidth: number,
-  imgHeight: number,
-  gridCols: number,
-  gridRows: number,
-  tileSize: number,
-  padPx: number,
-): { data: Uint8Array; width: number; height: number; depth: number } {
-  const paddedTile = tileSize + padPx * 2;
-  const expectedWidth = gridCols * paddedTile;
-  const expectedHeight = gridRows * paddedTile;
-  if (imgWidth !== expectedWidth || imgHeight !== expectedHeight) {
-    throw new Error(
-      `Cloud atlas dimension mismatch: got ${imgWidth}x${imgHeight}, expected ${expectedWidth}x${expectedHeight}`,
-    );
-  }
-  const expectedBytes = imgWidth * imgHeight * 4;
-  if (pixels.length < expectedBytes) {
-    throw new Error(`Cloud atlas pixel buffer too small: ${pixels.length} < ${expectedBytes}`);
-  }
-
-  const depth = gridCols * gridRows;
-  const volume = new Uint8Array(tileSize * tileSize * depth * 4);
-
-  for (let row = 0; row < gridRows; row++) {
-    for (let col = 0; col < gridCols; col++) {
-      const sliceZ = row * gridCols + col;
-      const tileOriginX = col * paddedTile + padPx;
-      const tileOriginY = row * paddedTile + padPx;
-
-      for (let y = 0; y < tileSize; y++) {
-        const srcRowOffset = ((tileOriginY + y) * imgWidth + tileOriginX) * 4;
-        const dstRowOffset = (sliceZ * tileSize + y) * tileSize * 4;
-        volume.set(pixels.subarray(srcRowOffset, srcRowOffset + tileSize * 4), dstRowOffset);
-      }
-    }
-  }
-
-  return { data: volume, width: tileSize, height: tileSize, depth };
-}
-
-function releaseCanvasBackingStore(canvas: HTMLCanvasElement): void {
-  canvas.width = 0;
-  canvas.height = 0;
-}
-
-function extractRGBA8Pixels(source: CloudAtlasSource): {
-  pixels: Uint8Array | Uint8ClampedArray;
-  width: number;
-  height: number;
-} {
-  if ('data' in source && source.data) {
-    return { pixels: source.data, width: source.width, height: source.height };
-  }
-  if (typeof document === 'undefined') {
-    throw new Error('Cannot extract image pixels without a DOM canvas outside pixel-buffer mode');
-  }
-  const width = source.width;
-  const height = source.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Failed to create 2D context for cloud atlas unpacking');
-  }
-  try {
-    ctx.drawImage(source as CanvasImageSource, 0, 0);
-    const imageData = ctx.getImageData(0, 0, width, height);
-    return { pixels: imageData.data, width, height };
-  } finally {
-    releaseCanvasBackingStore(canvas);
-  }
-}
-
-export function unpackCloudAtlas3D(
-  image: CloudAtlasSource,
-  gridCols: number,
-  gridRows: number,
-  tileSize: number,
-  padPx: number,
-): Data3DTexture {
-  const { pixels, width, height } = extractRGBA8Pixels(image);
-  const volume = unpackCloudAtlasRGBA8(pixels, width, height, gridCols, gridRows, tileSize, padPx);
-  const tex = new Data3DTexture(volume.data, volume.width, volume.height, volume.depth);
-  tex.format = RGBAFormat;
-  tex.type = UnsignedByteType;
-  tex.colorSpace = NoColorSpace;
-  tex.wrapS = RepeatWrapping;
-  tex.wrapT = RepeatWrapping;
-  tex.wrapR = RepeatWrapping;
-  tex.minFilter = LinearFilter;
-  tex.magFilter = LinearFilter;
-  tex.generateMipmaps = false;
-  tex.flipY = false;
-  tex.unpackAlignment = 1;
-  tex.needsUpdate = true;
-  return tex;
 }
 
 function disposeObjectSubtree(root: Object3D): void {
@@ -187,7 +70,6 @@ export class AssetRegistry implements GltfAssetLoader {
   private readonly gltfCache = new Map<string, Promise<GLTF>>();
   private readonly ktx2Cache = new Map<string, Promise<CompressedTexture>>();
   private readonly textureCache = new Map<string, Promise<Texture>>();
-  private readonly data3dCache = new Map<string, Promise<Data3DTexture>>();
 
   private readonly resolvedGltfs = new Set<GLTF>();
   private readonly resolvedTextures = new Set<Texture>();
@@ -282,6 +164,230 @@ export class AssetRegistry implements GltfAssetLoader {
     return promise;
   }
 
+  loadProgressiveKtx2(
+    url: string,
+    options?: ProgressiveKtx2LoadOptions,
+  ): ProgressiveKtx2StreamResult {
+    this.assertNotDisposed();
+    const colorSpace = options?.colorSpace ?? SRGBColorSpace;
+    const previewMaxDimensionPx =
+      options?.previewMaxDimensionPx ?? DEFAULT_TERRAIN_PREVIEW_MAX_DIMENSION_PX;
+    const signal = options?.signal;
+    const cacheKey = `${url}::${colorSpace}`;
+    const cachedFull = this.ktx2Cache.get(cacheKey);
+    if (cachedFull) {
+      return {
+        initialTexturePromise: cachedFull,
+        highResolutionUpgradePromise: Promise.resolve(null),
+      };
+    }
+
+    this.itemsStarted += 1;
+    this.activeUrl = url;
+    this.emitProgress();
+
+    let resolveInitial: ((texture: CompressedTexture) => void) | null = null;
+    let rejectInitial: ((reason: unknown) => void) | null = null;
+    let initialSettled = false;
+
+    const initialTexturePromise = new Promise<CompressedTexture>((resolve, reject) => {
+      resolveInitial = (texture) => {
+        if (initialSettled) return;
+        initialSettled = true;
+        resolve(texture);
+      };
+      rejectInitial = (reason) => {
+        if (initialSettled) return;
+        initialSettled = true;
+        reject(reason);
+      };
+    });
+
+    const settleInitialSuccess = (texture: CompressedTexture): void => {
+      resolveInitial?.(texture);
+    };
+    const settleInitialFailure = (reason: unknown): void => {
+      rejectInitial?.(reason);
+    };
+
+    const highResolutionUpgradePromise = (async (): Promise<CompressedTexture | null> => {
+      let previewDispatchStarted = false;
+      try {
+        const response = await fetch(url, signal ? { signal } : undefined);
+        if (!response.ok) {
+          throw new Error(`Failed to fetch KTX2 "${url}": HTTP ${response.status}`);
+        }
+
+        const contentLengthHeader = Number(response.headers.get('content-length') ?? 0) || 0;
+        const reader = response.body?.getReader?.();
+        if (!reader) {
+          const fullBuffer = await response.arrayBuffer();
+          this.recordUrlBytes(url, fullBuffer.byteLength, fullBuffer.byteLength);
+          const fullTexture = await this.parseKtx2ArrayBuffer(fullBuffer, colorSpace);
+          this.itemsCompleted += 1;
+          this.emitProgress();
+          settleInitialSuccess(fullTexture);
+          return null;
+        }
+
+        const accumulator = new GrowableByteAccumulator(
+          contentLengthHeader > 0 ? contentLengthHeader : 1_048_576,
+        );
+        let inspectionResolved = false;
+        let previewByteBudget = contentLengthHeader;
+
+        for (;;) {
+          if (this.disposed || signal?.aborted) {
+            await reader.cancel();
+            throw new DOMException('Progressive KTX2 stream aborted', 'AbortError');
+          }
+          const { done, value } = await reader.read();
+          if (value && value.byteLength > 0) {
+            accumulator.append(value);
+          }
+
+          if (!inspectionResolved) {
+            const inspection = inspectKtx2MipTailPrefix(accumulator.view(), previewMaxDimensionPx);
+            if (inspection.status === 'ready') {
+              inspectionResolved = true;
+              previewByteBudget = inspection.layout.requiredPrefixByteLength;
+              if (!done && accumulator.byteLength >= inspection.layout.requiredPrefixByteLength) {
+                previewDispatchStarted = true;
+                this.recordUrlBytes(url, previewByteBudget, previewByteBudget);
+                const previewBuffer = repackKtx2MipTailPreviewBuffer(
+                  accumulator.view(),
+                  inspection.layout,
+                );
+                void this.parseKtx2ArrayBuffer(previewBuffer, colorSpace)
+                  .then((previewTex) => {
+                    this.itemsCompleted += 1;
+                    this.emitProgress();
+                    settleInitialSuccess(previewTex);
+                  })
+                  .catch(settleInitialFailure);
+              }
+            } else if (inspection.status === 'unsupported') {
+              inspectionResolved = true;
+            } else if (done) {
+              inspectionResolved = true;
+            }
+          } else if (
+            !previewDispatchStarted &&
+            !done &&
+            previewByteBudget > 0 &&
+            accumulator.byteLength >= previewByteBudget
+          ) {
+            const inspection = inspectKtx2MipTailPrefix(accumulator.view(), previewMaxDimensionPx);
+            if (inspection.status === 'ready') {
+              previewDispatchStarted = true;
+              this.recordUrlBytes(url, previewByteBudget, previewByteBudget);
+              const previewBuffer = repackKtx2MipTailPreviewBuffer(
+                accumulator.view(),
+                inspection.layout,
+              );
+              void this.parseKtx2ArrayBuffer(previewBuffer, colorSpace)
+                .then((previewTex) => {
+                  this.itemsCompleted += 1;
+                  this.emitProgress();
+                  settleInitialSuccess(previewTex);
+                })
+                .catch(settleInitialFailure);
+            }
+          }
+
+          if (!previewDispatchStarted) {
+            const trackedTotal =
+              previewByteBudget > 0 ? previewByteBudget : Math.max(contentLengthHeader, 0);
+            const trackedLoaded =
+              previewByteBudget > 0
+                ? Math.min(accumulator.byteLength, previewByteBudget)
+                : accumulator.byteLength;
+            this.recordUrlBytes(url, trackedLoaded, trackedTotal);
+          }
+
+          if (done) {
+            break;
+          }
+        }
+
+        const fullBuffer = accumulator.toTightArrayBuffer();
+        if (!previewDispatchStarted) {
+          this.recordUrlBytes(
+            url,
+            fullBuffer.byteLength,
+            Math.max(previewByteBudget, fullBuffer.byteLength),
+          );
+          const fullTexture = await this.parseKtx2ArrayBuffer(fullBuffer, colorSpace);
+          this.ktx2Cache.set(cacheKey, Promise.resolve(fullTexture));
+          this.itemsCompleted += 1;
+          this.emitProgress();
+          settleInitialSuccess(fullTexture);
+          return null;
+        }
+
+        if (this.disposed || signal?.aborted) {
+          return null;
+        }
+        const upgradedTexture = await this.parseKtx2ArrayBuffer(fullBuffer, colorSpace);
+        if (!this.disposed) {
+          this.ktx2Cache.set(cacheKey, Promise.resolve(upgradedTexture));
+        }
+        return upgradedTexture;
+      } catch (err) {
+        if (!previewDispatchStarted) {
+          settleInitialFailure(err);
+          throw err;
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return null;
+        }
+        if (this.disposed || signal?.aborted) {
+          return null;
+        }
+        throw err;
+      }
+    })();
+
+    return {
+      initialTexturePromise,
+      highResolutionUpgradePromise,
+    };
+  }
+
+  releaseTexture(texture: Texture): void {
+    this.resolvedTextures.delete(texture);
+    texture.dispose();
+  }
+
+  private parseKtx2ArrayBuffer(
+    buffer: ArrayBuffer,
+    colorSpace: ColorSpace,
+  ): Promise<CompressedTexture> {
+    return new Promise<CompressedTexture>((resolve, reject) => {
+      if (this.disposed) {
+        reject(new Error('AssetRegistry has been disposed'));
+        return;
+      }
+      this.ktx2Loader.parse(
+        buffer,
+        (tex) => {
+          if (this.disposed) {
+            tex.dispose();
+            reject(new Error('AssetRegistry has been disposed'));
+            return;
+          }
+          tex.colorSpace = colorSpace;
+          tex.needsUpdate = true;
+          this.resolvedTextures.add(tex);
+          resolve(tex);
+        },
+        (err) => {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
+    });
+  }
+
   loadTexture(url: string, colorSpace: ColorSpace = SRGBColorSpace): Promise<Texture> {
     this.assertNotDisposed();
     const key = `${url}::${colorSpace}`;
@@ -295,44 +401,6 @@ export class AssetRegistry implements GltfAssetLoader {
       return tex;
     });
     this.textureCache.set(key, promise);
-    return promise;
-  }
-
-  loadCloudData3D(
-    url: string,
-    gridCols: number,
-    gridRows: number,
-    tileSize: number,
-    padPx: number,
-  ): Promise<Data3DTexture> {
-    this.assertNotDisposed();
-    const key = `${url}::${gridCols}x${gridRows}@${tileSize}+${padPx}`;
-    const existing = this.data3dCache.get(key);
-    if (existing) return existing;
-
-    this.itemsStarted += 1;
-    this.activeUrl = url;
-    this.emitProgress();
-
-    const promise = (async () => {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch cloud atlas "${url}": HTTP ${response.status}`);
-      }
-      const blob = await this.readResponseBlobWithProgress(url, response);
-      const bitmap = await createImageBitmap(blob);
-      try {
-        const tex3d = unpackCloudAtlas3D(bitmap, gridCols, gridRows, tileSize, padPx);
-        this.resolvedTextures.add(tex3d);
-        this.itemsCompleted += 1;
-        this.emitProgress();
-        return tex3d;
-      } finally {
-        bitmap.close();
-      }
-    })();
-
-    this.data3dCache.set(key, promise);
     return promise;
   }
 
@@ -353,7 +421,6 @@ export class AssetRegistry implements GltfAssetLoader {
     this.gltfCache.clear();
     this.ktx2Cache.clear();
     this.textureCache.clear();
-    this.data3dCache.clear();
     this.urlByteMap.clear();
     this.progressListeners.clear();
     this.ktx2Loader.dispose();
@@ -369,29 +436,6 @@ export class AssetRegistry implements GltfAssetLoader {
     this.urlByteMap.set(url, { loaded: nextLoaded, total: nextTotal });
     this.activeUrl = url;
     this.emitProgress();
-  }
-
-  private async readResponseBlobWithProgress(url: string, response: Response): Promise<Blob> {
-    const total = Number(response.headers.get('content-length') ?? 0) || 0;
-    const reader = response.body?.getReader?.();
-    if (!reader) {
-      const blob = await response.blob();
-      this.recordUrlBytes(url, blob.size, Math.max(total, blob.size));
-      return blob;
-    }
-    const parts: BlobPart[] = [];
-    let received = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        parts.push(new Uint8Array(value));
-        received += value.byteLength;
-        this.recordUrlBytes(url, received, total);
-      }
-    }
-    this.recordUrlBytes(url, received, Math.max(total, received));
-    return new Blob(parts, { type: response.headers.get('content-type') ?? 'image/png' });
   }
 
   private emitProgress(): void {

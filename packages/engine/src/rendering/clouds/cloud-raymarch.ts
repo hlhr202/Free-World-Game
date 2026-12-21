@@ -473,6 +473,11 @@ export class CloudRaymarcher {
     this.raymarchMaterial.needsUpdate = true;
   }
 
+  invalidateTemporalHistory(): void {
+    this.historyValid = false;
+    this.recoveryFrames = 2;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

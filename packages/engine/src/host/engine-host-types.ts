@@ -13,9 +13,13 @@ import {
   evaluateCameraRigMath,
 } from '../gameplay/camera/camera-rig';
 import { resolvePlayerSpawnFromLevel } from '../gameplay/gameplay-session-views';
+import type {
+  CloudNoiseBuildState,
+  CloudNoiseBuildStatus,
+} from '../rendering/clouds/cloud-textures';
 import type { QualityTier } from '../rendering/quality';
 
-export type { TerrainBuildState, TerrainBuildStatus };
+export type { CloudNoiseBuildState, CloudNoiseBuildStatus, TerrainBuildState, TerrainBuildStatus };
 
 export interface EditorCameraPose {
   position: [number, number, number];
@@ -86,6 +90,8 @@ export interface EngineHostAtmospherePort {
 export interface EngineHostCloudPort {
   getWeatherState(): { readonly targetName: string };
   setProfile(profile: string, durationSeconds?: number): void;
+  getNoiseBuildState(): CloudNoiseBuildState;
+  subscribeNoiseBuildState(listener: (state: CloudNoiseBuildState) => void): () => void;
 }
 
 export interface EngineHostTerrainPort {
@@ -132,6 +138,8 @@ export interface EngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasElement
   getTimeAnchor(): string | null;
   setCloudProfile(profile: string, durationSeconds?: number): void;
   getCloudProfile(): string;
+  getCloudNoiseBuildState(): CloudNoiseBuildState;
+  subscribeCloudNoiseBuildState(listener: (state: CloudNoiseBuildState) => void): () => void;
   setQualityTier(tier: QualityTier): void;
   getQualityTier(): QualityTier;
 

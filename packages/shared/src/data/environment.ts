@@ -1,8 +1,18 @@
-import type { EnvironmentCatalog } from '../schemas/environment';
+import type { CloudProceduralNoise, EnvironmentCatalog } from '../schemas/environment';
+
+export const DEFAULT_CLOUD_PROCEDURAL_NOISE: CloudProceduralNoise = {
+  seed: 1831565813,
+  shapePerlinWeight: 0.58,
+  billowContrast: 1.32,
+  detailCrispness: 1.16,
+  weatherCellFrequency: 4,
+  curlTurbulence: 1.15,
+};
 
 export const DEFAULT_ENVIRONMENT_CATALOG: EnvironmentCatalog = {
   schemaEpoch: 2,
   activeBundle: 'default',
+  cloudNoise: DEFAULT_CLOUD_PROCEDURAL_NOISE,
   environmentBundles: {
     default: {
       skyProfile: 'default',

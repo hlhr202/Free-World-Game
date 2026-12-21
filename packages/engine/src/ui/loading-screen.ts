@@ -39,21 +39,23 @@ declare global {
   }
 }
 
-export const FIRST_SCREEN_CORE_RAW_BYTES = 7_025_459;
-export const FIRST_SCREEN_ASSET_RAW_BYTES = 79_303_803;
+export const FIRST_SCREEN_CORE_RAW_BYTES = 7_707_600;
+export const FIRST_SCREEN_ASSET_RAW_BYTES = 38_104_364;
 export const FIRST_SCREEN_TOTAL_RAW_BYTES =
   FIRST_SCREEN_CORE_RAW_BYTES + FIRST_SCREEN_ASSET_RAW_BYTES;
 const WARMUP_TARGET_FRAMES = 2;
 
 const STAGE_WEIGHTS: Record<BootStageKey, number> = {
-  engine: 0.07,
-  terrainWorker: 0.13,
-  terrainTextures: 0.28,
+  engine: 0.08,
+  terrainWorker: 0.14,
+  terrainTextures: 0.1,
   clouds: 0.14,
-  forest: 0.18,
-  actors: 0.15,
+  forest: 0.28,
+  actors: 0.21,
   warmup: 0.05,
 };
+
+const NON_ENGINE_DATA_WEIGHT = 1 - STAGE_WEIGHTS.engine - STAGE_WEIGHTS.warmup;
 
 const DATA_STAGES: readonly BootStageKey[] = [
   'engine',
@@ -135,7 +137,8 @@ export class BootLoadTracker {
       const warmFrac = this.warmupFrames / WARMUP_TARGET_FRAMES;
       rawProgress = 0.95 + STAGE_WEIGHTS.warmup * warmFrac;
     } else if (assetStagesStarted) {
-      const blended = stageSum * 0.62 + (0.07 + 0.88 * byteFrac) * 0.38;
+      const blended =
+        stageSum * 0.62 + (STAGE_WEIGHTS.engine + NON_ENGINE_DATA_WEIGHT * byteFrac) * 0.38;
       rawProgress = Math.min(0.94, Math.max(stageSum, blended));
     }
 
@@ -145,7 +148,9 @@ export class BootLoadTracker {
     const assetStageSum = Math.max(0, stageSum - STAGE_WEIGHTS.engine);
     const stageImpliedBytes =
       FIRST_SCREEN_CORE_RAW_BYTES +
-      Math.round(Math.min(1, assetStageSum / 0.88) * FIRST_SCREEN_ASSET_RAW_BYTES * 0.92);
+      Math.round(
+        Math.min(1, assetStageSum / NON_ENGINE_DATA_WEIGHT) * FIRST_SCREEN_ASSET_RAW_BYTES * 0.92,
+      );
     const rawBytes = ready
       ? FIRST_SCREEN_TOTAL_RAW_BYTES
       : this.allDataStagesDone()
@@ -319,7 +324,7 @@ export function orchestrateWorldBoot(ctx: WorldBootOrchestrationContext): () => 
       'terrainTextures',
       ctx.terrainSystem.loadTextures(assets, ctx.terrainMaterial),
     ),
-    track('clouds', 'clouds', ctx.cloudSystem.loadTextures(assets)),
+    track('clouds', 'clouds', ctx.cloudSystem.generateTextures(undefined, signal)),
     track('forest', 'forest', ctx.forestSystem.loadAssets(assets)),
     track(
       'actors',

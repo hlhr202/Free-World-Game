@@ -19,6 +19,7 @@ import { WebGPUCapabilityError } from '../rendering/render-pipeline';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
 import { badgeVariants, shadcnSurface } from '../ui/variants';
 import type { LiveDebugSnapshot } from './live-debug-bridge';
+import { serializeCloudProceduralNoiseSignature } from '../workers/cloud-noise-generator';
 import type { TerrainHotRebuildController } from './terrain-hot-rebuild';
 
 export function renderWebGPUFailureOverlay(container: HTMLElement, err: unknown): void {
@@ -148,6 +149,9 @@ export function subscribeRuntimeSync(
       })
     : '';
 
+  const initEnv = initState.getEffectiveState('environment');
+  let lastCloudNoiseSig = serializeCloudProceduralNoiseSignature(initEnv.cloudNoise);
+
   const initMat = initState.getEffectiveState('terrainMaterial');
   const activeInitMat =
     initMat.materials[initMat.activeMaterial] ?? Object.values(initMat.materials)[0];
@@ -173,6 +177,11 @@ export function subscribeRuntimeSync(
       targets.cloudSystem.setCatalog(env);
       if (bundle?.cloudProfile && env.clouds[bundle.cloudProfile]) {
         targets.cloudSystem.setProfile(bundle.cloudProfile, 0.5);
+      }
+      const nextCloudNoiseSig = serializeCloudProceduralNoiseSignature(env.cloudNoise);
+      if (nextCloudNoiseSig !== lastCloudNoiseSig) {
+        lastCloudNoiseSig = nextCloudNoiseSig;
+        targets.cloudSystem.scheduleNoiseRebuild(env.cloudNoise);
       }
     }
 

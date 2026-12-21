@@ -101,9 +101,19 @@ export const CloudProfileSchema = z.object({
   transitionDurationSeconds: z.number().min(0),
 });
 
+export const CloudProceduralNoiseSchema = z.object({
+  seed: z.number().int().nonnegative(),
+  shapePerlinWeight: z.number().min(0).max(1),
+  billowContrast: z.number().min(0.5).max(2.5),
+  detailCrispness: z.number().min(0.4).max(2.2),
+  weatherCellFrequency: z.number().int().min(2).max(8),
+  curlTurbulence: z.number().min(0).max(2.5),
+});
+
 export const EnvironmentCatalogSchema = z.object({
   schemaEpoch: z.number().int(),
   activeBundle: z.string(),
+  cloudNoise: CloudProceduralNoiseSchema,
   environmentBundles: z
     .object({
       default: EnvironmentBundleSchema,
@@ -137,4 +147,5 @@ export type TimeOfDayKeyframe = z.infer<typeof TimeOfDayKeyframeSchema>;
 export type TimeOfDayProfile = z.infer<typeof TimeOfDayProfileSchema>;
 export type SkyProfile = z.infer<typeof SkyProfileSchema>;
 export type CloudProfile = z.infer<typeof CloudProfileSchema>;
+export type CloudProceduralNoise = z.infer<typeof CloudProceduralNoiseSchema>;
 export type EnvironmentCatalog = z.infer<typeof EnvironmentCatalogSchema>;

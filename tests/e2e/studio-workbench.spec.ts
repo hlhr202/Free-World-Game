@@ -234,7 +234,41 @@ test.describe('Studio Chinese Workbench End-to-End Acceptance', () => {
       { timeout: 30_000 },
     );
 
-    await expect(inspector.getByText(/已就绪 \(\d+ ms\)/)).toBeVisible();
+    await expect(inspector.locator('[data-testid="terrain-build-status-badge"]')).toHaveText(
+      /^已就绪 \(\d+ ms\)$/,
+    );
+
+    const cloudBadge = inspector.locator('[data-testid="cloud-noise-build-status-badge"]');
+    await expect(cloudBadge).toHaveText(/^云形已就绪 \(\d+ ms\)$/);
+
+    await page.evaluate(() => {
+      window.__CLOUD_NOISE_REBUILT__ = false;
+      const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
+      if (!host) {
+        throw new Error('Missing window.__DEBUG_CTRL__.engineHost');
+      }
+      let sawBuilding = false;
+      const unsub = host.subscribeCloudNoiseBuildState((st) => {
+        if (st.status === 'building') sawBuilding = true;
+        else if (sawBuilding && st.status === 'idle' && st.error === null) {
+          window.__CLOUD_NOISE_REBUILT__ = true;
+          unsub();
+        }
+      });
+    });
+
+    const cloudSeedInput = inspector.getByRole('textbox', { name: '云形噪声种子' });
+    await expect(cloudSeedInput).toBeVisible();
+    await cloudSeedInput.click();
+    await cloudSeedInput.fill('20261222');
+    await cloudSeedInput.press('Enter');
+
+    await page.waitForFunction(
+      () => Boolean(window.__CLOUD_NOISE_REBUILT__) && window.__SCENE_STATE__?.cloudsReady === true,
+      { timeout: 30_000 },
+    );
+    await expect(cloudBadge).toHaveText(/^云形已就绪 \(\d+ ms\)$/);
+
     await page.waitForTimeout(250);
     await saveOptionalScreenshot(page, 'studio-03-terrain-env-inspector.png');
 

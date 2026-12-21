@@ -43,7 +43,6 @@ const FOLIAGE_FAMILIES = [
   'forest_fern_broadleaf_v1/df5a4dbb943a8c7801a885ffcd7460a375d3ac0023d3b6327114dbe7db27f7b8',
   'meadow_flower_accent_v1/9d2e0a5f08f1cbe2c4a92ebc3fa0e4bca71c33da7aa452f7b577d01f2b29c509',
   'meadow_seed_grass_v1/dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f',
-  'meadow_short_grass_v1/04330fd741e0a59ae1286dfd1d621ef8c48fa6b3d7a0e015aaf9d4fa232d6377',
   'woodland_low_shrub_v1/b2cae791f155480fb215d8519218699b0ad21d6eb6fde8aa4b235e926aecad6a',
 ] as const;
 
@@ -106,16 +105,6 @@ export function collectAllowedRuntimeAssets(
 
   add('assets/textures/terrain/terrain_albedo_array.ktx2');
   add('assets/textures/terrain/terrain_normal_roughness_array.ktx2');
-  for (const f of [
-    'weather_base_512_rgba8.png',
-    'shape_noise_atlas_128_rgba8.png',
-    'detail_noise_atlas_64_rgba8.png',
-    'curl_noise_128_rg8.png',
-    'blue_noise_128_r8.png',
-  ]) {
-    add(`assets/textures/clouds/${f}`);
-  }
-  add('assets/textures/grass/cards_alpha.png');
 
   add(`${TREE_BASE}/tree-family-manifest.json`);
   for (const t of [
@@ -344,25 +333,10 @@ export function freeWorldAssetsAndDebugPlugin(): Plugin {
         '  Content-Type: application/wasm',
         '  Cache-Control: public, max-age=86400',
         '',
-        '/assets/index-*.js',
+        '/assets/*.js',
         '  Cache-Control: public, max-age=31536000, immutable',
         '',
-        '/assets/studio-*.js',
-        '  Cache-Control: public, max-age=31536000, immutable',
-        '',
-        '/assets/bootstrap-*.js',
-        '  Cache-Control: public, max-age=31536000, immutable',
-        '',
-        '/assets/bootstrap-*.css',
-        '  Cache-Control: public, max-age=31536000, immutable',
-        '',
-        '/assets/index-*.css',
-        '  Cache-Control: public, max-age=31536000, immutable',
-        '',
-        '/assets/editor-shell-*.js',
-        '  Cache-Control: public, max-age=31536000, immutable',
-        '',
-        '/assets/terrain.worker-*.js',
+        '/assets/*.css',
         '  Cache-Control: public, max-age=31536000, immutable',
         '',
         '/assets/basis_transcoder-*',

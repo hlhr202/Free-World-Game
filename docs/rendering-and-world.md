@@ -22,12 +22,12 @@
   - 在夜晚（`0.0`）、晴日（`0.25`）与黄昏（`0.72`）关键锚点间平滑插值太阳高度角、色温与照度。
   - 沿太阳方位角在 `1600 × 1600 m` 地形高度场上按 `4 m` 步长步进计算山体遮挡，驱动 `1.0°` 太阳软边缘消光，并分帧烘焙动态天空 PMREM 环境贴图。
   - 主方向光使用 4 级联阴影（`CSMShadowNode`，`low` 档为 2 级），叠加太阳正交投影域下的体积云透射阴影图（[cloud-shadow-compute.ts](../packages/engine/src/rendering/clouds/cloud-shadow-compute.ts)）。
-- **体积云与噪声纹理规格**（[cloud-textures.ts](../packages/engine/src/rendering/clouds/cloud-textures.ts)、[cloud-raymarch.ts](../packages/engine/src/rendering/clouds/cloud-raymarch.ts)）：
-  - 启动时将 `assets/textures/clouds/` 下的 2D 切片图集一次性解包为原生 WebGPU `Data3DTexture`（硬件三线性 Repeat 过滤）：
-    - `shape_noise_atlas_128_rgba8.png`：`16 × 8` 切片（每片含 1 像素周期边界填充，总尺寸 `2080 × 1040`），解包为 `128³` 主云形 3D 纹理。
-    - `detail_noise_atlas_64_rgba8.png`：`8 × 8` 切片（总尺寸 `528 × 528`），解包为 `64³` 边缘侵蚀 3D 纹理。
-    - `weather_base_512_rgba8.png`（`512²` 覆盖率/云型/高度变化）、`curl_noise_128_rg8.png`（`128²` 旋度湍流）、`blue_noise_128_r8.png`（`128²` 步进抖动）。
-  - 上述确定性云噪声图集可由离线工具 [generate_cloud_noise.rs](../tools/asset-pipeline/generate_cloud_noise.rs) 零依赖重生成。
+- **体积云与程序化噪声纹理规格**（[cloud-textures.ts](../packages/engine/src/rendering/clouds/cloud-textures.ts)、[cloud-raymarch.ts](../packages/engine/src/rendering/clouds/cloud-raymarch.ts)、[cloud-noise-generator.ts](../packages/engine/src/workers/cloud-noise-generator.ts)、[cloud-noise.worker.ts](../packages/engine/src/workers/cloud-noise.worker.ts)）：
+  - 启动时在独立 WebWorker 中按 `EnvironmentCatalog.cloudNoise` 确定性参数与周期折叠格点表直接生成原生 WebGPU `Data3DTexture` 与 `DataTexture`（硬件三线性 `RepeatWrapping` 过滤，通过 `Transferable` 零拷贝回传主线程，零静态云图网络下载）：
+    - `128³` 主云形 3D 纹理：采用 C² 五次插值周期梯度 Perlin FBM 与三级分形倒置 Worley 球冠重映射合成积云主体及多频内部层次。
+    - `64³` 边缘侵蚀 3D 纹理：采用多频三维分形倒置 Worley 与高频梯度湍流雕琢云缘丝缕细节。
+    - `512²` 宏观天气分布图（云量覆盖率、云型过渡、云顶高度起伏）、`128²` 无散度流函数旋度场（气流卷曲扰动）、`128²` 双尺度环形高斯排序蓝噪声图（光线步进起始相位抖动）。
+  - 在 Studio 工作台修改云形种子、连续与团簇混合、积云饱满度、云缘侵蚀精细度、天穹云团分布密度或涡旋气流强度时，按 `160 ms` 防抖在后台 Worker 重算并原地刷新 GPU 纹理数据、云影透射图与时域历史缓冲。
 
 ---
 
@@ -38,8 +38,9 @@
    - 同时产出 `1600 × 1600 m`（`513 × 513`）视觉地形图、`200 × 200 m`（`129 × 129`）核心玩法区高度场，以及全图树木与稀疏植被的确定性实例变换表，通过 `Transferable` 零拷贝移交主线程。
 2. **无缝 CDLOD 与连续顶点过渡**（[cdlod-quadtree.ts](../packages/engine/src/rendering/terrain/cdlod-quadtree.ts)、[terrain-system.ts](../packages/engine/src/rendering/terrain/terrain-system.ts)）：
    - 使用共享 `32 × 32` 网格配合 16 套边界缝合索引缓冲消除跨级 T 型裂缝，并在顶点着色器中开启父子级高度连续插值（Geomorphing）。
-3. **随机六边形去平铺材质与远景草毯**（[terrain-material.ts](../packages/engine/src/rendering/terrain/terrain-material.ts)、[meadow-canopy-bake.ts](../packages/engine/src/rendering/terrain/meadow-canopy-bake.ts)）：
+3. **随机六边形去平铺材质、单文件渐进流式加载与远景草毯**（[terrain-material.ts](../packages/engine/src/rendering/terrain/terrain-material.ts)、[ktx2-progressive-stream.ts](../packages/engine/src/core/ktx2-progressive-stream.ts)、[meadow-canopy-bake.ts](../packages/engine/src/rendering/terrain/meadow-canopy-bake.ts)）：
    - 对 `assets/textures/terrain/` 下的 `terrain_albedo_array.ktx2` 与 `terrain_normal_roughness_array.ktx2`（`2048² × 3` 层：`Grass`、`DirtPath`、`Rock`，可由 [convert_terrain_ktx2.sh](../tools/asset-pipeline/convert_terrain_ktx2.sh) 打包）执行随机六边形方差保持混合，消除远景周期性摩尔纹。
+   - 首屏加载时利用 KTX2 从小到大的 Mip 物理排列顺序，通过单次 `fetch` `ReadableStream` 在接收完前约 `1 MB`（`512² .. 1²` 共 10 级 Mip）字节前缀后立即无损重封装并转码出 `512² × 3` 预览纹理放行进入场景；同一连接在后台继续读完完整 `2048² × 3` 数据后无缝热替换 GPU 纹理绑定并回收预览显存。
    - 中远景按屏幕像素空间尺度平滑混入 `1.52x` 覆盖系数的草毯贴图，保持近景几何草海与远山草坡的色调与草浪法线一致。
 
 ---

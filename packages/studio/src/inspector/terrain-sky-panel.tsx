@@ -1,13 +1,19 @@
-import { useMemo } from 'react';
-import { Clock, Cloud, Sparkles, Sun } from 'lucide-react';
-import type { EngineHost } from '@free-world/engine';
-import type { DocumentStore } from '@free-world/shared';
+import { useEffect, useMemo, useState } from 'react';
+import { Clock, Cloud, Dices, Loader2, RotateCcw, Sparkles, Sun, Wind } from 'lucide-react';
+import type { CloudNoiseBuildState, EngineHost } from '@free-world/engine';
+import {
+  DEFAULT_CLOUD_PROCEDURAL_NOISE,
+  type CloudProceduralNoise,
+  type DocumentStore,
+} from '@free-world/shared';
 import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Badge,
   Button,
   CatalogCombobox,
+  NumberScrubber,
   Separator,
 } from '@free-world/ui';
 import { SliderScrubberField, buildCatalogOptions, useDocumentState } from './inspector-utils';
@@ -48,6 +54,36 @@ export function TerrainSkyPanel({
     Object.keys(envCat.clouds)[0] ??
     'fair';
   const cloud = envCat.clouds[cloudKey] ?? Object.values(envCat.clouds)[0];
+  const cloudNoise = envCat.cloudNoise;
+
+  const [cloudNoiseState, setCloudNoiseState] = useState<CloudNoiseBuildState>(
+    () =>
+      engineHost?.getCloudNoiseBuildState() ?? {
+        status: 'idle',
+        lastBuildTimeMs: null,
+        error: null,
+      },
+  );
+
+  useEffect(() => {
+    if (!engineHost) {
+      return undefined;
+    }
+    return engineHost.subscribeCloudNoiseBuildState((next) => setCloudNoiseState(next));
+  }, [engineHost]);
+
+  const updateCloudNoise = (
+    mutator: (noiseDraft: CloudProceduralNoise) => void,
+    label: string,
+  ): void => {
+    store.getState().updateDraft(
+      'environment',
+      (draft) => {
+        mutator(draft.cloudNoise);
+      },
+      label,
+    );
+  };
 
   const cloudOptions = useMemo(() => buildCatalogOptions(state, 'clouds'), [state]);
 
@@ -252,6 +288,148 @@ export function TerrainSkyPanel({
             />
           </>
         )}
+
+        <Separator />
+
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+              <Wind className="size-3.5 text-sky-300" />
+              <span>体积云三维噪声生成</span>
+            </span>
+            {cloudNoiseState.status === 'building' ? (
+              <Badge data-testid="cloud-noise-build-status-badge" variant="warning">
+                <Loader2 className="size-3 animate-spin" />
+                正在生成云形...
+              </Badge>
+            ) : cloudNoiseState.status === 'error' ? (
+              <Badge
+                data-testid="cloud-noise-build-status-badge"
+                variant="destructive"
+                title={cloudNoiseState.error ?? undefined}
+              >
+                生成出错
+              </Badge>
+            ) : (
+              <Badge data-testid="cloud-noise-build-status-badge" variant="success">
+                {cloudNoiseState.lastBuildTimeMs !== null
+                  ? `云形已就绪 (${Math.round(cloudNoiseState.lastBuildTimeMs)} ms)`
+                  : '云形已就绪'}
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-muted-foreground">云形噪声种子</span>
+            <div className="flex items-center gap-1.5">
+              <NumberScrubber
+                value={cloudNoise.seed}
+                min={0}
+                max={4294967295}
+                step={1}
+                precision={0}
+                ariaLabel="云形噪声种子"
+                className="w-28"
+                onChange={(v) =>
+                  updateCloudNoise(
+                    (n) => void (n.seed = Math.max(0, Math.round(v))),
+                    '修改云形噪声种子',
+                  )
+                }
+              />
+              <Button
+                size="xs"
+                variant="outline"
+                title="随机更换云形噪声种子"
+                onClick={() => {
+                  const nextSeed = Math.floor(Math.random() * 1_000_000_000);
+                  updateCloudNoise((n) => void (n.seed = nextSeed), '随机更换云形噪声种子');
+                }}
+              >
+                <Dices className="size-3" />
+                换种
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                title="恢复默认体积云三维噪声参数"
+                onClick={() =>
+                  updateCloudNoise((n) => {
+                    Object.assign(n, DEFAULT_CLOUD_PROCEDURAL_NOISE);
+                  }, '恢复默认体积云噪声参数')
+                }
+              >
+                <RotateCcw className="size-3" />
+                默认
+              </Button>
+            </div>
+          </div>
+
+          <SliderScrubberField
+            label="连续与团簇混合"
+            value={cloudNoise.shapePerlinWeight}
+            min={0}
+            max={1}
+            step={0.02}
+            onChange={(v) =>
+              updateCloudNoise((n) => void (n.shapePerlinWeight = v), '调整云形连续与团簇混合')
+            }
+            onTransactionStart={() => beginTx('调整云形连续与团簇混合')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="积云轮廓饱满度"
+            value={cloudNoise.billowContrast}
+            min={0.5}
+            max={2.5}
+            step={0.02}
+            onChange={(v) =>
+              updateCloudNoise((n) => void (n.billowContrast = v), '调整积云轮廓饱满度')
+            }
+            onTransactionStart={() => beginTx('调整积云轮廓饱满度')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="云缘侵蚀精细度"
+            value={cloudNoise.detailCrispness}
+            min={0.4}
+            max={2.2}
+            step={0.02}
+            onChange={(v) =>
+              updateCloudNoise((n) => void (n.detailCrispness = v), '调整云缘侵蚀精细度')
+            }
+            onTransactionStart={() => beginTx('调整云缘侵蚀精细度')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="天穹云团分布密度"
+            value={cloudNoise.weatherCellFrequency}
+            min={2}
+            max={8}
+            step={1}
+            precision={0}
+            onChange={(v) =>
+              updateCloudNoise(
+                (n) => void (n.weatherCellFrequency = Math.round(v)),
+                '调整天穹云团分布密度',
+              )
+            }
+            onTransactionStart={() => beginTx('调整天穹云团分布密度')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="高空涡旋气流强度"
+            value={cloudNoise.curlTurbulence}
+            min={0}
+            max={2.5}
+            step={0.05}
+            onChange={(v) =>
+              updateCloudNoise((n) => void (n.curlTurbulence = v), '调整高空涡旋气流强度')
+            }
+            onTransactionStart={() => beginTx('调整高空涡旋气流强度')}
+            onTransactionEnd={endTx}
+          />
+        </div>
 
         <Separator />
 

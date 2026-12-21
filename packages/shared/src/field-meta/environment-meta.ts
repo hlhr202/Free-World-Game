@@ -221,4 +221,28 @@ export const ENVIRONMENT_FIELD_META: Record<string, FieldMeta> = Object.fromEntr
     'clouds.*.transitionDurationSeconds',
     num('天气过渡时长', E_CL, '切换到此云层预设时的平滑渐变秒数', 0, 300, 1, 's'),
   ],
+  [
+    'cloudNoise.seed',
+    num('云形噪声种子', E_CL, '控制三维体积云团簇与宏观云街随机形态的确定性种子', 0, 4294967295, 1),
+  ],
+  [
+    'cloudNoise.shapePerlinWeight',
+    sld('连续与团簇混合', E_CL, '偏低更显圆润花椰菜状积云团簇，偏高更显舒展连绵层积云', 0, 1, 0.02),
+  ],
+  [
+    'cloudNoise.billowContrast',
+    sld('积云轮廓饱满度', E_CL, '控制主云朵顶部隆起与边缘过渡的立体反差强度', 0.5, 2.5, 0.02),
+  ],
+  [
+    'cloudNoise.detailCrispness',
+    sld('云缘侵蚀精细度', E_CL, '控制云朵外缘三维碎云丝缕的雕琢锐度', 0.4, 2.2, 0.02),
+  ],
+  [
+    'cloudNoise.weatherCellFrequency',
+    sld('天穹云团分布密度', E_CL, '控制整片天空中宏观云带与晴空留白的空间周期', 2, 8, 1),
+  ],
+  [
+    'cloudNoise.curlTurbulence',
+    sld('高空涡旋气流强度', E_CL, '控制高空无散度旋度风场对云团边缘的卷曲扰动幅度', 0, 2.5, 0.05),
+  ],
 ]);

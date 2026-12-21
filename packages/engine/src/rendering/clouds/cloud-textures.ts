@@ -7,7 +7,6 @@ import {
   NodeMaterial,
   RepeatWrapping,
   RGBAFormat,
-  type Texture,
   UnsignedByteType,
   Vector4,
   type Node,
@@ -45,20 +44,21 @@ import {
   vec4,
 } from 'three/tsl';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
+import { DEFAULT_CLOUD_PROCEDURAL_NOISE, type CloudProceduralNoise } from '@free-world/shared';
 import {
-  CLOUD_DETAIL_ATLAS_SPEC,
-  CLOUD_SHAPE_ATLAS_SPEC,
-  type AssetRegistry,
-} from '../../core/asset-registry';
+  CLOUD_BLUE_NOISE_MAP_SIZE,
+  CLOUD_CURL_MAP_SIZE,
+  CLOUD_DETAIL_VOLUME_SIZE,
+  CLOUD_SHAPE_VOLUME_SIZE,
+  CLOUD_WEATHER_MAP_SIZE,
+  sanitizeCloudProceduralNoise,
+  serializeCloudProceduralNoiseSignature,
+} from '../../workers/cloud-noise-generator';
+import {
+  CloudNoiseWorkerClient,
+  type CloudNoiseWorkerRunOptions,
+} from '../../workers/cloud-noise.worker';
 import { cloudMacroDensityTSL, cloudWeatherFieldsTSL } from './cloud-shadow-compute';
-
-export const CLOUD_TEXTURE_PATHS = {
-  shapeNoise: '/assets/textures/clouds/shape_noise_atlas_128_rgba8.png',
-  detailNoise: '/assets/textures/clouds/detail_noise_atlas_64_rgba8.png',
-  weatherBase: '/assets/textures/clouds/weather_base_512_rgba8.png',
-  curlNoise: '/assets/textures/clouds/curl_noise_128_rg8.png',
-  blueNoise: '/assets/textures/clouds/blue_noise_128_r8.png',
-} as const;
 
 export const CLOUD_PLANET_RADIUS_M = 6_360_000;
 export const CLOUD_MAX_DISTANCE_M = 130_000;
@@ -328,21 +328,20 @@ export function buildCloudTemporalMaterial(
 export interface CloudTextureSet {
   shapeNoise: Data3DTexture;
   detailNoise: Data3DTexture;
-  weatherBase: Texture;
-  curlNoise: Texture;
-  blueNoise: Texture;
+  weatherBase: DataTexture;
+  curlNoise: DataTexture;
+  blueNoise: DataTexture;
 }
 
-function makeFallback3D(size = 2, r = 128, g = 128, b = 128, a = 128): Data3DTexture {
-  const count = size * size * size;
-  const data = new Uint8Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    const o = i * 4;
-    data[o] = r;
-    data[o + 1] = g;
-    data[o + 2] = b;
-    data[o + 3] = a;
-  }
+export type CloudNoiseBuildStatus = 'idle' | 'building' | 'error';
+
+export interface CloudNoiseBuildState {
+  readonly status: CloudNoiseBuildStatus;
+  readonly lastBuildTimeMs: number | null;
+  readonly error: string | null;
+}
+
+function createCloudVolume3DTexture(data: Uint8Array, size: number): Data3DTexture {
   const tex = new Data3DTexture(data, size, size, size);
   tex.format = RGBAFormat;
   tex.type = UnsignedByteType;
@@ -359,8 +358,8 @@ function makeFallback3D(size = 2, r = 128, g = 128, b = 128, a = 128): Data3DTex
   return tex;
 }
 
-function makeFallback2D(r = 128, g = 128, b = 128, a = 255): DataTexture {
-  const tex = new DataTexture(new Uint8Array([r, g, b, a]), 1, 1, RGBAFormat, UnsignedByteType);
+function createCloudMap2DTexture(data: Uint8Array, size: number): DataTexture {
+  const tex = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
   tex.colorSpace = NoColorSpace;
   tex.wrapS = RepeatWrapping;
   tex.wrapT = RepeatWrapping;
@@ -373,16 +372,21 @@ function makeFallback2D(r = 128, g = 128, b = 128, a = 255): DataTexture {
   return tex;
 }
 
-function configureCloudTexture2D(tex: Texture): Texture {
-  tex.colorSpace = NoColorSpace;
-  tex.wrapS = RepeatWrapping;
-  tex.wrapT = RepeatWrapping;
-  tex.minFilter = LinearFilter;
-  tex.magFilter = LinearFilter;
-  tex.generateMipmaps = false;
-  tex.flipY = false;
-  tex.needsUpdate = true;
-  return tex;
+function makeFallback3D(size = 2, r = 128, g = 128, b = 128, a = 128): Data3DTexture {
+  const count = size * size * size;
+  const data = new Uint8Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    data[o] = r;
+    data[o + 1] = g;
+    data[o + 2] = b;
+    data[o + 3] = a;
+  }
+  return createCloudVolume3DTexture(data, size);
+}
+
+function makeFallback2D(r = 128, g = 128, b = 128, a = 255): DataTexture {
+  return createCloudMap2DTexture(new Uint8Array([r, g, b, a]), 1);
 }
 
 export class CloudTextures {
@@ -398,8 +402,21 @@ export class CloudTextures {
   readonly curlNode: TextureNode;
   readonly blueNoiseNode: TextureNode;
 
+  private readonly workerClient = new CloudNoiseWorkerClient();
+  private readonly stateListeners = new Set<(state: CloudNoiseBuildState) => void>();
+  private readonly updatedListeners = new Set<() => void>();
   private loaded: CloudTextureSet | null = null;
-  private loadPromise: Promise<CloudTextureSet> | null = null;
+  private activeSignature: string | null = null;
+  private activeGeneration = 0;
+  private inFlightPromise: Promise<CloudTextureSet> | null = null;
+  private inFlightSignature: string | null = null;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingConfig: CloudProceduralNoise | null = null;
+  private buildState: CloudNoiseBuildState = {
+    status: 'idle',
+    lastBuildTimeMs: null,
+    error: null,
+  };
   private disposed = false;
 
   constructor() {
@@ -431,57 +448,164 @@ export class CloudTextures {
     };
   }
 
-  async load(assets: AssetRegistry): Promise<CloudTextureSet> {
+  getBuildState(): CloudNoiseBuildState {
+    return this.buildState;
+  }
+
+  subscribeBuildState(listener: (state: CloudNoiseBuildState) => void): () => void {
+    this.stateListeners.add(listener);
+    listener(this.buildState);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  subscribeTexturesUpdated(listener: () => void): () => void {
+    this.updatedListeners.add(listener);
+    return () => {
+      this.updatedListeners.delete(listener);
+    };
+  }
+
+  scheduleRebuild(config: Partial<CloudProceduralNoise>, debounceMs = 160): void {
+    if (this.disposed) return;
+    const sanitized = sanitizeCloudProceduralNoise(config);
+    const nextSig = serializeCloudProceduralNoiseSignature(sanitized);
+    if (this.loaded && this.activeSignature === nextSig && this.buildState.status === 'idle') {
+      return;
+    }
+    this.pendingConfig = sanitized;
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(
+      () => {
+        this.debounceTimer = null;
+        const target = this.pendingConfig;
+        this.pendingConfig = null;
+        if (target && !this.disposed) {
+          void this.generate(target);
+        }
+      },
+      Math.max(0, debounceMs),
+    );
+  }
+
+  async generate(
+    rawConfig: Partial<CloudProceduralNoise> = DEFAULT_CLOUD_PROCEDURAL_NOISE,
+    options?: CloudNoiseWorkerRunOptions,
+  ): Promise<CloudTextureSet> {
     if (this.disposed) throw new Error('CloudTextures has been disposed');
-    if (this.loaded) return this.loaded;
-    if (this.loadPromise) return this.loadPromise;
+    const config = sanitizeCloudProceduralNoise(rawConfig);
+    const signature = serializeCloudProceduralNoiseSignature(config);
 
-    this.loadPromise = Promise.all([
-      assets.loadCloudData3D(
-        CLOUD_TEXTURE_PATHS.shapeNoise,
-        CLOUD_SHAPE_ATLAS_SPEC.gridCols,
-        CLOUD_SHAPE_ATLAS_SPEC.gridRows,
-        CLOUD_SHAPE_ATLAS_SPEC.tileSize,
-        CLOUD_SHAPE_ATLAS_SPEC.padPx,
-      ),
-      assets.loadCloudData3D(
-        CLOUD_TEXTURE_PATHS.detailNoise,
-        CLOUD_DETAIL_ATLAS_SPEC.gridCols,
-        CLOUD_DETAIL_ATLAS_SPEC.gridRows,
-        CLOUD_DETAIL_ATLAS_SPEC.tileSize,
-        CLOUD_DETAIL_ATLAS_SPEC.padPx,
-      ),
-      assets.loadTexture(CLOUD_TEXTURE_PATHS.weatherBase, NoColorSpace),
-      assets.loadTexture(CLOUD_TEXTURE_PATHS.curlNoise, NoColorSpace),
-      assets.loadTexture(CLOUD_TEXTURE_PATHS.blueNoise, NoColorSpace),
-    ]).then(([shapeNoise, detailNoise, weatherBase, curlNoise, blueNoise]) => {
-      if (this.disposed) return this.getTextures();
-      configureCloudTexture2D(weatherBase);
-      configureCloudTexture2D(curlNoise);
-      configureCloudTexture2D(blueNoise);
-
-      this.shapeNode.value = shapeNoise;
-      this.detailNode.value = detailNoise;
-      this.weatherNode.value = weatherBase;
-      this.curlNode.value = curlNoise;
-      this.blueNoiseNode.value = blueNoise;
-
-      this.loaded = { shapeNoise, detailNoise, weatherBase, curlNoise, blueNoise };
+    if (this.loaded && this.activeSignature === signature) {
       return this.loaded;
+    }
+    if (this.inFlightPromise && this.inFlightSignature === signature) {
+      return this.inFlightPromise;
+    }
+
+    const generation = ++this.activeGeneration;
+    this.inFlightSignature = signature;
+    this.updateBuildState({
+      status: 'building',
+      lastBuildTimeMs: this.buildState.lastBuildTimeMs,
+      error: null,
     });
 
-    return this.loadPromise;
+    const promise = this.workerClient
+      .run(config, options)
+      .then((res) => {
+        if (this.disposed || generation !== this.activeGeneration) {
+          return this.getTextures();
+        }
+        if (this.loaded) {
+          this.loaded.shapeNoise.image.data = res.shape128;
+          this.loaded.shapeNoise.needsUpdate = true;
+          this.loaded.detailNoise.image.data = res.detail64;
+          this.loaded.detailNoise.needsUpdate = true;
+          this.loaded.weatherBase.image.data = res.weather512;
+          this.loaded.weatherBase.needsUpdate = true;
+          this.loaded.curlNoise.image.data = res.curl128;
+          this.loaded.curlNoise.needsUpdate = true;
+          this.loaded.blueNoise.image.data = res.blue128;
+          this.loaded.blueNoise.needsUpdate = true;
+        } else {
+          const shapeNoise = createCloudVolume3DTexture(res.shape128, CLOUD_SHAPE_VOLUME_SIZE);
+          const detailNoise = createCloudVolume3DTexture(res.detail64, CLOUD_DETAIL_VOLUME_SIZE);
+          const weatherBase = createCloudMap2DTexture(res.weather512, CLOUD_WEATHER_MAP_SIZE);
+          const curlNoise = createCloudMap2DTexture(res.curl128, CLOUD_CURL_MAP_SIZE);
+          const blueNoise = createCloudMap2DTexture(res.blue128, CLOUD_BLUE_NOISE_MAP_SIZE);
+
+          this.shapeNode.value = shapeNoise;
+          this.detailNode.value = detailNoise;
+          this.weatherNode.value = weatherBase;
+          this.curlNode.value = curlNoise;
+          this.blueNoiseNode.value = blueNoise;
+          this.loaded = { shapeNoise, detailNoise, weatherBase, curlNoise, blueNoise };
+        }
+
+        this.activeSignature = res.configSignature;
+        this.inFlightPromise = null;
+        this.inFlightSignature = null;
+        this.updateBuildState({
+          status: 'idle',
+          lastBuildTimeMs: res.buildTimeMs,
+          error: null,
+        });
+        for (const listener of this.updatedListeners) listener();
+        return this.getTextures();
+      })
+      .catch((err) => {
+        if (this.inFlightSignature === signature) {
+          this.inFlightPromise = null;
+          this.inFlightSignature = null;
+        }
+        if (!this.disposed && !options?.signal?.aborted && generation === this.activeGeneration) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.updateBuildState({
+            status: 'error',
+            lastBuildTimeMs: this.buildState.lastBuildTimeMs,
+            error: message,
+          });
+        }
+        throw err;
+      });
+
+    this.inFlightPromise = promise;
+    return promise;
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    this.workerClient.dispose();
+    if (this.loaded) {
+      this.loaded.shapeNoise.dispose();
+      this.loaded.detailNoise.dispose();
+      this.loaded.weatherBase.dispose();
+      this.loaded.curlNoise.dispose();
+      this.loaded.blueNoise.dispose();
+    }
     this.shapeFallback.dispose();
     this.detailFallback.dispose();
     this.weatherFallback.dispose();
     this.curlFallback.dispose();
     this.blueFallback.dispose();
+    this.stateListeners.clear();
+    this.updatedListeners.clear();
     this.loaded = null;
-    this.loadPromise = null;
+    this.inFlightPromise = null;
+    this.inFlightSignature = null;
+  }
+
+  private updateBuildState(next: CloudNoiseBuildState): void {
+    this.buildState = next;
+    for (const listener of this.stateListeners) listener(next);
   }
 }

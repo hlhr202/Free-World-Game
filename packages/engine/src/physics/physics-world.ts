@@ -1,5 +1,16 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER_NAMESPACE from '@dimforge/rapier3d-compat';
 import { DEFAULT_VEGETATION_CATALOG } from '@free-world/shared';
+
+type RapierRuntime = typeof RAPIER_NAMESPACE;
+
+let rapierModulePromise: Promise<RapierRuntime> | null = null;
+
+function loadRapierRuntime(): Promise<RapierRuntime> {
+  if (!rapierModulePromise) {
+    rapierModulePromise = import('@dimforge/rapier3d-compat').then((mod) => mod.default);
+  }
+  return rapierModulePromise;
+}
 
 export const COLLISION_GROUPS = {
   TERRAIN: 0x0001,
@@ -143,24 +154,27 @@ const normalizeDir = (dir: Vec3Tuple, maxDist: number): Vec3Tuple | null => {
 };
 
 export class PhysicsWorld {
-  readonly world: RAPIER.World;
+  readonly world: RAPIER_NAMESPACE.World;
+  private readonly rapier: RapierRuntime;
   private terrainColliderHandle: number | null = null;
   private readonly staticIdsByHandle = new Map<number, string>();
   private readonly enemyIdsByHandle = new Map<number, string>();
   private readonly bodyByColliderHandle = new Map<number, number>();
   private readonly activeTreeHandles = new Map<number, number>();
-  private readonly characters = new Map<number, RAPIER.KinematicCharacterController>();
+  private readonly characters = new Map<number, RAPIER_NAMESPACE.KinematicCharacterController>();
   private nextControllerIndex = 1;
   private broadPhaseDirty = false;
   private disposed = false;
 
-  private constructor(world: RAPIER.World) {
+  private constructor(rapier: RapierRuntime, world: RAPIER_NAMESPACE.World) {
+    this.rapier = rapier;
     this.world = world;
   }
 
   static async create(): Promise<PhysicsWorld> {
-    await RAPIER.init();
-    return new PhysicsWorld(new RAPIER.World({ x: 0, y: -20, z: 0 }));
+    const rapier = await loadRapierRuntime();
+    await rapier.init();
+    return new PhysicsWorld(rapier, new rapier.World({ x: 0, y: -20, z: 0 }));
   }
 
   setTerrainHeightfield(
@@ -174,12 +188,12 @@ export class PhysicsWorld {
     for (const h of this.activeTreeHandles.values()) this.unregisterCollider(h);
     this.activeTreeHandles.clear();
     const colMajor = transposeHeightsRowMajorToRapierColMajor(heights513, samplesX, samplesZ);
-    const desc = RAPIER.ColliderDesc.heightfield(
+    const desc = this.rapier.ColliderDesc.heightfield(
       samplesZ - 1,
       samplesX - 1,
       colMajor,
       { x: extentX, y: 1, z: extentZ },
-      RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES,
+      this.rapier.HeightFieldFlags.FIX_INTERNAL_EDGES,
     );
     const collider = this.createGroupedCollider(
       desc,
@@ -196,10 +210,10 @@ export class PhysicsWorld {
   ): number {
     const desc =
       spec.kind === 'cuboid'
-        ? RAPIER.ColliderDesc.cuboid(...spec.halfExtents)
+        ? this.rapier.ColliderDesc.cuboid(...spec.halfExtents)
         : spec.kind === 'cylinder'
-          ? RAPIER.ColliderDesc.cylinder(spec.halfHeight, spec.radius)
-          : RAPIER.ColliderDesc.ball(spec.radius);
+          ? this.rapier.ColliderDesc.cylinder(spec.halfHeight, spec.radius)
+          : this.rapier.ColliderDesc.ball(spec.radius);
     desc.setTranslation(...spec.position);
     if (spec.rotation) {
       const [x, y, z, w] = spec.rotation;
@@ -342,7 +356,7 @@ export class PhysicsWorld {
     controller.computeColliderMovement(
       collider,
       desiredDelta,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      this.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
       makeInteractionGroups(COLLISION_GROUPS.PLAYER, PLAYER_OBSTACLE_MASK),
     );
     const applied = controller.computedMovement();
@@ -368,10 +382,10 @@ export class PhysicsWorld {
     if (!unit) return null;
     this.ensureBroadPhase();
     const hit = this.world.castRayAndGetNormal(
-      new RAPIER.Ray(toVec(origin), toVec(unit)),
+      new this.rapier.Ray(toVec(origin), toVec(unit)),
       maxDist,
       true,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      this.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
       normalizeFilter(filterGroups),
       this.excludeCol(excludeHandle),
     );
@@ -400,11 +414,11 @@ export class PhysicsWorld {
       toVec(origin),
       IDENTITY_ROT,
       toVec(unit),
-      new RAPIER.Ball(radius),
+      new this.rapier.Ball(radius),
       0,
       maxDist,
       true,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      this.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
       normalizeFilter(filterGroups),
       this.excludeCol(excludeHandle),
     );
@@ -442,7 +456,7 @@ export class PhysicsWorld {
     this.world.free();
   }
 
-  private excludeCol(h?: number): RAPIER.Collider | undefined {
+  private excludeCol(h?: number): RAPIER_NAMESPACE.Collider | undefined {
     const c = h !== undefined ? this.world.getCollider(h) : undefined;
     return c?.isValid() ? c : undefined;
   }
@@ -454,10 +468,10 @@ export class PhysicsWorld {
     groups: number,
   ) {
     const body = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...pos),
+      this.rapier.RigidBodyDesc.kinematicPositionBased().setTranslation(...pos),
     );
     const collider = this.createGroupedCollider(
-      RAPIER.ColliderDesc.capsule(halfHeight, radius),
+      this.rapier.ColliderDesc.capsule(halfHeight, radius),
       groups,
       body,
     );
@@ -466,16 +480,16 @@ export class PhysicsWorld {
   }
 
   private createGroupedCollider(
-    desc: RAPIER.ColliderDesc,
+    desc: RAPIER_NAMESPACE.ColliderDesc,
     groups: number,
-    body?: RAPIER.RigidBody,
-  ): RAPIER.Collider {
+    body?: RAPIER_NAMESPACE.RigidBody,
+  ): RAPIER_NAMESPACE.Collider {
     desc.setCollisionGroups(groups).setSolverGroups(groups);
     this.broadPhaseDirty = true;
     return this.world.createCollider(desc, body);
   }
 
-  private syncBodyTranslation(body: RAPIER.RigidBody, pos: Vec3Obj): void {
+  private syncBodyTranslation(body: RAPIER_NAMESPACE.RigidBody, pos: Vec3Obj): void {
     body.setTranslation(pos, true);
     body.setNextKinematicTranslation(pos);
     this.world.propagateModifiedBodyPositionsToColliders();

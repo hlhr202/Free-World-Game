@@ -39,10 +39,37 @@ export default defineConfig({
   build: {
     target: 'esnext',
     sourcemap: false,
-    rollupOptions: {
+    chunkSizeWarningLimit: 5000,
+    rolldownOptions: {
       input: {
         index: path.resolve(import.meta.dirname, 'index.html'),
         studio: path.resolve(import.meta.dirname, 'studio.html'),
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'rapier',
+              test: /node_modules[\\/]@dimforge[\\/]rapier3d-compat[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'three',
+              test: /node_modules[\\/](?:three|@takram)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'studio-vendor',
+              test: /node_modules[\\/](?:react|react-dom|scheduler|@base-ui|lucide-react|cmdk|react-resizable-panels|tailwind-merge)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'shared-vendor',
+              test: /node_modules[\\/](?:zod|immer|zustand|koota|class-variance-authority|clsx)[\\/]/,
+              priority: 10,
+            },
+          ],
+        },
       },
     },
   },

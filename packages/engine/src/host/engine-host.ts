@@ -9,6 +9,8 @@ import {
   normalizeQuatTuple,
   readCameraPose,
   type CameraPose,
+  type CloudNoiseBuildState,
+  type CloudNoiseBuildStatus,
   type CreateEngineHostOptions,
   type EditorCameraPose,
   type EngineHost,
@@ -26,6 +28,8 @@ import {
 
 export type {
   CameraPose,
+  CloudNoiseBuildState,
+  CloudNoiseBuildStatus,
   CreateEngineHostOptions,
   EditorCameraPose,
   EngineHost,
@@ -349,6 +353,9 @@ export function createEngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasEl
     getTimeAnchor: () => opts.atmosphere.getCelestialState().activeAnchor,
     setCloudProfile: (profile, dur = 0.6) => (opts.cloudSystem.setProfile(profile, dur), notify()),
     getCloudProfile: () => opts.cloudSystem.getWeatherState().targetName,
+    getCloudNoiseBuildState: () => opts.cloudSystem.getNoiseBuildState(),
+    subscribeCloudNoiseBuildState: (listener) =>
+      opts.cloudSystem.subscribeNoiseBuildState(listener),
     setQualityTier(tier: QualityTier): void {
       opts.setQualityTier(tier);
       syncViewportResize();

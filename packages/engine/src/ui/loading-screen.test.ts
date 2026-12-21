@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { computeEnemyBarOpacity, ENEMY_BAR_FADE_START_M, ENEMY_BAR_MAX_DIST_M } from './hud';
 import {
   BootLoadTracker,
+  FIRST_SCREEN_ASSET_RAW_BYTES,
   FIRST_SCREEN_CORE_RAW_BYTES,
   FIRST_SCREEN_TOTAL_RAW_BYTES,
 } from './loading-screen';
@@ -84,6 +85,11 @@ describe('BootLoadTracker & HUD distance rules', () => {
     const sErr = tracker.markFatalError();
     expect(sErr.phase).toBe('error');
     expect(sErr.ready).toBe(false);
+  });
+
+  it('enforces streamed first-screen asset budget below 40 MB after KTX2 mip-tail streaming and procedural clouds', () => {
+    expect(FIRST_SCREEN_ASSET_RAW_BYTES).toBeLessThan(40_000_000);
+    expect(FIRST_SCREEN_TOTAL_RAW_BYTES).toBeLessThan(48_000_000);
   });
 
   it('shows enemy health bars close-up, fades across 24..32m, and hides >= 32m', () => {

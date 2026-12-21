@@ -18,10 +18,12 @@ import {
   Vector4,
   type BufferGeometry,
   type Camera,
+  type CompressedTexture,
   type Node,
   type Vector3,
   type WebGPURenderer,
 } from 'three/webgpu';
+import { DEFAULT_TERRAIN_PREVIEW_MAX_DIMENSION_PX } from '../../core/ktx2-progressive-stream';
 import type { AssetRegistry } from '../../core/asset-registry';
 import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '@free-world/shared';
 import type { TerrainMaterial as TerrainMaterialConfig } from '@free-world/shared';
@@ -108,6 +110,12 @@ export class TerrainSystem {
   private lastSelection: CdlodSelectionResult | null = null;
   private csmFadeEnabled = true;
   private shadowCasterBounds: CdlodShadowCasterBounds | null = null;
+  private textureLoadGeneration = 0;
+  private activeAlbedoArrayTexture: CompressedTexture | null = null;
+  private activeNormalArrayTexture: CompressedTexture | null = null;
+  private pendingRetiredTextures: Array<{ assets: AssetRegistry; texture: CompressedTexture }> = [];
+  private streamUpgradeAbort: AbortController | null = null;
+  private backgroundUpgradePromise: Promise<void> = Promise.resolve();
   private disposed = false;
 
   constructor(options?: {
@@ -171,14 +179,101 @@ export class TerrainSystem {
     materialConfig: TerrainMaterialConfig = this.materialConfig,
   ): Promise<void> {
     if (this.disposed) return;
+    this.streamUpgradeAbort?.abort();
+    const upgradeAbort = new AbortController();
+    this.streamUpgradeAbort = upgradeAbort;
+    const generation = ++this.textureLoadGeneration;
+
     const albedoPath = `/assets/${materialConfig.textures.albedoArrayPath}`;
     const normalPath = `/assets/${materialConfig.textures.normalRoughnessArrayPath}`;
-    const [albedoTex, normalTex] = await Promise.all([
-      assets.loadKtx2(albedoPath, SRGBColorSpace),
-      assets.loadKtx2(normalPath, NoColorSpace),
+
+    const albedoStream = assets.loadProgressiveKtx2(albedoPath, {
+      colorSpace: SRGBColorSpace,
+      previewMaxDimensionPx: DEFAULT_TERRAIN_PREVIEW_MAX_DIMENSION_PX,
+      signal: upgradeAbort.signal,
+    });
+    const normalStream = assets.loadProgressiveKtx2(normalPath, {
+      colorSpace: NoColorSpace,
+      previewMaxDimensionPx: DEFAULT_TERRAIN_PREVIEW_MAX_DIMENSION_PX,
+      signal: upgradeAbort.signal,
+    });
+
+    const [initialAlbedo, initialNormal] = await Promise.all([
+      albedoStream.initialTexturePromise,
+      normalStream.initialTexturePromise,
     ]);
-    if (this.disposed) return;
-    this.materialHandle.setArrayTextures(albedoTex, normalTex);
+
+    if (this.disposed || generation !== this.textureLoadGeneration) {
+      assets.releaseTexture(initialAlbedo);
+      assets.releaseTexture(initialNormal);
+      return;
+    }
+
+    this.swapArrayTextures(assets, initialAlbedo, initialNormal);
+
+    this.backgroundUpgradePromise = Promise.all([
+      albedoStream.highResolutionUpgradePromise,
+      normalStream.highResolutionUpgradePromise,
+    ])
+      .then(([upgradedAlbedo, upgradedNormal]) => {
+        if (!upgradedAlbedo && !upgradedNormal) {
+          return;
+        }
+        if (
+          this.disposed ||
+          upgradeAbort.signal.aborted ||
+          generation !== this.textureLoadGeneration
+        ) {
+          if (upgradedAlbedo) assets.releaseTexture(upgradedAlbedo);
+          if (upgradedNormal) assets.releaseTexture(upgradedNormal);
+          return;
+        }
+        this.swapArrayTextures(
+          assets,
+          upgradedAlbedo ?? initialAlbedo,
+          upgradedNormal ?? initialNormal,
+        );
+      })
+      .catch((err) => {
+        if (!this.disposed && !upgradeAbort.signal.aborted) {
+          console.error('[TerrainSystem progressive KTX2 upgrade]', err);
+        }
+      });
+  }
+
+  waitForHighResolutionTextures(): Promise<void> {
+    return this.backgroundUpgradePromise;
+  }
+
+  private swapArrayTextures(
+    assets: AssetRegistry,
+    nextAlbedo: CompressedTexture,
+    nextNormal: CompressedTexture,
+  ): void {
+    const prevAlbedo = this.activeAlbedoArrayTexture;
+    const prevNormal = this.activeNormalArrayTexture;
+    this.activeAlbedoArrayTexture = nextAlbedo;
+    this.activeNormalArrayTexture = nextNormal;
+    this.materialHandle.setArrayTextures(nextAlbedo, nextNormal);
+    if (prevAlbedo && prevAlbedo !== nextAlbedo) {
+      this.pendingRetiredTextures.push({ assets, texture: prevAlbedo });
+    }
+    if (prevNormal && prevNormal !== nextNormal) {
+      this.pendingRetiredTextures.push({ assets, texture: prevNormal });
+    }
+  }
+
+  private flushRetiredTextures(): void {
+    if (this.pendingRetiredTextures.length === 0) return;
+    const retired = this.pendingRetiredTextures.splice(0, this.pendingRetiredTextures.length);
+    for (const entry of retired) {
+      if (
+        entry.texture !== this.activeAlbedoArrayTexture &&
+        entry.texture !== this.activeNormalArrayTexture
+      ) {
+        entry.assets.releaseTexture(entry.texture);
+      }
+    }
   }
 
   applyWorkerResponse(response: TerrainWorkerResponseLike): void {
@@ -357,6 +452,7 @@ export class TerrainSystem {
     qualityPolicy: ResolvedQualityPolicy,
     viewportHeightPx?: number,
   ): CdlodSelectionResult {
+    this.flushRetiredTextures();
     this.csmFadeEnabled = qualityPolicy.shadows.cascades >= 3;
     this.materialHandle.uniforms.cameraPos.copy(camera.position);
     this.materialHandle.applyQualityPolicy(qualityPolicy);
@@ -408,6 +504,11 @@ export class TerrainSystem {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.streamUpgradeAbort?.abort();
+    this.streamUpgradeAbort = null;
+    this.flushRetiredTextures();
+    this.activeAlbedoArrayTexture = null;
+    this.activeNormalArrayTexture = null;
     this.instancedGeo.dispose();
     for (const geo of this.geometries) geo.dispose();
     this.horizonCompute.dispose();

@@ -1,5 +1,5 @@
 import type { DomainMap } from '../schemas';
-import { DEFAULT_ENVIRONMENT_CATALOG } from './environment';
+import { DEFAULT_CLOUD_PROCEDURAL_NOISE, DEFAULT_ENVIRONMENT_CATALOG } from './environment';
 import { DEFAULT_GAMEPLAY_CATALOG } from './gameplay';
 import { DEFAULT_LEVEL_DOCUMENT } from './default-level';
 import { DEFAULT_PREFABS_CATALOG } from './prefabs';
@@ -7,6 +7,7 @@ import { DEFAULT_TERRAIN_MATERIAL_CATALOG, DEFAULT_TERRAIN_RECIPE_CATALOG } from
 import { DEFAULT_VEGETATION_CATALOG } from './vegetation';
 
 export {
+  DEFAULT_CLOUD_PROCEDURAL_NOISE,
   DEFAULT_ENVIRONMENT_CATALOG,
   DEFAULT_TERRAIN_RECIPE_CATALOG,
   DEFAULT_TERRAIN_MATERIAL_CATALOG,

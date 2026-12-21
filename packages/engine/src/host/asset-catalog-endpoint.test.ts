@@ -55,24 +55,40 @@ interface NodeUrlLike {
   fileURLToPath: (url: string) => string;
 }
 
+interface AssetsPluginModule {
+  collectAllowedRuntimeAssets: (
+    repoRoot: string,
+    webRoot: string,
+  ) => Array<{ src: string; destRel: string }>;
+}
+
+interface NodeFsLike {
+  existsSync: (filePath: string) => boolean;
+}
+
 async function loadTestDeps() {
   const catalogUrl = new URL('../../../../vite-plugins/asset-catalog-endpoint.ts', import.meta.url)
     .href;
   const debugUrl = new URL('../../../../vite-plugins/debug-endpoints.ts', import.meta.url).href;
+  const pluginUrl = new URL('../../../../vite-plugins/assets-debug-plugin.ts', import.meta.url)
+    .href;
+  const fsSpec = 'node:fs';
   const fspSpec = 'node:fs/promises';
   const pathSpec = 'node:path';
   const osSpec = 'node:os';
   const urlSpec = 'node:url';
 
-  const [catalog, debug, fsp, path, os, nodeUrl] = await Promise.all([
+  const [catalog, debug, plugin, fs, fsp, path, os, nodeUrl] = await Promise.all([
     import(catalogUrl) as Promise<AssetCatalogModule>,
     import(debugUrl) as Promise<DebugEndpointsModule>,
+    import(pluginUrl) as Promise<AssetsPluginModule>,
+    import(fsSpec) as Promise<NodeFsLike>,
     import(fspSpec) as Promise<NodeFsPromisesLike>,
     import(pathSpec) as Promise<NodePathLike>,
     import(osSpec) as Promise<NodeOsLike>,
     import(urlSpec) as Promise<NodeUrlLike>,
   ]);
-  return { catalog, debug, fsp, path, os, nodeUrl };
+  return { catalog, debug, plugin, fs, fsp, path, os, nodeUrl };
 }
 
 function createMockHttpExchange(method: string, reqUrl: string) {
@@ -244,6 +260,20 @@ describe('asset-catalog-endpoint (GET /__authoring/assets)', () => {
       expect(postEx.readResponse().statusCode).toBe(405);
     } finally {
       await fsp.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies every allowlisted runtime asset exists on disk and excludes obsolete cloud PNGs and dead grass assets', async () => {
+    const { plugin, fs, path, nodeUrl } = await loadTestDeps();
+    const here = path.dirname(nodeUrl.fileURLToPath(import.meta.url));
+    const repoRoot = path.resolve(here, '../../../..');
+    const entries = plugin.collectAllowedRuntimeAssets(repoRoot, repoRoot);
+    expect(entries.length).toBeGreaterThan(100);
+    for (const entry of entries) {
+      expect(fs.existsSync(entry.src)).toBe(true);
+      expect(entry.destRel.startsWith('assets/textures/clouds/')).toBe(false);
+      expect(entry.destRel.includes('meadow_short_grass_v1')).toBe(false);
+      expect(entry.destRel).not.toBe('assets/textures/grass/cards_alpha.png');
     }
   });
 });

@@ -9,6 +9,7 @@ export function makeTerrainFallbackTexture(
   g = 0,
   b = 0,
   a = 255,
+  colorSpace: THREE.ColorSpace = THREE.NoColorSpace,
 ) {
   const t =
     kind === 'height'
@@ -24,7 +25,7 @@ export function makeTerrainFallbackTexture(
           );
   t.wrapS = t.wrapT = kind === 'array' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   t.minFilter = t.magFilter = kind === 'height' ? THREE.NearestFilter : THREE.LinearFilter;
-  t.colorSpace = THREE.NoColorSpace;
+  t.colorSpace = colorSpace;
   t.generateMipmaps = false;
   t.needsUpdate = true;
   return t;

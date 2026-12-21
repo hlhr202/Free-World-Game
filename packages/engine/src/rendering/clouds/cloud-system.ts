@@ -22,9 +22,8 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
-import type { AssetRegistry } from '../../core/asset-registry';
 import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
-import type { CloudProfile, EnvironmentCatalog } from '@free-world/shared';
+import type { CloudProceduralNoise, CloudProfile, EnvironmentCatalog } from '@free-world/shared';
 import type { AtmosphereSystem } from '../atmosphere/atmosphere-system';
 import type { ResolvedQualityPolicy } from '../quality';
 import { CloudRaymarcher } from './cloud-raymarch';
@@ -35,6 +34,7 @@ import {
   CLOUD_PLANET_RADIUS_M,
   CloudTextures,
   unwrapCloudSampleableTextureNode,
+  type CloudNoiseBuildState,
   type CloudRaymarchUniforms,
   type CloudTextureSet,
 } from './cloud-textures';
@@ -50,8 +50,9 @@ import {
   type CloudWeatherState,
 } from './cloud-weather';
 
+export type { CloudNoiseBuildState };
+
 export interface CloudSystemOptions {
-  assets?: AssetRegistry | undefined;
   catalog?: EnvironmentCatalog | undefined;
   initialProfileName?: string | undefined;
 }
@@ -247,13 +248,11 @@ export class CloudSystem {
   readonly raymarcher: CloudRaymarcher;
 
   private catalog: EnvironmentCatalog;
-  private assets: AssetRegistry | null;
   private lastPushedRevision = -1;
   private disposed = false;
 
   constructor(options: CloudSystemOptions = {}) {
     this.catalog = options.catalog ?? DEFAULT_ENVIRONMENT_CATALOG;
-    this.assets = options.assets ?? null;
 
     const bundle = this.catalog.environmentBundles[this.catalog.activeBundle];
     const initialName = options.initialProfileName ?? bundle?.cloudProfile ?? 'fair';
@@ -267,13 +266,37 @@ export class CloudSystem {
     this.summaryTracker = new CloudLightingSummaryTracker(this.weather);
     this.shadowCompute = new CloudShadowCompute(this.textures);
     this.raymarcher = new CloudRaymarcher(this.textures);
+    this.textures.subscribeTexturesUpdated(() => {
+      this.shadowCompute.markDirty();
+      this.raymarcher.invalidateTemporalHistory();
+    });
   }
 
-  async loadTextures(assets: AssetRegistry | null = this.assets): Promise<CloudTextureSet> {
+  async generateTextures(
+    config: Partial<CloudProceduralNoise> = this.catalog.cloudNoise,
+    signal?: AbortSignal,
+  ): Promise<CloudTextureSet> {
     if (this.disposed) throw new Error('CloudSystem has been disposed');
-    if (!assets) return this.textures.getTextures();
-    this.assets = assets;
-    return this.textures.load(assets);
+    return this.textures.generate(config, { signal });
+  }
+
+  scheduleNoiseRebuild(config: Partial<CloudProceduralNoise>): void {
+    if (this.disposed) return;
+    this.textures.scheduleRebuild(config);
+  }
+
+  rebuildNoiseNow(
+    config: Partial<CloudProceduralNoise> = this.catalog.cloudNoise,
+  ): Promise<CloudTextureSet> {
+    return this.generateTextures(config);
+  }
+
+  getNoiseBuildState(): CloudNoiseBuildState {
+    return this.textures.getBuildState();
+  }
+
+  subscribeNoiseBuildState(listener: (state: CloudNoiseBuildState) => void): () => void {
+    return this.textures.subscribeBuildState(listener);
   }
 
   isTexturesReady(): boolean {

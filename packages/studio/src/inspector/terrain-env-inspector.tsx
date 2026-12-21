@@ -120,16 +120,20 @@ export function TerrainEnvInspector({
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-foreground">地形实时更新</span>
           {buildState.status === 'building' ? (
-            <Badge variant="warning">
+            <Badge data-testid="terrain-build-status-badge" variant="warning">
               <Loader2 className="size-3 animate-spin" />
               正在生成地形...
             </Badge>
           ) : buildState.status === 'error' ? (
-            <Badge variant="destructive" title={buildState.error ?? undefined}>
+            <Badge
+              data-testid="terrain-build-status-badge"
+              variant="destructive"
+              title={buildState.error ?? undefined}
+            >
               生成出错
             </Badge>
           ) : (
-            <Badge variant="success">
+            <Badge data-testid="terrain-build-status-badge" variant="success">
               {buildState.lastBuildTimeMs !== null
                 ? `已就绪 (${Math.round(buildState.lastBuildTimeMs)} ms)`
                 : '已就绪'}

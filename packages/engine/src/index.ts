@@ -46,6 +46,8 @@ export {
 export {
   createEngineHost,
   type CameraPose,
+  type CloudNoiseBuildState,
+  type CloudNoiseBuildStatus,
   type CreateEngineHostOptions,
   type EditorCameraPose,
   type EngineHost,

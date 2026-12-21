@@ -10,6 +10,7 @@
 - `@free-world/engine`：纯 WebGPU 引擎与玩法内核，不依赖 `react` 或任何 UI 组件库；通过 [engine-host.ts](../packages/engine/src/host/engine-host.ts) 暴露画布挂载、双相机切换、时间倍率与试玩复位能力。
 - `@free-world/ui`：基于 `@base-ui/react`、Tailwind CSS v4 与 BaseCN 构建的基础控件及引擎专用复合输入框（标签拖拽数值框 `NumberScrubber`、欧拉角输入 `EulerInput`、三维向量框 `Vec3Field`、关联搜索框 `CatalogCombobox`）。
 - `@free-world/studio`：全中文停靠式编辑器工作台（[editor-shell.tsx](../packages/studio/src/editor-shell.tsx)），既可从 [studio.html](../studio.html) 直接进入，也可在 [index.html](../index.html) 游戏运行中按 `F3` 动态 `import()` 挂载。
+- **生产构建代码分包**（[vite.config.ts](../vite.config.ts)）：基于 Rolldown `codeSplitting.groups` 将第三方与业务代码拆分为独立内容哈希长效缓存分包（`three` 渲染内核、`rapier` 异步按需加载物理包、`shared-vendor` 状态与校验库、`studio-vendor` React/UI 组件库、`bootstrap` 引擎业务包、`editor-shell` 编辑器业务包及独立地形/云噪声 Worker 包），保证 [index.html](../index.html) 首屏零 React 与编辑器依赖预加载。
 
 ---
 

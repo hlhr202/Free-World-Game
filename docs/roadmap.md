@@ -30,15 +30,7 @@
 
 ---
 
-## 4. 首屏资源流式加载与构建分包
-
-- **地表 KTX2 纹理数组渐进式加载**：当前 `terrain_albedo_array.ktx2`（`15.2 MB`）与 `terrain_normal_roughness_array.ktx2`（`15.6 MB`）占首屏传输体积比重较大；后续利用 [convert_terrain_ktx2.sh](../tools/asset-pipeline/convert_terrain_ktx2.sh) 拆分出 `< 2 MB` 的 `512²` 低分辨率首屏快速启动包，进入场景后后台流式替换 `2048²` 高清纹理层。
-- **体积云 3D 噪声客户端程序化生成**：在 WebWorker 或 WebGPU Compute 中按确定性种子直接生成 `128³` 与 `64³` Perlin-Worley 3D 噪声纹理，省去约 `9 MB` 静态云噪声 PNG 下载。
-- **生产构建代码分包**：在 [vite.config.ts](../vite.config.ts) 中将 `three`、`@dimforge/rapier3d-compat` 与业务代码拆分为独立长效缓存分包。
-
----
-
-## 5. 多兵种波次战斗、空间音频与外部调试桥接
+## 4. 多兵种波次战斗、空间音频与外部调试桥接
 
 - **多兵种与多波次遭遇战**：基于 `models/KayKit_Skeletons_1.1_FREE/`、`models/KayKit_Adventurers_2.0_FREE/` 与 `models/KayKit_Medieval_Hexagon_Pack_1.0_FREE/` 现有模型库，扩展骷髅弓手、持盾精英守卫、单手远程副武器（单手弩 / 魔杖）、弓箭拉弓蓄力过渡动作以及多据点波次推进机制。
 - **3D 空间化音频**：基于 WebAudio `PannerNode` 接入区分地表材质的脚步声（草地/泥土/岩石）、随风速与海拔变化的环境风声、武器挥砍命中与远程装填音效。

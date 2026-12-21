@@ -115,7 +115,7 @@ export function assembleWorldSystems(params: {
     quality: params.policy,
     catalog: envCatalog,
   });
-  const cloudSystem = new CloudSystem({ assets: params.assets, catalog: envCatalog });
+  const cloudSystem = new CloudSystem({ catalog: envCatalog });
   atmosphere.setCloudLightingSummary(cloudSystem.getLightingSummary());
 
   const terrainSystem = new TerrainSystem({ materialConfig: terrainMaterial });

@@ -139,10 +139,20 @@ function setupEngineHostHarness() {
   };
 
   let cloudPreset = 'fair';
+  const cloudNoiseState = {
+    status: 'idle' as const,
+    lastBuildTimeMs: 180,
+    error: null,
+  };
   const cloudSystem: EngineHostCloudPort = {
     getWeatherState: () => ({ targetName: cloudPreset }),
     setProfile: (presetName: string) => {
       cloudPreset = presetName;
+    },
+    getNoiseBuildState: () => cloudNoiseState,
+    subscribeNoiseBuildState: (listener) => {
+      listener(cloudNoiseState);
+      return () => {};
     },
   };
 

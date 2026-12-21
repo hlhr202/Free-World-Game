@@ -1,5 +1,12 @@
 import type * as THREE from 'three/webgpu';
-import { type MeshPhysicalNodeMaterial, RepeatWrapping, Vector3, Vector4 } from 'three/webgpu';
+import {
+  type MeshPhysicalNodeMaterial,
+  NoColorSpace,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Vector3,
+  Vector4,
+} from 'three/webgpu';
 import * as tsl from 'three/tsl';
 import type { TerrainMaterial as TerrainMaterialConfig } from '@free-world/shared';
 import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '@free-world/shared';
@@ -86,8 +93,15 @@ export function createTerrainMaterial(
 ): TerrainMaterialHandle {
   const meadowCanopyTex = createMeadowCanopyTexture();
   const ownedTextures: THREE.Texture[] = [meadowCanopyTex];
-  const mkNode = (kind: 'array' | 'height' | 'rgba', r = 0, g = 0, b = 0, a = 255): TexVec4 => {
-    const t = makeFallback(kind, r, g, b, a);
+  const mkNode = (
+    kind: 'array' | 'height' | 'rgba',
+    r = 0,
+    g = 0,
+    b = 0,
+    a = 255,
+    colorSpace: THREE.ColorSpace = NoColorSpace,
+  ): TexVec4 => {
+    const t = makeFallback(kind, r, g, b, a, colorSpace);
     ownedTextures.push(t);
     return texture<'vec4'>(t);
   };
@@ -98,8 +112,8 @@ export function createTerrainMaterial(
   const macroTexNode = mkNode('rgba', 46, 79, 26, 219);
   const vegMacroTexNode = mkNode('rgba', 0, 128, 0, 255);
   const meadowCanopyTexNode = texture<'vec4'>(meadowCanopyTex);
-  const albedoArrayNode = mkNode('array', 56, 86, 32, 255);
-  const normalArrayNode = mkNode('array', 128, 128, 255, 210);
+  const albedoArrayNode = mkNode('array', 56, 86, 32, 255, SRGBColorSpace);
+  const normalArrayNode = mkNode('array', 128, 128, 255, 210, NoColorSpace);
 
   const uDomain = tsl.uniform(new Vector4(-800, -800, 1600, 1600));
   const uHeightGrid = tsl.uniform(new Vector4(513, 513, 512, 3.125));

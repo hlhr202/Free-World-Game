@@ -485,6 +485,10 @@ export class CloudShadowCompute {
     }
   }
 
+  markDirty(): void {
+    this.hasDispatched = false;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
