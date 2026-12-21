@@ -95,10 +95,15 @@ export function NodeInspector({
     return <EmptyNodePrompt onTabChange={onTabChange} />;
   }
 
-  if (selection.kind === 'constraint' || selection.kind === 'mountainChain') {
+  if (
+    selection.kind === 'constraint' ||
+    selection.kind === 'mountainChain' ||
+    selection.kind === 'waterBody'
+  ) {
     return (
       <SplineInspector
         store={store}
+        engineHost={engineHost}
         selection={selection}
         onSelect={onSelect}
         onActivateSplineTool={onActivateSplineTool}

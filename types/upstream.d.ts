@@ -9,6 +9,7 @@ export interface WebGPUAdapterInfo {
 export interface WebGPUAdapterLimits {
   readonly maxStorageBuffersPerShaderStage: number;
   readonly maxComputeWorkgroupsPerDimension: number;
+  readonly maxSampledTexturesPerShaderStage?: number | undefined;
 }
 
 export interface WebGPUAdapter {

@@ -12,10 +12,14 @@ import type { TerrainMaterial as TerrainMaterialConfig } from '@free-world/share
 import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
 import { createMeadowCanopyTexture } from './meadow-canopy-bake';
+import { createSedimentPbrArrayTextures } from './sediment-pbr-bake';
 import { createFarCanopyHorizonShadowSampler } from './terrain-canopy-shadow';
 import {
   TerrainPhysicalNodeMaterial,
   createTerrainHeightSampler,
+  createTerrainRgbaFloatSampler,
+  createTerrainValidWaterSurfaceSampler,
+  evaluateShoreMicroFbm2D,
   makeTerrainFallbackTexture as makeFallback,
   safeNorm,
   sampleCliffOctaves,
@@ -45,6 +49,10 @@ export interface TerrainMaterialUniforms {
   semanticReflectance: Vector4;
   semanticClearcoat: Vector4;
   semanticClearcoatRoughness: Vector4;
+  sedimentReflectance: Vector4;
+  sedimentClearcoat: Vector4;
+  sedimentClearcoatRoughness: Vector4;
+  shoreWetness: Vector4;
   meadowAppearance: Vector4;
 }
 
@@ -59,10 +67,18 @@ export interface TerrainMaterialHandle {
   setSemanticTexture: (tex: THREE.DataTexture) => void;
   setMacroTexture: (tex: THREE.DataTexture) => void;
   setVegMacroTexture: (tex: THREE.DataTexture) => void;
+  setWaterFieldTexture: (tex: THREE.DataTexture) => void;
+  setSedimentTexture: (tex: THREE.DataTexture) => void;
+  setSedimentArrayTextures: (
+    albedo: THREE.CompressedArrayTexture | THREE.CompressedTexture | THREE.DataArrayTexture,
+    normRough: THREE.CompressedArrayTexture | THREE.CompressedTexture | THREE.DataArrayTexture,
+  ) => void;
   setArrayTextures: (
     albedo: THREE.CompressedArrayTexture | THREE.CompressedTexture | THREE.DataArrayTexture,
     normRough: THREE.CompressedArrayTexture | THREE.CompressedTexture | THREE.DataArrayTexture,
   ) => void;
+  setWadingHeatmapEnabled: (enabled: boolean) => void;
+  isWadingHeatmapEnabled: () => boolean;
   setCloudShadowNode: (nodeOrFn: CloudShadowNodeInput) => void;
   sampleFarShadow: (worldPos: THREE.Node<'vec3'>) => THREE.Node<'float'>;
   applyMaterialConfig: (cfg: TerrainMaterialConfig) => void;
@@ -88,13 +104,18 @@ function bindTerrainDataTexture(texNode: TexVec4): (textureValue: THREE.DataText
   };
 }
 
+function modulateSedimentCreviceWeight(w: NF, d: NF): NF {
+  return max(w.add(w.mul(float(1.0).sub(w)).mul(d.mul(1.45))), 0.0);
+}
+
 export function createTerrainMaterial(
   initialConfig: TerrainMaterialConfig = DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default,
 ): TerrainMaterialHandle {
   const meadowCanopyTex = createMeadowCanopyTexture();
+  const sedimentPbrBundle = createSedimentPbrArrayTextures();
   const ownedTextures: THREE.Texture[] = [meadowCanopyTex];
   const mkNode = (
-    kind: 'array' | 'height' | 'rgba',
+    kind: 'array' | 'height' | 'rgba' | 'waterField',
     r = 0,
     g = 0,
     b = 0,
@@ -111,9 +132,13 @@ export function createTerrainMaterial(
   const semanticTexNode = mkNode('rgba', 255, 0, 0, 0);
   const macroTexNode = mkNode('rgba', 46, 79, 26, 219);
   const vegMacroTexNode = mkNode('rgba', 0, 128, 0, 255);
+  const waterFieldTexNode = mkNode('waterField');
+  const sedimentTexNode = mkNode('rgba', 0, 0, 0, 0);
   const meadowCanopyTexNode = texture<'vec4'>(meadowCanopyTex);
   const albedoArrayNode = mkNode('array', 56, 86, 32, 255, SRGBColorSpace);
   const normalArrayNode = mkNode('array', 128, 128, 255, 210, NoColorSpace);
+  const sedimentAlbedoArrayNode = texture<'vec4'>(sedimentPbrBundle.albedoArray);
+  const sedimentNormalArrayNode = texture<'vec4'>(sedimentPbrBundle.normalRoughnessArray);
 
   const uDomain = tsl.uniform(new Vector4(-800, -800, 1600, 1600));
   const uHeightGrid = tsl.uniform(new Vector4(513, 513, 512, 3.125));
@@ -127,10 +152,66 @@ export function createTerrainMaterial(
   const uSemanticReflectance = tsl.uniform(new Vector4(0.22, 0.26, 0.34, 0.36));
   const uSemanticClearcoat = tsl.uniform(new Vector4(0.0, 0.0, 0.0, 0.04));
   const uSemanticClearcoatRoughness = tsl.uniform(new Vector4(0.6, 0.6, 0.55, 0.56));
+  const uSedimentReflectance = tsl.uniform(new Vector4(0.28, 0.36, 0.32, 0.0));
+  const uSedimentClearcoat = tsl.uniform(new Vector4(0.0, 0.08, 0.1, 0.0));
+  const uSedimentClearcoatRoughness = tsl.uniform(new Vector4(0.45, 0.35, 0.38, 0.1));
+  const uShoreWetness = tsl.uniform(new Vector4(0.65, 1.0, 0.78, 0.0));
   const uMeadowAppearance = tsl.uniform(new Vector4(0.118, 0.215, 0.066, 1.52));
   const cdlodParams = tsl.attribute('aCdlodParams', 'vec4');
   const cdlodRect = tsl.attribute('aCdlodRect', 'vec4');
   const sampleH = createTerrainHeightSampler(heightTexNode, uDomain, uHeightGrid);
+  const sampleValidWaterY = createTerrainValidWaterSurfaceSampler(
+    waterFieldTexNode,
+    uDomain,
+    uHeightGrid,
+  );
+  const sampleNormalMacro = createTerrainRgbaFloatSampler(normalMacroTexNode, uDomain, uHeightGrid);
+  const sampleMacro = createTerrainRgbaFloatSampler(macroTexNode, uDomain, uHeightGrid);
+  const vMacro = tsl.varying(vec4(0.18, 0.31, 0.1, 0.86), 'vTerrainMacro');
+  const vGeomN = tsl.varying(vec3(0.0, 1.0, 0.0), 'vTerrainGeomNormal');
+
+  const sampleFragmentShoreState = (wPos: N3) => {
+    const shoreMicro = evaluateShoreMicroFbm2D(wPos.xz);
+    const fbmCentered = shoreMicro.x.sub(0.5);
+    const warpedSedXZ = wPos.xz.add(shoreMicro.yz.mul(1.65));
+    const sedUv = clamp(warpedSedXZ.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0));
+    const sedRaw = max(texture(sedimentTexNode, sedUv), vec4(0.0));
+    const sedRawBlend = clamp(sedRaw.a, 0.0, 1.0);
+    const sedBlend = clamp(
+      sedRawBlend.add(sedRawBlend.mul(float(1.0).sub(sedRawBlend)).mul(fbmCentered.mul(0.58))),
+      0.0,
+      1.0,
+    );
+    const sedSum = sedRaw.r.add(sedRaw.g).add(sedRaw.b);
+    const sedW = select(sedSum.greaterThan(0.0001), sedRaw.rgb.div(sedSum), vec3(1, 0, 0));
+    const waterSample = sampleValidWaterY(wPos.xz);
+    const dilatedWaterSurfaceY = waterSample.x;
+    const validWeightSum = waterSample.y;
+    const shoreDistM = waterSample.z;
+    const aboveWaterM = wPos.y.sub(dilatedWaterSurfaceY);
+    const waterDepthM = dilatedWaterSurfaceY.sub(wPos.y);
+    const wetBandH = max(uShoreWetness.x, float(0.04));
+    const capillaryWarpM = fbmCentered.mul(wetBandH.mul(0.38));
+    const validFade = tsl.smoothstep(float(0.08), float(0.65), validWeightSum);
+    const shoreDistFade = float(1.0).sub(
+      tsl.smoothstep(float(1.2), float(5.5), shoreDistM.add(fbmCentered.mul(1.1))),
+    );
+    const shoreWetW = clamp(
+      float(1.0)
+        .sub(tsl.smoothstep(float(-0.1), wetBandH, aboveWaterM.add(capillaryWarpM)))
+        .mul(validFade)
+        .mul(shoreDistFade),
+      0.0,
+      1.0,
+    );
+    return {
+      aboveWaterM,
+      waterDepthM,
+      shoreWetW,
+      sedBlend,
+      sedW,
+    };
+  };
 
   const displacedPos = Fn((): N3 => {
     const ix = tsl.floor(tsl.positionLocal.x.mul(32.0).add(0.5)).toVar();
@@ -159,6 +240,8 @@ export function createTerrainMaterial(
       0.0,
       1.0,
     ).mul(uGeomorphEnabled);
+    vMacro.assign(sampleMacro(baseXZ));
+    vGeomN.assign(safeNorm(sampleNormalMacro(baseXZ).xyz.mul(2.0).sub(1.0), vec3(0, 1, 0)));
     return vec3(baseXZ.x, mix(fineH, parentH, morph), baseXZ.y);
   });
 
@@ -171,15 +254,17 @@ export function createTerrainMaterial(
       max(tsl.length(tsl.fwidth(wPos)), 0.0001),
     );
     const uv = clamp(wPos.xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0));
-    const geomN = safeNorm(texture(normalMacroTexNode, uv).xyz.mul(2.0).sub(1.0), vec3(0, 1, 0));
+    const geomN = safeNorm(vGeomN, vec3(0, 1, 0));
     const n2 = geomN.mul(geomN);
     const n4 = max(n2.mul(n2).sub(vec3(TRIPLANAR_NORMAL_DEADZONE)), vec3(0.0));
     const tri = vec3(n4.y, n4.x, n4.z).div(max(n4.x.add(n4.y).add(n4.z), 0.0001));
     const rawSem = max(texture(semanticTexNode, uv), vec4(0.0));
     const semSum = rawSem.r.add(rawSem.g).add(rawSem.b).add(rawSem.a);
     const sem = select(semSum.greaterThan(0.0001), rawSem.div(semSum), vec4(1, 0, 0, 0));
-    const macro = texture(macroTexNode, uv);
+    const macro = vMacro;
     const veg = texture(vegMacroTexNode, uv).g;
+    const { aboveWaterM, waterDepthM, shoreWetW, sedBlend, sedW } = sampleFragmentShoreState(wPos);
+    const waterMeadowMask = tsl.smoothstep(float(0.08), float(0.65), aboveWaterM);
     const canopy = texture(meadowCanopyTexNode, wPos.xz.div(2.2)).grad(
       wDx.xz.div(2.2),
       wDy.xz.div(2.2),
@@ -209,9 +294,10 @@ export function createTerrainMaterial(
       float(1.0),
       tsl.smoothstep(MEADOW_CANOPY_RAMP_START_M, MEADOW_CANOPY_RAMP_END_M, camDist),
     );
-    const meadowW = meadowDistW.mul(
-      clamp(sil.mul(meadowElig).mul(uMeadowAppearance.w.mul(0.92)), 0.0, 1.0),
-    );
+    const meadowW = meadowDistW
+      .mul(clamp(sil.mul(meadowElig).mul(uMeadowAppearance.w.mul(0.92)), 0.0, 1.0))
+      .mul(waterMeadowMask)
+      .mul(float(1.0).sub(sedBlend.mul(0.9)));
     const grassSum = sem.r.add(sem.a);
     const domLayer = select(
       sem.b.greaterThanEqual(grassSum).and(sem.b.greaterThanEqual(sem.g)),
@@ -277,6 +363,48 @@ export function createTerrainMaterial(
       const grassCombined = mix(c0.rgb, c0.rgb.mul(dampTint), dampRatio);
       return vec4(grassCombined.mul(sw0).add(c1.rgb.mul(sw1)).add(c2.rgb.mul(sw2)), 1.0);
     };
+    const blendSedimentTri = (texNode: TexVec4, decodeN: boolean): N4 => {
+      const sedScale = uFrequencyPolicy.x.mul(1.85);
+      const tap = (l: NI) =>
+        triplanarHex(texNode, l, sedScale, wPos, wDx, wDy, tri, geomN, decodeN);
+      const fb = decodeN ? vec4(geomN, macro.a) : vec4(macro.rgb, 1.0);
+      const [c0, c1, c2] = [fb.toVar(), fb.toVar(), fb.toVar()];
+      If(sedW.x.greaterThan(LAYER_SKIP_W), () => {
+        c0.assign(tap(int(0)));
+      });
+      If(sedW.y.greaterThan(LAYER_SKIP_W), () => {
+        c1.assign(tap(int(1)));
+      });
+      If(sedW.z.greaterThan(LAYER_SKIP_W), () => {
+        c2.assign(tap(int(2)));
+      });
+      const perceptualCreviceHeight = (c: N4, bias: number) =>
+        (decodeN
+          ? float(1.0).sub(c.a)
+          : tsl.sqrt(max(dot(c.rgb, vec3(0.3, 0.59, 0.11)), 0.0001))
+        ).sub(bias);
+      const d0 = perceptualCreviceHeight(c0, 0.42).sub(creviceNoise.mul(0.18));
+      const d1 = perceptualCreviceHeight(c1, 0.24).add(creviceNoise.mul(0.32));
+      const d2 = perceptualCreviceHeight(c2, 0.48).sub(creviceNoise.mul(0.24));
+      const [bw0, bw1, bw2] = [
+        modulateSedimentCreviceWeight(sedW.x, d0),
+        modulateSedimentCreviceWeight(sedW.y, d1),
+        modulateSedimentCreviceWeight(sedW.z, d2),
+      ];
+      const sumBw = bw0.add(bw1).add(bw2);
+      const [sw0, sw1, sw2] = [
+        select(sumBw.greaterThan(0.0001), bw0.div(sumBw), sedW.x),
+        select(sumBw.greaterThan(0.0001), bw1.div(sumBw), sedW.y),
+        select(sumBw.greaterThan(0.0001), bw2.div(sumBw), sedW.z),
+      ];
+      if (decodeN) {
+        return vec4(
+          safeNorm(c0.xyz.mul(sw0).add(c1.xyz.mul(sw1)).add(c2.xyz.mul(sw2)), geomN),
+          clamp(c0.a.mul(sw0).add(c1.a.mul(sw1)).add(c2.a.mul(sw2)), 0.04, 1.0),
+        );
+      }
+      return vec4(c0.rgb.mul(sw0).add(c1.rgb.mul(sw1)).add(c2.rgb.mul(sw2)), 1.0);
+    };
     return {
       wPos,
       wDx,
@@ -292,7 +420,13 @@ export function createTerrainMaterial(
       meadowW,
       rockyMeadow,
       wetUnder,
+      aboveWaterM,
+      waterDepthM,
+      shoreWetW,
+      sedBlend,
+      sedW,
       blendTri,
+      blendSedimentTri,
     };
   };
 
@@ -301,11 +435,21 @@ export function createTerrainMaterial(
     const detail = vec4(s.geomN, s.macro.a).toVar();
     If(s.mesoVis.greaterThan(0.01), () => {
       detail.assign(s.blendTri(normalArrayNode, true, 0.5));
+      If(s.sedBlend.greaterThan(LAYER_SKIP_W), () => {
+        const sedNR = s.blendSedimentTri(sedimentNormalArrayNode, true);
+        detail.assign(
+          vec4(
+            safeNorm(mix(detail.xyz, sedNR.xyz, s.sedBlend), s.geomN),
+            mix(detail.a, sedNR.a, s.sedBlend),
+          ),
+        );
+      });
     });
     const lean = s.canopy.ba.mul(2.0).sub(1.0);
     const rockMesoN = s.sem.b.mul(s.mesoVis).mul(0.88);
+    const sedMesoN = s.sedBlend.mul(s.mesoVis).mul(0.92);
     const nBlend = clamp(
-      max(clamp(uFrequencyPolicy.y, 0.0, 1.0).mul(s.microVis), rockMesoN).add(
+      max(max(clamp(uFrequencyPolicy.y, 0.0, 1.0).mul(s.microVis), rockMesoN), sedMesoN).add(
         s.veg.mul(0.08).mul(s.mesoVis),
       ),
       0.0,
@@ -317,7 +461,7 @@ export function createTerrainMaterial(
       float(POROUS_DETAIL_ROUGHNESS_MAX),
       detail.a,
     );
-    const roughVar = mix(s.macro.a, detailRough, s.mesoVis).toVar();
+    const roughVar = mix(s.macro.a, mix(detailRough, detail.a, s.sedBlend), s.mesoVis).toVar();
     If(s.farRockW.greaterThan(0.01), () => {
       const { tA, tB } = sampleCliffOctaves(normalArrayNode, s.wPos, s.wDx, s.wDy);
       const nA = tA.xyz.mul(2.0).sub(1.0);
@@ -334,9 +478,11 @@ export function createTerrainMaterial(
     });
     const finalN = safeNorm(baseN.add(vec3(lean.x, 0.0, lean.y).mul(s.meadowW.mul(0.18))), s.geomN);
     let rough: NF = roughVar;
-    rough = mix(rough, float(0.9), s.veg.mul(0.18));
+    rough = mix(rough, float(0.9), s.veg.mul(0.18).mul(float(1.0).sub(s.sedBlend)));
     rough = mix(rough, max(rough, float(0.82)), s.rockyMeadow.mul(0.55));
     rough = mix(rough, max(rough, float(0.58)), s.wetUnder.mul(0.78));
+    const wetTargetRough = mix(float(0.16), float(0.25), s.sem.b);
+    rough = mix(rough, wetTargetRough, s.shoreWetW.mul(0.86));
     return vec4(finalN, clamp(rough, 0.04, 1.0));
   }).once();
 
@@ -345,7 +491,12 @@ export function createTerrainMaterial(
     const macroW = float(1.0).sub(s.mesoVis.mul(uDetailStyle.w));
     const albedo = s.macro.rgb.toVar();
     If(macroW.lessThan(0.999), () => {
-      albedo.assign(mix(s.blendTri(albedoArrayNode, false, 0.5).rgb, s.macro.rgb, macroW));
+      const baseDet = s.blendTri(albedoArrayNode, false, 0.5).rgb.toVar();
+      If(s.sedBlend.greaterThan(LAYER_SKIP_W), () => {
+        const sedAlb = s.blendSedimentTri(sedimentAlbedoArrayNode, false).rgb;
+        baseDet.assign(mix(baseDet, sedAlb, s.sedBlend));
+      });
+      albedo.assign(mix(baseDet, s.macro.rgb, macroW));
     });
     If(s.farRockW.greaterThan(0.01), () => {
       const { tA, tB } = sampleCliffOctaves(albedoArrayNode, s.wPos, s.wDx, s.wDy);
@@ -371,42 +522,77 @@ export function createTerrainMaterial(
       s.sem.r.mul(0.14).add(s.sem.a.mul(0.18)).add(s.rockyMeadow.mul(0.16)).add(s.veg.mul(0.16)),
       0.0,
       0.34,
-    );
+    ).mul(float(1.0).sub(s.sedBlend));
     albedo.assign(mix(albedo, vec3(0.105, 0.15, 0.06), vegW));
     albedo.assign(
       mix(albedo, uMeadowAppearance.rgb.mul(float(0.76).add(s.canopy.g.mul(0.24))), s.meadowW),
     );
+    const basePorosity = mix(float(0.42), float(0.66), s.sem.b);
+    const sedPorosity = s.sedW.x.mul(0.42).add(s.sedW.y.mul(0.55)).add(s.sedW.z.mul(0.42));
+    const porosityFactor = mix(basePorosity, sedPorosity, s.sedBlend);
+    const wetDarken = mix(
+      float(1.0),
+      porosityFactor,
+      clamp(s.shoreWetW.mul(uShoreWetness.y), 0.0, 1.0),
+    );
+    albedo.assign(albedo.mul(wetDarken));
+    If(uShoreWetness.w.greaterThan(0.5).and(s.waterDepthM.greaterThan(0.02)), () => {
+      const emerald = vec3(0.08, 0.78, 0.34);
+      const amber = vec3(0.95, 0.68, 0.08);
+      const crimson = vec3(0.86, 0.12, 0.14);
+      const shallowToWade = tsl.smoothstep(float(0.3), float(0.4), s.waterDepthM);
+      const wadeToDeep = tsl.smoothstep(float(1.22), float(1.38), s.waterDepthM);
+      const heatCol = mix(mix(emerald, amber, shallowToWade), crimson, wadeToDeep);
+      albedo.assign(mix(albedo, heatCol, float(0.62)));
+    });
     return vec4(albedo, 1.0);
   }).once();
 
   const evalCoat = Fn((): N4 => {
-    const uv = clamp(tsl.positionWorld.xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0));
+    const wPos = tsl.positionWorld;
+    const uv = clamp(wPos.xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0));
     const rawSem = max(texture(semanticTexNode, uv), vec4(0.0));
     const semSum = rawSem.r.add(rawSem.g).add(rawSem.b).add(rawSem.a);
     const sem = select(semSum.greaterThan(0.0001), rawSem.div(semSum), vec4(1, 0, 0, 0));
+    const { shoreWetW, sedBlend, sedW } = sampleFragmentShoreState(wPos);
     const vegTex = texture(vegMacroTexNode, uv);
     const veg = vegTex.g;
     const rocky = sem.b.mul(sem.r.add(sem.a)).mul(MOSSY_ROCK_PEAK_SCALE);
     const wet = clamp(sem.a.mul(veg), 0.0, 1.0);
-    const macroN = safeNorm(texture(normalMacroTexNode, uv).xyz.mul(2.0).sub(1.0), vec3(0, 1, 0));
-    const viewDirW = safeNorm(uCameraPos.sub(tsl.positionWorld), vec3(0, 1, 0));
+    const macroN = safeNorm(vGeomN, vec3(0, 1, 0));
+    const viewDirW = safeNorm(uCameraPos.sub(wPos), vec3(0, 1, 0));
     const grazingOcc = tsl.smoothstep(0.05, 0.44, clamp(dot(macroN, viewDirW), 0.0, 1.0));
     const sunFacing = tsl.smoothstep(-0.06, 0.24, dot(macroN, uSunDir));
     const canopyOcc = float(1.0).sub(vegTex.b.mul(0.52));
     const specOcc = grazingOcc.mul(canopyOcc).mul(mix(float(0.28), float(1.0), sunFacing));
-    const spec = dot(sem, uSemanticReflectance)
+    const baseRefl = mix(
+      dot(sem, uSemanticReflectance),
+      dot(sedW, uSedimentReflectance.xyz),
+      sedBlend,
+    );
+    const spec = baseRefl
       .mul(1.6)
-      .mul(specOcc)
+      .mul(mix(specOcc, float(1.0), shoreWetW.mul(0.55)))
       .mul(float(1.0).sub(rocky.mul(0.45)))
       .mul(float(1.0).sub(wet.mul(0.25)));
-    return vec4(
-      dot(sem, uSemanticClearcoat)
-        .mul(specOcc)
-        .mul(float(1.0).sub(wet.mul(0.5))),
-      max(dot(sem, uSemanticClearcoatRoughness), mix(float(0.52), float(0.68), wet)),
-      clamp(spec, 0.0, 0.85),
-      float(1.0).sub(vegTex.b.mul(0.42)),
+    const dryClearcoat = mix(
+      dot(sem, uSemanticClearcoat),
+      dot(sedW, uSedimentClearcoat.xyz),
+      sedBlend,
+    )
+      .mul(specOcc)
+      .mul(float(1.0).sub(wet.mul(0.5)));
+    const clearcoat = mix(dryClearcoat, uShoreWetness.z, shoreWetW);
+    const dryCoatRough = max(
+      mix(
+        dot(sem, uSemanticClearcoatRoughness),
+        dot(sedW, uSedimentClearcoatRoughness.xyz),
+        sedBlend,
+      ),
+      mix(float(0.52), float(0.68), wet),
     );
+    const coatRough = mix(dryCoatRough, float(0.1), shoreWetW);
+    return vec4(clearcoat, coatRough, clamp(spec, 0.0, 0.85), float(1.0).sub(vegTex.b.mul(0.42)));
   }).once();
 
   const nrOut = evalNormalRough();
@@ -431,13 +617,13 @@ export function createTerrainMaterial(
   material.aoNode = coatOut.w;
   material.normalNode = viewNormal;
   material.clearcoatNormalNode = viewNormal;
-  material.roughnessNode = tsl.sqrt(clamp(nrOut.w.mul(nrOut.w).add(nVar), 0.34, 1.0));
+  material.roughnessNode = tsl.sqrt(clamp(nrOut.w.mul(nrOut.w).add(nVar), 0.025, 1.0));
   material.clearcoatNode = coatOut.x;
-  material.clearcoatRoughnessNode = tsl.sqrt(clamp(coatOut.y.mul(coatOut.y).add(nVar), 0.32, 1.0));
+  material.clearcoatRoughnessNode = tsl.sqrt(clamp(coatOut.y.mul(coatOut.y).add(nVar), 0.01, 1.0));
   material.specularIntensityNode = coatOut.z;
 
   const applyMaterialConfig = (cfg: TerrainMaterialConfig): void => {
-    const { detailLod: dl, macroSurface: ms } = cfg;
+    const { detailLod: dl, macroSurface: ms, shoreWetness: sw } = cfg;
     uFrequencyPolicy.value.set(
       cfg.physicalTextureScalePerM,
       dl.microNormalStrength,
@@ -448,9 +634,20 @@ export function createTerrainMaterial(
     uDetailStyle.value.set(...dl.dampTintLinear, dl.mesoDetailWeight);
     const setM = (u: Vector4, k: 'reflectance' | 'clearcoat' | 'clearcoatRoughness') =>
       u.set(ms.grass[k], ms.dirt[k], ms.rock[k], ms.damp[k]);
+    const setSed = (u: Vector4, k: 'reflectance' | 'clearcoat' | 'clearcoatRoughness') =>
+      u.set(ms.coastalSand[k], ms.riverPebble[k], ms.siltMud[k], u.w);
     setM(uSemanticReflectance.value, 'reflectance');
     setM(uSemanticClearcoat.value, 'clearcoat');
     setM(uSemanticClearcoatRoughness.value, 'clearcoatRoughness');
+    setSed(uSedimentReflectance.value, 'reflectance');
+    setSed(uSedimentClearcoat.value, 'clearcoat');
+    setSed(uSedimentClearcoatRoughness.value, 'clearcoatRoughness');
+    uShoreWetness.value.set(
+      sw.wetBandHeightM,
+      sw.porosityDarkeningScale,
+      sw.wetClearcoatStrength,
+      uShoreWetness.value.w,
+    );
   };
   applyMaterialConfig(initialConfig);
 
@@ -469,6 +666,10 @@ export function createTerrainMaterial(
       semanticReflectance: uSemanticReflectance.value,
       semanticClearcoat: uSemanticClearcoat.value,
       semanticClearcoatRoughness: uSemanticClearcoatRoughness.value,
+      sedimentReflectance: uSedimentReflectance.value,
+      sedimentClearcoat: uSedimentClearcoat.value,
+      sedimentClearcoatRoughness: uSedimentClearcoatRoughness.value,
+      shoreWetness: uShoreWetness.value,
       meadowAppearance: uMeadowAppearance.value,
     },
     heightTexNode,
@@ -481,6 +682,16 @@ export function createTerrainMaterial(
     setSemanticTexture: bindTerrainDataTexture(semanticTexNode),
     setMacroTexture: bindTerrainDataTexture(macroTexNode),
     setVegMacroTexture: bindTerrainDataTexture(vegMacroTexNode),
+    setWaterFieldTexture: bindTerrainDataTexture(waterFieldTexNode),
+    setSedimentTexture: bindTerrainDataTexture(sedimentTexNode),
+    setSedimentArrayTextures: (a, nr) => {
+      a.wrapS = a.wrapT = RepeatWrapping;
+      a.needsUpdate = true;
+      nr.wrapS = nr.wrapT = RepeatWrapping;
+      nr.needsUpdate = true;
+      sedimentAlbedoArrayNode.value = a;
+      sedimentNormalArrayNode.value = nr;
+    },
     setArrayTextures: (a, nr) => {
       a.wrapS = a.wrapT = RepeatWrapping;
       a.needsUpdate = true;
@@ -489,6 +700,10 @@ export function createTerrainMaterial(
       albedoArrayNode.value = a;
       normalArrayNode.value = nr;
     },
+    setWadingHeatmapEnabled: (enabled) => {
+      uShoreWetness.value.w = enabled ? 1.0 : 0.0;
+    },
+    isWadingHeatmapEnabled: () => uShoreWetness.value.w > 0.5,
     setCloudShadowNode: (_nodeOrFn) => {},
     sampleFarShadow,
     applyMaterialConfig,
@@ -498,6 +713,7 @@ export function createTerrainMaterial(
     },
     dispose: () => {
       material.dispose();
+      sedimentPbrBundle.dispose();
       for (const t of ownedTextures) t.dispose();
     },
   };

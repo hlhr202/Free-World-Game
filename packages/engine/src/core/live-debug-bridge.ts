@@ -1,4 +1,16 @@
 import type { QualityTier } from '../rendering/quality';
+import type { PlayerWaterMode } from '../gameplay/player/locomotion-fsm';
+
+export interface LiveDebugWaterSnapshot {
+  oceanEnabled: boolean;
+  seaLevelM: number;
+  waterBodyCount: number;
+  activeWaterPatches: number;
+  playerSubmergedDepthM: number;
+  playerWaterFlowSpeedMps: number;
+  playerWaterMode: PlayerWaterMode;
+  activeRippleImpulses: number;
+}
 
 export type StandardDebugCommandType =
   | 'setQuality'
@@ -54,6 +66,7 @@ export interface LiveDebugSnapshot {
     activeTreeColliders?: number;
     activeProjectiles?: number;
   };
+  water: LiveDebugWaterSnapshot;
   editorMode: {
     editorOpen: boolean;
     playMode: boolean;

@@ -15,9 +15,12 @@ import type {
   StudioSelection,
   TransformSpace,
   ViewportToolMode,
+  WaterConfluenceSnapInfo,
 } from '../state/studio-types';
 import type { StudioSpatialHelpers } from './spatial-helpers';
 import type { EditorSplineSystem } from './spline-handles';
+
+const DUAL_SPEED_PAUSE_COMMIT_MS = 180;
 
 interface InstanceBaseline {
   id: string;
@@ -35,6 +38,7 @@ export interface ViewportGizmoDriverOptions {
   splines: EditorSplineSystem;
   resolveSceneObject: (id: string) => Object3D | null;
   sampleTerrainHeight: (x: number, z: number) => number;
+  onConfluenceSnapChange?: ((snap: WaterConfluenceSnapInfo | null) => void) | undefined;
 }
 
 export class ViewportGizmoDriver {
@@ -49,6 +53,7 @@ export class ViewportGizmoDriver {
   private dragStartPivotQuatInv = new Quaternion();
   private dragStartPivotScale = new Vector3(1, 1, 1);
   private dragBaselines: InstanceBaseline[] = [];
+  private pauseCommitTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly opts: ViewportGizmoDriverOptions) {
     this.gizmoPivot.name = 'StudioGizmoPivot';
@@ -104,19 +109,20 @@ export class ViewportGizmoDriver {
       return;
     }
 
-    if (sel.kind === 'constraint' || sel.kind === 'mountainChain') {
+    if (sel.kind === 'constraint' || sel.kind === 'mountainChain' || sel.kind === 'waterBody') {
       const pos = this.opts.splines.getActivePointWorldPos(sel);
       if (!pos) {
         this.detach();
         return;
       }
+      const isVerticalElevationHandle = sel.kind === 'waterBody' && sel.handlePart === 'elevation';
       this.gizmoPivot.position.copy(pos);
       this.gizmoPivot.quaternion.identity();
       this.gizmoPivot.scale.set(1, 1, 1);
       this.transformControls.setMode('translate');
-      this.transformControls.showX = true;
-      this.transformControls.showY = false;
-      this.transformControls.showZ = true;
+      this.transformControls.showX = !isVerticalElevationHandle;
+      this.transformControls.showY = isVerticalElevationHandle;
+      this.transformControls.showZ = !isVerticalElevationHandle;
       this.transformControls.enabled = true;
       this.transformControls.attach(this.gizmoPivot);
       this.gizmoHelper.visible = true;
@@ -173,6 +179,26 @@ export class ViewportGizmoDriver {
     this.gizmoHelper.visible = false;
   }
 
+  private clearPauseCommitTimer(): void {
+    if (this.pauseCommitTimer !== null) {
+      clearTimeout(this.pauseCommitTimer);
+      this.pauseCommitTimer = null;
+    }
+  }
+
+  private scheduleDualSpeedPauseCommit(label: string): void {
+    this.clearPauseCommitTimer();
+    this.pauseCommitTimer = setTimeout(() => {
+      this.pauseCommitTimer = null;
+      if (!this.dragging) return;
+      const storeApi = this.opts.store.getState();
+      if (storeApi.activeTransaction) {
+        storeApi.commitTransaction();
+        storeApi.beginTransaction(label);
+      }
+    }, DUAL_SPEED_PAUSE_COMMIT_MS);
+  }
+
   private readonly onGizmoDragging = (e: { value?: unknown }): void => {
     const active = Boolean(e.value);
     if (active) {
@@ -203,13 +229,18 @@ export class ViewportGizmoDriver {
         storeApi.beginTransaction(`变换场景节点 (${this.dragBaselines.length} 项)`);
       } else if (
         this.selection?.kind === 'constraint' ||
-        this.selection?.kind === 'mountainChain'
+        this.selection?.kind === 'mountainChain' ||
+        this.selection?.kind === 'waterBody'
       ) {
-        storeApi.beginTransaction('拖动地形路径控制点');
+        const txLabel =
+          this.selection.kind === 'waterBody' ? '拖动水体样条手柄' : '拖动地形路径控制点';
+        storeApi.beginTransaction(txLabel);
       }
       return;
     }
 
+    this.clearPauseCommitTimer();
+    this.opts.onConfluenceSnapChange?.(null);
     this.opts.store.getState().commitTransaction();
     this.dragBaselines = [];
     window.setTimeout(() => {
@@ -220,12 +251,27 @@ export class ViewportGizmoDriver {
 
   private readonly onGizmoObjectChange = (): void => {
     if (!this.dragging || !this.selection) return;
-    if (this.selection.kind === 'constraint' || this.selection.kind === 'mountainChain') {
+    if (
+      this.selection.kind === 'constraint' ||
+      this.selection.kind === 'mountainChain' ||
+      this.selection.kind === 'waterBody'
+    ) {
       const px = this.gizmoPivot.position.x;
+      const py = this.gizmoPivot.position.y;
       const pz = this.gizmoPivot.position.z;
-      this.gizmoPivot.position.y = this.opts.sampleTerrainHeight(px, pz) + 0.45;
-      this.opts.splines.updatePointPosition(this.selection, px, pz);
-      this.opts.splines.rebuild(this.selection);
+      const isVerticalElevation =
+        this.selection.kind === 'waterBody' && this.selection.handlePart === 'elevation';
+      if (!isVerticalElevation && this.selection.kind !== 'waterBody') {
+        this.gizmoPivot.position.y = this.opts.sampleTerrainHeight(px, pz) + 0.45;
+      }
+      const confluence = this.opts.splines.updatePointPosition(this.selection, px, pz, py);
+      if (this.selection.kind === 'waterBody') {
+        this.opts.onConfluenceSnapChange?.(confluence);
+        this.opts.splines.rebuild(this.selection, undefined, confluence?.targetKind === 'Ocean');
+        this.scheduleDualSpeedPauseCommit('拖动水体样条手柄');
+      } else {
+        this.opts.splines.rebuild(this.selection);
+      }
       return;
     }
 
@@ -274,6 +320,7 @@ export class ViewportGizmoDriver {
   };
 
   dispose(): void {
+    this.clearPauseCommitTimer();
     this.transformControls.removeEventListener('dragging-changed', this.onGizmoDragging);
     this.transformControls.removeEventListener('objectChange', this.onGizmoObjectChange);
     this.transformControls.detach();

@@ -15,6 +15,7 @@ import {
   Mountain,
   Search,
   Swords,
+  Waves,
   Waypoints,
   X,
 } from 'lucide-react';
@@ -74,6 +75,7 @@ export function HierarchyPanel({
   const [renaming, setRenaming] = useState<RenamingState | null>(null);
   const [dropGroupId, setDropGroupId] = useState<string | null>(null);
   const [pathsExpanded, setPathsExpanded] = useState(false);
+  const [waterExpanded, setWaterExpanded] = useState(true);
 
   const level = s.getEffectiveState('level');
   const savedLevel = s.domains.level.savedSource;
@@ -81,6 +83,7 @@ export function HierarchyPanel({
   const groups = level.groups ?? [];
   const { recipe } = getActiveTerrainRecipeEntry(store);
   const constraints = recipe?.constraints ?? [];
+  const waterBodies = recipe?.waterBodies ?? [];
 
   const q = filterText.trim().toLowerCase();
   const filteredInstances = useMemo(() => {
@@ -270,6 +273,13 @@ export function HierarchyPanel({
               dirty: terrainDirty,
             },
             {
+              section: 'water' as const,
+              tab: 'terrain' as const,
+              label: '水文与海洋湖河',
+              icon: <Waves className="size-3.5 text-cyan-400" />,
+              dirty: s.domains.terrainRecipe.dirty,
+            },
+            {
               section: 'sky' as const,
               tab: 'terrain' as const,
               label: '天空与光照',
@@ -302,6 +312,63 @@ export function HierarchyPanel({
               </button>
             );
           })}
+
+          {waterBodies.length > 0 && (
+            <div className="mt-0.5 flex flex-col">
+              <button
+                type="button"
+                onClick={() => setWaterExpanded((v) => !v)}
+                className="flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+              >
+                {waterExpanded ? (
+                  <ChevronDown className="size-3" />
+                ) : (
+                  <ChevronRight className="size-3" />
+                )}
+                <Waves className="size-3 text-cyan-400" />
+                <span className="flex-1 text-left">内陆水体 ({waterBodies.length})</span>
+              </button>
+              {waterExpanded &&
+                waterBodies.map((body) => {
+                  const sel = selection?.kind === 'waterBody' && selection.waterBodyId === body.id;
+                  const kindLabel =
+                    body.kind === 'Lake' ? '湖泊' : body.kind === 'River' ? '河流' : '沙洲';
+                  const ptCount = body.kind === 'River' ? body.nodes.length : body.pointsXzM.length;
+                  return (
+                    <button
+                      key={body.id}
+                      type="button"
+                      onClick={() =>
+                        onSelect(
+                          {
+                            kind: 'waterBody',
+                            waterBodyId: body.id,
+                            pointIndex: 0,
+                            handlePart: 'center',
+                          },
+                          'node',
+                        )
+                      }
+                      onDoubleClick={() =>
+                        onFocusSelection({ kind: 'waterBody', waterBodyId: body.id })
+                      }
+                      className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-md pr-2 pl-6 text-left text-xs ${
+                        sel
+                          ? 'bg-cyan-500/20 text-cyan-100 ring-1 ring-cyan-500/40'
+                          : 'text-foreground/85 hover:bg-accent/70'
+                      }`}
+                    >
+                      <span className={`truncate ${body.enabled ? '' : 'line-through opacity-60'}`}>
+                        {kindLabel} · {body.name}
+                      </span>
+                      <span className="ml-auto text-[10px] text-muted-foreground">
+                        {ptCount} 点
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          )}
 
           {constraints.length > 0 && (
             <div className="mt-0.5 flex flex-col">

@@ -1,9 +1,10 @@
-import { Palette, Trees } from 'lucide-react';
-import type { DocumentStore, MacroSurfaceChannel } from '@free-world/shared';
+import { Droplets, Palette, Trees } from 'lucide-react';
+import type { DocumentStore, MacroSurfaceChannel, ShoreWetnessConfig } from '@free-world/shared';
 import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Badge,
   ColorPopover,
   Separator,
 } from '@free-world/ui';
@@ -15,14 +16,27 @@ import {
   useDocumentState,
 } from './inspector-utils';
 
+type SurfaceLayerKey =
+  | 'grass'
+  | 'damp'
+  | 'dirt'
+  | 'rock'
+  | 'coastalSand'
+  | 'riverPebble'
+  | 'siltMud';
+
 const SURFACE_LAYERS: ReadonlyArray<{
-  key: 'grass' | 'dirt' | 'rock' | 'damp';
+  key: SurfaceLayerKey;
   label: string;
+  groupTag: '陆地' | '水岸沉积';
 }> = [
-  { key: 'grass', label: '草地层' },
-  { key: 'dirt', label: '土路层' },
-  { key: 'rock', label: '岩石层' },
-  { key: 'damp', label: '潮湿层' },
+  { key: 'grass', label: '高山草甸', groupTag: '陆地' },
+  { key: 'damp', label: '河岸丰水草甸', groupTag: '陆地' },
+  { key: 'dirt', label: '压实泥土与道路', groupTag: '陆地' },
+  { key: 'rock', label: '花岗基岩与海蚀崖', groupTag: '陆地' },
+  { key: 'coastalSand', label: '海岸与湖滩细沙', groupTag: '水岸沉积' },
+  { key: 'riverPebble', label: '溪流分选鹅卵石', groupTag: '水岸沉积' },
+  { key: 'siltMud', label: '深湖底与静水淤泥', groupTag: '水岸沉积' },
 ];
 
 export function TerrainMaterialPanel({ store }: { store: DocumentStore }) {
@@ -43,7 +57,7 @@ export function TerrainMaterialPanel({ store }: { store: DocumentStore }) {
   };
 
   const updateSurfaceLayer = (
-    layerKey: 'grass' | 'dirt' | 'rock' | 'damp',
+    layerKey: SurfaceLayerKey,
     mutator: (ch: MacroSurfaceChannel) => void,
     label: string,
   ) => {
@@ -53,6 +67,18 @@ export function TerrainMaterialPanel({ store }: { store: DocumentStore }) {
         const targetMat =
           draft.materials[draft.activeMaterial] ?? Object.values(draft.materials)[0];
         if (targetMat) mutator(targetMat.macroSurface[layerKey]);
+      },
+      label,
+    );
+  };
+
+  const updateShoreWetness = (mutator: (wet: ShoreWetnessConfig) => void, label: string) => {
+    store.getState().updateDraft(
+      'terrainMaterial',
+      (draft) => {
+        const targetMat =
+          draft.materials[draft.activeMaterial] ?? Object.values(draft.materials)[0];
+        if (targetMat) mutator(targetMat.shoreWetness);
       },
       label,
     );
@@ -91,19 +117,77 @@ export function TerrainMaterialPanel({ store }: { store: DocumentStore }) {
               onTransactionEnd={endTx}
             />
 
+            <div className="flex flex-col gap-2 rounded-md border border-cyan-500/35 bg-cyan-950/15 p-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-200">
+                <Droplets className="size-3.5 text-cyan-400" />
+                <span>水岸毛细湿润带与孔隙暗化</span>
+              </div>
+              <SliderScrubberField
+                label="湿润带爬升高度"
+                value={mat.shoreWetness.wetBandHeightM}
+                min={0}
+                max={5}
+                step={0.05}
+                unit="m"
+                onChange={(v) =>
+                  updateShoreWetness((w) => void (w.wetBandHeightM = v), '调整水岸湿润带高度')
+                }
+                onTransactionStart={() => beginTx('调整水岸湿润带高度')}
+                onTransactionEnd={endTx}
+              />
+              <SliderScrubberField
+                label="孔隙吸水暗化强度"
+                value={mat.shoreWetness.porosityDarkeningScale}
+                min={0}
+                max={1.5}
+                step={0.02}
+                onChange={(v) =>
+                  updateShoreWetness(
+                    (w) => void (w.porosityDarkeningScale = v),
+                    '调整水岸孔隙暗化强度',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整水岸孔隙暗化强度')}
+                onTransactionEnd={endTx}
+              />
+              <SliderScrubberField
+                label="潮湿水膜清漆强度"
+                value={mat.shoreWetness.wetClearcoatStrength}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) =>
+                  updateShoreWetness(
+                    (w) => void (w.wetClearcoatStrength = v),
+                    '调整潮湿水膜清漆强度',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整潮湿水膜清漆强度')}
+                onTransactionEnd={endTx}
+              />
+            </div>
+
             <div className="grid grid-cols-1 gap-2">
-              {SURFACE_LAYERS.map(({ key, label }) => {
+              {SURFACE_LAYERS.map(({ key, label, groupTag }) => {
                 const ch = mat.macroSurface[key];
                 return (
                   <div
                     key={key}
+                    data-testid={`terrain-material-channel-${key}`}
                     className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-neutral-900/45 p-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-foreground">{label}</span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-[11px] font-semibold text-foreground">
+                          {label}
+                        </span>
+                        <Badge variant="outline" className="h-4 px-1 text-[9.5px]">
+                          {groupTag}
+                        </Badge>
+                      </div>
                       <ColorPopover
                         label={`${label}基础颜色`}
-                        className="w-32"
+                        className="w-28"
                         value={linearTupleToHex(ch.colorLinear)}
                         onChange={(hex) =>
                           updateSurfaceLayer(
@@ -126,6 +210,22 @@ export function TerrainMaterialPanel({ store }: { store: DocumentStore }) {
                         updateSurfaceLayer(key, (c) => void (c.roughness = v), `调整${label}粗糙度`)
                       }
                       onTransactionStart={() => beginTx(`调整${label}粗糙度`)}
+                      onTransactionEnd={endTx}
+                    />
+                    <SliderScrubberField
+                      label="表面反射率"
+                      value={ch.reflectance}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(v) =>
+                        updateSurfaceLayer(
+                          key,
+                          (c) => void (c.reflectance = v),
+                          `调整${label}反射率`,
+                        )
+                      }
+                      onTransactionStart={() => beginTx(`调整${label}反射率`)}
                       onTransactionEnd={endTx}
                     />
                     <SliderScrubberField

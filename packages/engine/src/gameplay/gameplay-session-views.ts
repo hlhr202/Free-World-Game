@@ -1,5 +1,5 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
-import type { DocumentStore, LevelDocument } from '@free-world/shared';
+import type { DocumentStore, LevelDocument, OceanConfig } from '@free-world/shared';
 import type { GltfAssetLoader } from '../core/asset-registry';
 import type { InputManager, MouseButtonEventLike } from '../core/input';
 import type { ObjectivePhase } from '../core/world';
@@ -22,7 +22,10 @@ import type { CameraRig } from './camera/camera-rig';
 import type { EncounterSystem } from './encounter/encounter-system';
 import { extractYawFromQuaternion } from './enemies/enemy-record-helpers';
 import type { EnemyAttackHit, EnemySnapshot, EnemySystem } from './enemies/enemy-system';
+import type { PlayerWaterMode } from './player/locomotion-fsm';
 import type { PlayerController, PlayerHudState } from './player/player-controller';
+import type { WaterQueryService } from './water/water-query';
+import type { WaterSplashSystem } from './water/water-splash-system';
 import type { CombatTarget, PhysicsQueryAdapter } from './weapons/weapon-types';
 
 export function createPhysicsQueryAdapter(pw: PhysicsWorld): PhysicsQueryAdapter {
@@ -32,6 +35,8 @@ export function createPhysicsQueryAdapter(pw: PhysicsWorld): PhysicsQueryAdapter
     castSphere: (o, r, d, m, f, ex) => pw.castSphere(o, r, d, m, f, ex),
     moveCharacter: (h, delta, dt) => pw.moveCharacter(h as CharacterControllerHandle, delta, dt),
     setCharacterPosition: (h, pos) => pw.setCharacterPosition(h as CharacterControllerHandle, pos),
+    setCharacterSnapToGround: (h, snapM) =>
+      pw.setCharacterSnapToGround(h as CharacterControllerHandle, snapM),
   };
 }
 
@@ -44,6 +49,9 @@ export function stepPlayerAndEnemiesCombat(params: {
   cameraRig: CameraRig;
   enemiesBefore: readonly EnemySnapshot[];
   terrainSampler: ((x: number, z: number) => number) | null;
+  waterQuery?: WaterQueryService | null | undefined;
+  waterSplash?: WaterSplashSystem | null | undefined;
+  onShoreReturnToast?: ((message: string) => void) | undefined;
 }) {
   const posBefore = params.player.getPosition();
   const targets = buildCombatTargetsFromEnemies(params.enemiesBefore);
@@ -68,6 +76,9 @@ export function stepPlayerAndEnemiesCombat(params: {
     aimCameraPos: params.cameraRig.position,
     targets,
     fallbackGroundY: params.terrainSampler ? params.terrainSampler(posBefore.x, posBefore.z) : 0,
+    waterQuery: params.waterQuery,
+    waterSplash: params.waterSplash,
+    onShoreReturnToast: params.onShoreReturnToast,
     onMeleeHit: (e) =>
       applyHit(e.victimEnemyId, e.damage, e.knockbackDirX, e.knockbackDirZ, 0.28, 0.14),
     onProjectileEnemyHit: (e) =>
@@ -77,6 +88,7 @@ export function stepPlayerAndEnemiesCombat(params: {
     params.dt,
     params.player.getPosition(),
     params.player.isDead(),
+    params.elapsed,
   );
   applyEnemyAttackHitsToPlayer(enemyRes.activeAttackHits, params.player, params.cameraRig);
   return enemyRes;
@@ -166,6 +178,9 @@ export interface GameplayDiagnosticsSnapshot {
   activeProjectiles: number;
   player: PlayerHudState;
   playerPosition: [number, number, number];
+  playerSubmergedDepthM: number;
+  playerWaterFlowSpeedMps: number;
+  playerWaterMode: PlayerWaterMode;
   enemies: ReadonlyArray<{
     id: string;
     state: string;
@@ -177,10 +192,14 @@ export interface GameplayDiagnosticsSnapshot {
 
 export interface TerrainReadyPayload {
   heights513: Float32Array;
+  waterField513?: Float32Array | undefined;
   samplesX: number;
   samplesZ: number;
+  originX?: number | undefined;
+  originZ?: number | undefined;
   extentX: number;
   extentZ: number;
+  ocean?: OceanConfig | undefined;
   trees: Float32Array;
   treeCount: number;
   rocks: readonly RockInstanceMetadata[];
@@ -356,6 +375,7 @@ export function buildGameplayDiagnosticsSnapshot(params: {
   enemies: readonly EnemySnapshot[];
 }): GameplayDiagnosticsSnapshot {
   const pos = params.player.getPosition();
+  const waterDiag = params.player.getWaterDiagnostics();
   return {
     physicsReady: params.physics !== null && params.terrainInitialized,
     encounterPhase: params.encounterSystem.getPhase(),
@@ -363,6 +383,9 @@ export function buildGameplayDiagnosticsSnapshot(params: {
     activeProjectiles: params.player.projectiles.activeCount,
     player: params.player.getHudState(),
     playerPosition: [pos.x, pos.y, pos.z],
+    playerSubmergedDepthM: waterDiag.playerSubmergedDepthM,
+    playerWaterFlowSpeedMps: waterDiag.playerWaterFlowSpeedMps,
+    playerWaterMode: waterDiag.playerWaterMode,
     enemies: params.enemies.map((e) => ({
       id: e.id,
       state: e.state,

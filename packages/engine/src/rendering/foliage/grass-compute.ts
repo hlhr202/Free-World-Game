@@ -144,7 +144,12 @@ function buildScatterCompute(
 
     If(ringOk.and(inDom), () => {
       const xz = V2(wx, wz);
-      const wy = sampleBi(hTex, xz).r;
+      const heightWater = sampleBi(hTex, xz);
+      const wy = heightWater.r;
+      const waterY = heightWater.g;
+      const aboveWaterM = wy.sub(waterY);
+      const dryShoreOk = aboveWaterM.greaterThanEqual(0.08);
+      const shoreHeightTaper = mix(F(0.35), F(1.0), tsl.smoothstep(F(0.08), F(0.65), aboveWaterM));
       const norm = nrm(sampleBi(nTex, xz).xyz);
       const [sem, veg, eco] = [sampleBi(sTex, xz), sampleBi(vTex, xz), sampleBi(eTex, xz)];
       const slopeFade = tsl.smoothstep(uDen.w.sub(0.08), uDen.w.add(0.14), norm.y);
@@ -155,14 +160,18 @@ function buildScatterCompute(
         .mul(F(1.0).sub(tsl.smoothstep(uEco.y.sub(0.08), uEco.y.add(0.06), eco.r)));
       const expFade = F(1.0).sub(tsl.smoothstep(uEco.w.sub(0.12), uEco.w.add(0.05), eco.g));
       const ecoWeight = slopeFade.mul(semFade).mul(roadFade).mul(moistFade).mul(expFade);
-      const ecoOk = ecoWeight.greaterThan(0.005).and(veg.g.greaterThan(0.01));
-      const worldLockedSurvivalProb = clp(
-        uDen.x
-          .mul(max(veg.g, F(0.65)))
-          .mul(ecoWeight)
-          .mul(F(1.0).sub(veg.b.mul(0.16))),
-        0.0,
-        1.0,
+      const ecoOk = ecoWeight.greaterThan(0.005).and(veg.g.greaterThan(0.01)).and(dryShoreOk);
+      const worldLockedSurvivalProb = sel(
+        dryShoreOk,
+        clp(
+          uDen.x
+            .mul(max(veg.g, F(0.65)))
+            .mul(ecoWeight)
+            .mul(F(1.0).sub(veg.b.mul(0.16))),
+          0.0,
+          1.0,
+        ),
+        F(0.0),
       );
       const ux = U(I(gx).add(I(65536)));
       const uz = U(I(gz).add(I(65536)));
@@ -213,7 +222,8 @@ function buildScatterCompute(
             uDen.z
               .mul(F(1.95).add(sv.mul(0.85)))
               .mul(hDist)
-              .mul(subSink),
+              .mul(subSink)
+              .mul(shoreHeightTaper),
             F(0.002),
           );
           const rX = V3(cy, F(0.0), sy);
@@ -304,6 +314,8 @@ export class GrassSystem {
   private terrainMinY = -50;
   private terrainMaxY = 250;
   private terrainReady = false;
+  private terrainRevision = 0;
+  private lastScatterSignature = '';
   private lastDensityScale = 1.0;
   private lastCullDist = GRASS_MAX_CULL_DISTANCE_M;
   private disposed = false;
@@ -407,6 +419,8 @@ export class GrassSystem {
       this.texNodes[i].value = next[i];
     }
     this.terrainReady = true;
+    this.terrainRevision++;
+    this.lastScatterSignature = '';
   }
 
   applyVegetationProfile(profile: VegetationProfile): void {
@@ -483,8 +497,28 @@ export class GrassSystem {
       });
     }
     this.materials[0].update(elapsedSec, fx, fz);
-    void renderer.compute(this.resetCompute);
-    void renderer.compute(this.scatterCompute);
+    const scatterSignature = [
+      this.terrainRevision,
+      fx.toFixed(4),
+      fy.toFixed(4),
+      fz.toFixed(4),
+      this.lastCullDist.toFixed(3),
+      this.uDensityParams.value.x.toFixed(4),
+      this.uDensityParams.value.y.toFixed(4),
+      this.uDensityParams.value.w.toFixed(4),
+      this.uEcologyBounds.value.x.toFixed(4),
+      this.uEcologyBounds.value.y.toFixed(4),
+      this.uEcologyBounds.value.w.toFixed(4),
+      ...this.uPlanes.map(
+        (plane) =>
+          `${plane.value.x.toFixed(5)},${plane.value.y.toFixed(5)},${plane.value.z.toFixed(5)},${plane.value.w.toFixed(3)}`,
+      ),
+    ].join('|');
+    if (scatterSignature !== this.lastScatterSignature) {
+      this.lastScatterSignature = scatterSignature;
+      void renderer.compute(this.resetCompute);
+      void renderer.compute(this.scatterCompute);
+    }
   }
 
   getDiagnostics(): GrassSystemDiagnostics {

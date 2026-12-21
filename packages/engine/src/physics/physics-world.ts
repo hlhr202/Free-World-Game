@@ -77,6 +77,42 @@ export interface TrunkPoolDiffResult {
   pendingAddCount: number;
 }
 
+export interface WorldBoundaryAirWallConfig {
+  enabled: boolean;
+  airWallHalfExtentM?: number | undefined;
+}
+
+export interface WorldBoundaryAirWallState {
+  enabled: boolean;
+  halfExtentM: number;
+  colliderCount: number;
+}
+
+export const WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M = 784.0;
+export const WORLD_BOUNDARY_AIR_WALL_MIN_HALF_EXTENT_M = 16.0;
+export const WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M = 792.0;
+export const WORLD_BOUNDARY_AIR_WALL_THICKNESS_M = 8.0;
+export const WORLD_BOUNDARY_AIR_WALL_MIN_Y_M = -150.0;
+export const WORLD_BOUNDARY_AIR_WALL_MAX_Y_M = 400.0;
+
+export function clampWorldBoundaryHalfExtentM(
+  requestedHalfExtentM: number,
+  domainHalfExtentM?: number,
+): number {
+  const finiteRequested = Number.isFinite(requestedHalfExtentM)
+    ? requestedHalfExtentM
+    : WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M;
+  const maxByDomain =
+    domainHalfExtentM !== undefined && Number.isFinite(domainHalfExtentM) && domainHalfExtentM > 0
+      ? Math.max(
+          WORLD_BOUNDARY_AIR_WALL_MIN_HALF_EXTENT_M,
+          domainHalfExtentM - WORLD_BOUNDARY_AIR_WALL_THICKNESS_M,
+        )
+      : WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M;
+  const upperBound = Math.min(WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M, maxByDomain);
+  return Math.max(WORLD_BOUNDARY_AIR_WALL_MIN_HALF_EXTENT_M, Math.min(upperBound, finiteRequested));
+}
+
 export function transposeHeightsRowMajorToRapierColMajor(
   heights513: Float32Array,
   samplesX: number,
@@ -157,6 +193,10 @@ export class PhysicsWorld {
   readonly world: RAPIER_NAMESPACE.World;
   private readonly rapier: RapierRuntime;
   private terrainColliderHandle: number | null = null;
+  private terrainHalfExtentM: number | null = null;
+  private readonly airWallHandles: number[] = [];
+  private airWallEnabled = false;
+  private airWallHalfExtentM = WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M;
   private readonly staticIdsByHandle = new Map<number, string>();
   private readonly enemyIdsByHandle = new Map<number, string>();
   private readonly bodyByColliderHandle = new Map<number, number>();
@@ -200,7 +240,110 @@ export class PhysicsWorld {
       makeInteractionGroups(COLLISION_GROUPS.TERRAIN, 0xffff),
     );
     this.terrainColliderHandle = collider.handle;
+    this.terrainHalfExtentM = Math.min(extentX, extentZ) * 0.5;
     this.staticIdsByHandle.set(collider.handle, 'terrain');
+    if (this.airWallEnabled) {
+      this.rebuildWorldBoundaryAirWall(this.airWallHalfExtentM);
+    }
+  }
+
+  syncWorldBoundaryAirWall(config: WorldBoundaryAirWallConfig): void {
+    if (this.disposed) return;
+    if (!config.enabled) {
+      this.clearWorldBoundaryAirWall();
+      this.airWallEnabled = false;
+      return;
+    }
+    const requestedHalfExtent =
+      config.airWallHalfExtentM ?? WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M;
+    const clampedHalfExtent = clampWorldBoundaryHalfExtentM(
+      requestedHalfExtent,
+      this.terrainHalfExtentM ?? undefined,
+    );
+    if (
+      this.airWallEnabled &&
+      this.airWallHandles.length === 4 &&
+      Math.abs(this.airWallHalfExtentM - clampedHalfExtent) <= 1e-4
+    ) {
+      return;
+    }
+    this.airWallEnabled = true;
+    this.rebuildWorldBoundaryAirWall(clampedHalfExtent);
+  }
+
+  getWorldBoundaryAirWallState(): WorldBoundaryAirWallState {
+    return {
+      enabled: this.airWallEnabled,
+      halfExtentM: this.airWallHalfExtentM,
+      colliderCount: this.airWallHandles.length,
+    };
+  }
+
+  getWorldBoundaryAirWallHandles(): readonly number[] {
+    return this.airWallHandles;
+  }
+
+  private clearWorldBoundaryAirWall(): void {
+    while (this.airWallHandles.length > 0) {
+      const handle = this.airWallHandles.pop();
+      if (handle !== undefined) this.unregisterCollider(handle);
+    }
+  }
+
+  private rebuildWorldBoundaryAirWall(requestedHalfExtentM: number): void {
+    this.clearWorldBoundaryAirWall();
+    const halfExtentM = clampWorldBoundaryHalfExtentM(
+      requestedHalfExtentM,
+      this.terrainHalfExtentM ?? undefined,
+    );
+    this.airWallHalfExtentM = halfExtentM;
+    const halfThicknessM = WORLD_BOUNDARY_AIR_WALL_THICKNESS_M * 0.5;
+    const wallCenterYM = (WORLD_BOUNDARY_AIR_WALL_MIN_Y_M + WORLD_BOUNDARY_AIR_WALL_MAX_Y_M) * 0.5;
+    const wallHalfHeightM =
+      (WORLD_BOUNDARY_AIR_WALL_MAX_Y_M - WORLD_BOUNDARY_AIR_WALL_MIN_Y_M) * 0.5;
+    const wallSpanHalfM = halfExtentM + WORLD_BOUNDARY_AIR_WALL_THICKNESS_M;
+    const wallCenterOffsetM = halfExtentM + halfThicknessM;
+
+    const wallDefs: ReadonlyArray<{ id: string; spec: StaticColliderSpec }> = [
+      {
+        id: 'world_boundary_air_wall_east',
+        spec: {
+          kind: 'cuboid',
+          halfExtents: [halfThicknessM, wallHalfHeightM, wallSpanHalfM],
+          position: [wallCenterOffsetM, wallCenterYM, 0],
+        },
+      },
+      {
+        id: 'world_boundary_air_wall_west',
+        spec: {
+          kind: 'cuboid',
+          halfExtents: [halfThicknessM, wallHalfHeightM, wallSpanHalfM],
+          position: [-wallCenterOffsetM, wallCenterYM, 0],
+        },
+      },
+      {
+        id: 'world_boundary_air_wall_south',
+        spec: {
+          kind: 'cuboid',
+          halfExtents: [wallSpanHalfM, wallHalfHeightM, halfThicknessM],
+          position: [0, wallCenterYM, wallCenterOffsetM],
+        },
+      },
+      {
+        id: 'world_boundary_air_wall_north',
+        spec: {
+          kind: 'cuboid',
+          halfExtents: [wallSpanHalfM, wallHalfHeightM, halfThicknessM],
+          position: [0, wallCenterYM, -wallCenterOffsetM],
+        },
+      },
+    ];
+
+    for (const wall of wallDefs) {
+      this.airWallHandles.push(
+        this.registerStaticCollider(wall.id, wall.spec, COLLISION_GROUPS.STATIC_ENV),
+      );
+    }
   }
 
   registerStaticCollider(
@@ -371,6 +514,16 @@ export class PhysicsWorld {
     if (body?.isValid()) this.syncBodyTranslation(body, toVec(position));
   }
 
+  setCharacterSnapToGround(handle: CharacterControllerHandle, snapDistanceM: number | null): void {
+    const controller = this.characters.get(handle.controllerIndex);
+    if (!controller) return;
+    if (snapDistanceM !== null && snapDistanceM > 0) {
+      controller.enableSnapToGround(snapDistanceM);
+    } else {
+      controller.disableSnapToGround();
+    }
+  }
+
   castRay(
     origin: Vec3Tuple,
     dir: Vec3Tuple,
@@ -449,6 +602,9 @@ export class PhysicsWorld {
     for (const c of this.characters.values()) this.world.removeCharacterController(c);
     this.characters.clear();
     this.activeTreeHandles.clear();
+    this.airWallHandles.length = 0;
+    this.airWallEnabled = false;
+    this.terrainHalfExtentM = null;
     this.staticIdsByHandle.clear();
     this.enemyIdsByHandle.clear();
     this.bodyByColliderHandle.clear();

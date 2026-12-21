@@ -26,6 +26,7 @@ import {
   type TransformSpace,
   type ViewportHelperVisibility,
   type ViewportToolMode,
+  type WaterCreationMode,
 } from '../state/studio-types';
 import type { StudioViewportController } from '../viewport/studio-viewport-controller';
 import {
@@ -75,6 +76,8 @@ export function StudioWorkbench({
   const [bottomTab, setBottomTab] = useState<StudioBottomTab>('assets');
   const [viewTab, setViewTab] = useState<StudioViewTab>('scene');
   const [tool, setTool] = useState<ViewportToolMode>('translate');
+  const [waterCreationMode, setWaterCreationMode] = useState<WaterCreationMode>(null);
+  const [fallbackWadingHeatmap, setFallbackWadingHeatmap] = useState(false);
   const [space, setSpace] = useState<TransformSpace>('world');
   const [snap, setSnap] = useState<SnapSettings>(DEFAULT_SNAP_SETTINGS);
   const [helpers, setHelpers] = useState<ViewportHelperVisibility>(DEFAULT_HELPER_VISIBILITY);
@@ -135,6 +138,7 @@ export function StudioWorkbench({
     inspectorTab,
     setInspectorTab,
     setTool,
+    setWaterCreationMode,
     setCommandOpen,
     onRequestClose: requestClose,
     viewportCtrlRef,
@@ -161,6 +165,16 @@ export function StudioWorkbench({
   const combatGizmosOn = host.engineHost?.isCombatGizmosVisible() ?? false;
   const perfOverlayOn = host.engineHost?.isPerfOverlayVisible() ?? false;
   const physicsGizmosOn = host.engineHost?.isPhysicsGizmosVisible() ?? false;
+  const wadingHeatmapOn = host.engineHost?.isWadingHeatmapEnabled() ?? fallbackWadingHeatmap;
+  const toggleWadingHeatmap = () => {
+    const next = !wadingHeatmapOn;
+    if (host.engineHost) {
+      host.engineHost.setWadingHeatmapEnabled(next);
+    } else {
+      setFallbackWadingHeatmap(next);
+    }
+    appendLog(next ? '已开启涉水渡口热力图着色' : '已关闭涉水渡口热力图着色', 'info');
+  };
   const timeScale = host.engineHost?.getTimeScale() ?? 1;
   const normalizedTime = host.engineHost ? host.engineHost.getTimeOfDay() : fallbackTime;
   const activeAnchor = host.engineHost?.getTimeAnchor();
@@ -252,6 +266,8 @@ export function StudioWorkbench({
             onSnapSelectionToGround={() => {
               if (selection?.kind === 'instances') actions.handleSnapInstances(selection.ids);
             }}
+            wadingHeatmapOn={wadingHeatmapOn}
+            onToggleWadingHeatmap={toggleWadingHeatmap}
             onSaveAll={() => void actions.saveAll()}
             onUndo={actions.handleUndo}
             onRedo={actions.handleRedo}
@@ -311,6 +327,10 @@ export function StudioWorkbench({
             onViewTabChange={setViewTab}
             tool={tool}
             onToolChange={setTool}
+            waterCreationMode={waterCreationMode}
+            onWaterCreationModeChange={setWaterCreationMode}
+            onCreateWaterInFront={actions.handleCreateWaterInFront}
+            onTraceSpringRiver={actions.handleTraceSpringRiver}
             space={space}
             onSpaceChange={setSpace}
             snap={snap}

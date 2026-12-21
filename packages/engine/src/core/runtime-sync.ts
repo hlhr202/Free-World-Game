@@ -17,6 +17,7 @@ import type {
 import type { QualityTier } from '../rendering/quality';
 import { WebGPUCapabilityError } from '../rendering/render-pipeline';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
+import type { WaterSystem, WaterSystemDiagnostics } from '../rendering/water/water-system';
 import { badgeVariants, shadcnSurface } from '../ui/variants';
 import type { LiveDebugSnapshot } from './live-debug-bridge';
 import { serializeCloudProceduralNoiseSignature } from '../workers/cloud-noise-generator';
@@ -115,6 +116,7 @@ export interface RuntimeSyncTargets {
   atmosphere: AtmosphereSystem;
   cloudSystem: CloudSystem;
   terrainSystem: TerrainSystem;
+  waterSystem?: WaterSystem | undefined;
   grassSystem: GrassSystem;
   forestSystem?: ForestSystem | undefined;
   sparseFoliageSystem: SparseFoliageSystem;
@@ -187,6 +189,13 @@ export function subscribeRuntimeSync(
 
     if (domains.terrainRecipe.revision !== lastRev.terrainRecipe) {
       lastRev.terrainRecipe = domains.terrainRecipe.revision;
+      const recipeCat = state.getEffectiveState('terrainRecipe');
+      const activeRecipe =
+        recipeCat.recipes[recipeCat.activeRecipe] ?? Object.values(recipeCat.recipes)[0];
+      if (activeRecipe) {
+        targets.waterSystem?.applyRecipe(activeRecipe);
+        targets.gameplaySession.syncOceanConfig(activeRecipe.ocean);
+      }
       targets.terrainRebuild?.scheduleRebuild();
     }
 
@@ -211,6 +220,13 @@ export function subscribeRuntimeSync(
       if (active) {
         targets.grassSystem.applyVegetationProfile(active);
         targets.sparseFoliageSystem.applyVegetationProfile(active);
+        targets.waterSystem?.applyWind(active.wind);
+        const windRad = (active.wind.directionDegrees * Math.PI) / 180;
+        targets.gameplaySession.syncWaterWind(
+          Math.cos(windRad),
+          Math.sin(windRad),
+          Math.max(0.5, active.wind.strength * 6.0),
+        );
         const nextPlacementSig = JSON.stringify({
           tree: active.tree,
           sparse: active.sparse,
@@ -312,11 +328,13 @@ export interface DebugSnapshotInputs {
   forest: ForestSystemDiagnostics;
   sparse: SparseFoliageDiagnostics;
   gameplay: GameplayDiagnosticsSnapshot;
+  waterDiag?: WaterSystemDiagnostics | undefined;
   editorOpen: boolean;
   playMode: boolean;
 }
 
 export function buildLiveDebugSnapshot(inp: DebugSnapshotInputs): LiveDebugSnapshot {
+  const waterDiag = inp.waterDiag;
   return {
     fps: Number(inp.fps.toFixed(1)),
     frameMs: Number(inp.frameMs.toFixed(2)),
@@ -349,6 +367,16 @@ export function buildLiveDebugSnapshot(inp: DebugSnapshotInputs): LiveDebugSnaps
       physicsReady: inp.gameplay.physicsReady,
       activeTreeColliders: inp.gameplay.activeTreeColliders,
       activeProjectiles: inp.gameplay.activeProjectiles,
+    },
+    water: {
+      oceanEnabled: waterDiag?.oceanEnabled ?? false,
+      seaLevelM: waterDiag?.seaLevelM ?? -28.0,
+      waterBodyCount: waterDiag?.waterBodyCount ?? 0,
+      activeWaterPatches: waterDiag?.activeWaterPatches ?? 0,
+      playerSubmergedDepthM: inp.gameplay.playerSubmergedDepthM,
+      playerWaterFlowSpeedMps: inp.gameplay.playerWaterFlowSpeedMps,
+      playerWaterMode: inp.gameplay.playerWaterMode,
+      activeRippleImpulses: waterDiag?.activeRippleImpulses ?? 0,
     },
     editorMode: {
       editorOpen: inp.editorOpen,

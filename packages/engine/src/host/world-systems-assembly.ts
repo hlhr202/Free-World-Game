@@ -12,6 +12,7 @@ import { PostProcessingSystem } from '../rendering/post-processing';
 import type { ResolvedQualityPolicy } from '../rendering/quality';
 import type { WebGPURenderPipeline } from '../rendering/render-pipeline';
 import { TerrainSystem } from '../rendering/terrain/terrain-system';
+import { WaterSystem } from '../rendering/water/water-system';
 import { GpuAdvisory } from '../ui/gpu-advisory';
 import { mountTouchControls } from '../ui/touch-controls';
 import { resolveInitialCatalogProfiles } from './dev-debug-controller';
@@ -81,6 +82,7 @@ export interface AssembledWorldSystems {
   atmosphere: AtmosphereSystem;
   cloudSystem: CloudSystem;
   terrainSystem: TerrainSystem;
+  waterSystem: WaterSystem;
   grassSystem: GrassSystem;
   forestSystem: ForestSystem;
   sparseFoliageSystem: SparseFoliageSystem;
@@ -119,6 +121,14 @@ export function assembleWorldSystems(params: {
   atmosphere.setCloudLightingSummary(cloudSystem.getLightingSummary());
 
   const terrainSystem = new TerrainSystem({ materialConfig: terrainMaterial });
+  const waterSystem = new WaterSystem({
+    terrainSystem,
+    cloudSystem,
+    atmosphereSystem: atmosphere,
+    initialSpectrumResolution: params.policy.water.spectrumResolution || 128,
+  });
+  waterSystem.applyRecipe(terrainRecipe);
+  waterSystem.applyWind(vegetationProfile.wind);
   const grassSystem = new GrassSystem();
   grassSystem.applyVegetationProfile(vegetationProfile);
   const forestSystem = new ForestSystem();
@@ -158,6 +168,7 @@ export function assembleWorldSystems(params: {
         narrowMrtTextureNode<'float'>(ctx.mrt.depthNode),
         narrowMrtTextureNode<'vec2'>(ctx.mrt.velocityNode),
       ),
+    waterCompositeHook: waterSystem.createCompositeHook(),
     postAaBloomHook: postProcessing.postAaBloomHook,
   });
 
@@ -168,6 +179,7 @@ export function assembleWorldSystems(params: {
     atmosphere,
     cloudSystem,
     terrainSystem,
+    waterSystem,
     grassSystem,
     forestSystem,
     sparseFoliageSystem,

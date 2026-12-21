@@ -1,4 +1,5 @@
 import { Crosshair, Mountain, Route, Trash2 } from 'lucide-react';
+import type { EngineHost } from '@free-world/engine';
 import type { DocumentStore, TerrainConstraint } from '@free-world/shared';
 import {
   Badge,
@@ -15,9 +16,11 @@ import {
 import { SliderScrubberField, useDocumentState } from './inspector-utils';
 import { SplinePointList } from './spline-point-list';
 import type { StudioLogEntry, StudioSelection } from './types';
+import { WaterBodyInspector } from './water-body-inspector';
 
 export interface SplineInspectorProps {
   store: DocumentStore;
+  engineHost?: EngineHost | undefined;
   selection:
     | { kind: 'constraint'; constraintIndex: number; pointIndex?: number | undefined }
     | {
@@ -25,7 +28,8 @@ export interface SplineInspectorProps {
         operatorIndex: number;
         chainIndex: number;
         pointIndex?: number | undefined;
-      };
+      }
+    | Extract<NonNullable<StudioSelection>, { kind: 'waterBody' }>;
   onSelect: (selection: StudioSelection) => void;
   onActivateSplineTool?: (() => void) | undefined;
   onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
@@ -39,6 +43,7 @@ const CONSTRAINT_KIND_LABELS: Record<TerrainConstraint['kind'], string> = {
 
 export function SplineInspector({
   store,
+  engineHost,
   selection,
   onSelect,
   onActivateSplineTool,
@@ -57,6 +62,22 @@ export function SplineInspector({
 
   if (!recipe) {
     return <div className="p-3 text-xs text-muted-foreground">未找到当前生效的地形配方。</div>;
+  }
+
+  if (selection.kind === 'waterBody') {
+    return (
+      <WaterBodyInspector
+        store={store}
+        recipe={recipe}
+        engineHost={engineHost}
+        selection={selection}
+        onSelect={onSelect}
+        onActivateSplineTool={onActivateSplineTool}
+        beginTx={beginTx}
+        endTx={endTx}
+        onLog={onLog}
+      />
+    );
   }
 
   if (selection.kind === 'constraint') {

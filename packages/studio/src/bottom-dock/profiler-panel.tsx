@@ -1,5 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, Cpu, Gauge, Mountain, Shield, Sparkles, Sprout, Trees } from 'lucide-react';
+import {
+  Activity,
+  Cpu,
+  Gauge,
+  Mountain,
+  Shield,
+  Sparkles,
+  Sprout,
+  Trees,
+  Waves,
+} from 'lucide-react';
 import type { EngineHost, LiveDebugSnapshot, QualityTier } from '@free-world/engine';
 import { Badge, Button, Progress, ScrollArea } from '@free-world/ui';
 
@@ -91,6 +101,7 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
       : [0, 0, 0];
   const aliveEnemies = snap.enemies.filter((e) => readNum(e, 'hp', 1) > 0).length;
   const phaseCn = ENCOUNTER_PHASE_CN[snap.encounter.phase] ?? snap.encounter.phase;
+  const waterInfo = snap.water;
 
   return (
     <ScrollArea className="h-full w-full bg-neutral-950/90">
@@ -276,6 +287,42 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
             </span>
           </div>
         </MetricCard>
+
+        {waterInfo && (
+          <MetricCard
+            icon={<Waves className="size-3.5 text-cyan-400" />}
+            title="水文渲染与角色涉水"
+            badge={
+              <Badge variant={waterInfo.oceanEnabled ? 'success' : 'outline'}>
+                {waterInfo.oceanEnabled ? '环岛海洋开启' : '纯内陆'}
+              </Badge>
+            }
+          >
+            <div className="flex items-center justify-between">
+              <span>海平面 / 内陆水体</span>
+              <span className="font-mono text-foreground">
+                {waterInfo.seaLevelM.toFixed(1)}m · {waterInfo.waterBodyCount} 处
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>活跃水块 / 涟漪源</span>
+              <span className="font-mono text-foreground">
+                {waterInfo.activeWaterPatches} / {waterInfo.activeRippleImpulses}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>涉水深度 / 流速</span>
+              <span className="font-mono text-foreground">
+                {waterInfo.playerSubmergedDepthM.toFixed(2)}m ·{' '}
+                {waterInfo.playerWaterFlowSpeedMps.toFixed(2)} m/s
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>涉水状态</span>
+              <span className="font-mono text-cyan-200">{waterInfo.playerWaterMode}</span>
+            </div>
+          </MetricCard>
+        )}
       </div>
     </ScrollArea>
   );

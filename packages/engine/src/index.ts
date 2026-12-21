@@ -15,6 +15,7 @@ export {
   type LiveDebugBridge,
   type LiveDebugHooks,
   type LiveDebugSnapshot,
+  type LiveDebugWaterSnapshot,
   type QueuedDebugCommand,
   type ScreenshotUploadResult,
   type SetCloudProfilePayload,
@@ -36,7 +37,18 @@ export {
   type TerrainHotRebuildController,
   type TerrainHotRebuildOptions,
 } from './core/terrain-hot-rebuild';
-export { GameplaySession, type GameplayDiagnosticsSnapshot } from './gameplay/gameplay-session';
+export {
+  GameplaySession,
+  type GameplayDiagnosticsSnapshot,
+  type PlayerWaterDiagnostics,
+  type WaterQueryFieldData,
+} from './gameplay/gameplay-session';
+export type { PlayerWaterMode } from './gameplay/player/locomotion-fsm';
+export {
+  WaterQueryService,
+  createWaterSampleResult,
+  type WaterSampleResult,
+} from './gameplay/water/water-query';
 export {
   WorldPropsSystem,
   type StaticColliderDesc,
@@ -71,3 +83,17 @@ export {
   type ResolvedQualityPolicy,
 } from './rendering/quality';
 export { TerrainSystem } from './rendering/terrain/terrain-system';
+export {
+  WaterSystem,
+  type WaterRippleImpulse,
+  type WaterSystemDiagnostics,
+  type WaterSystemOptions,
+  type WaterTerrainWorkerInput,
+} from './rendering/water/water-system';
+export {
+  detectRiverConfluenceTarget,
+  traceSpringRiverValley,
+  type ConfluenceTarget,
+  type HydrologyFieldResult,
+  type TraceSpringRiverOptions,
+} from './workers/terrain-hydrology';

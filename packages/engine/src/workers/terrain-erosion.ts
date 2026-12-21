@@ -21,7 +21,7 @@ const MIN_PYRAMIDAL_FACET_WAVELENGTH_M = 126.0;
 const TALUS_CREST_PROTECTION = 0.2;
 const TALUS_FLANK_RELAXATION = 0.78;
 const MAX_THERMAL_STEP_M = 0.45;
-const QUINN_MFD_SLOPE_EXPONENT = 1.3;
+const QUINN_MFD_DIAG_WEIGHT = Math.pow(Math.SQRT1_2, 1.25);
 const MAX_FLUVIAL_INCISION_STEP_M = -0.28;
 
 const reposeFlux = (c: number, hn: number, scale: number): number => {
@@ -198,17 +198,26 @@ export function runStructurePreservingErosion(
         const h5 = curH[n5] ?? 0;
         const h6 = curH[n6] ?? 0;
         const h7 = curH[n7] ?? 0;
-        const w0 = c > h0 ? Math.pow(c - h0, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w1 = c > h1 ? Math.pow(c - h1, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w2 = c > h2 ? Math.pow(c - h2, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w3 = c > h3 ? Math.pow(c - h3, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w4 = c > h4 ? Math.pow((c - h4) * invSqrt2, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w5 = c > h5 ? Math.pow((c - h5) * invSqrt2, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w6 = c > h6 ? Math.pow((c - h6) * invSqrt2, QUINN_MFD_SLOPE_EXPONENT) : 0;
-        const w7 = c > h7 ? Math.pow((c - h7) * invSqrt2, QUINN_MFD_SLOPE_EXPONENT) : 0;
+        const d0 = c - h0;
+        const d1 = c - h1;
+        const d2 = c - h2;
+        const d3 = c - h3;
+        const d4 = c - h4;
+        const d5 = c - h5;
+        const d6 = c - h6;
+        const d7 = c - h7;
+        const w0 = d0 > 0 ? d0 * Math.sqrt(Math.sqrt(d0)) : 0;
+        const w1 = d1 > 0 ? d1 * Math.sqrt(Math.sqrt(d1)) : 0;
+        const w2 = d2 > 0 ? d2 * Math.sqrt(Math.sqrt(d2)) : 0;
+        const w3 = d3 > 0 ? d3 * Math.sqrt(Math.sqrt(d3)) : 0;
+        const w4 = d4 > 0 ? d4 * Math.sqrt(Math.sqrt(d4)) * QUINN_MFD_DIAG_WEIGHT : 0;
+        const w5 = d5 > 0 ? d5 * Math.sqrt(Math.sqrt(d5)) * QUINN_MFD_DIAG_WEIGHT : 0;
+        const w6 = d6 > 0 ? d6 * Math.sqrt(Math.sqrt(d6)) * QUINN_MFD_DIAG_WEIGHT : 0;
+        const w7 = d7 > 0 ? d7 * Math.sqrt(Math.sqrt(d7)) * QUINN_MFD_DIAG_WEIGHT : 0;
         const wSum = w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7;
         if (wSum > 1e-6) {
-          const maxSlope = Math.pow(wSum, 1 / QUINN_MFD_SLOPE_EXPONENT);
+          const sq = Math.sqrt(wSum);
+          const maxSlope = Math.sqrt(wSum * sq);
           const carry = ((1 + (flow[idx] ?? 0) * 0.62) * (maxSlope / (1.2 + maxSlope))) / wSum;
           if (w0 > 0) routed[n0] = (routed[n0] ?? 0) + carry * w0;
           if (w1 > 0) routed[n1] = (routed[n1] ?? 0) + carry * w1;
@@ -225,12 +234,14 @@ export function runStructurePreservingErosion(
     for (let i = 0; i < count; i++) {
       const nextFlow = (flow[i] ?? 0) * 0.5 + (routed[i] ?? 0);
       flow[i] = nextFlow;
-      const incision = clamp(
-        Math.log1p(nextFlow) * cfg.incisionRate * -0.105,
-        MAX_FLUVIAL_INCISION_STEP_M,
-        0,
-      );
-      curH[i] = (curH[i] ?? 0) + incision;
+      if (nextFlow > 0) {
+        const incision = clamp(
+          Math.log(1 + nextFlow) * cfg.incisionRate * -0.105,
+          MAX_FLUVIAL_INCISION_STEP_M,
+          0,
+        );
+        curH[i] = (curH[i] ?? 0) + incision;
+      }
     }
   }
   return flow;

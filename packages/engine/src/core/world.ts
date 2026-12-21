@@ -7,6 +7,7 @@ export type LocomotionState =
   | 'Airborne'
   | 'Dodging'
   | 'Dashing'
+  | 'Swimming'
   | 'HitStagger'
   | 'Dead';
 

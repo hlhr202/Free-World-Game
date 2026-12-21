@@ -68,6 +68,14 @@ describe('PostProcessingSystem.postAaBloomHook', () => {
 
       expect(graphContainsNode(output, activeBloom)).toBe(true);
       expect(graphContainsNode(activeBloom.inputNode, activeBloom)).toBe(false);
+      if (tier === 'balanced' || tier === 'high') {
+        const activeTraa = post.getActiveTraaNode();
+        expect(activeTraa).not.toBeNull();
+        expect(activeTraa?.isTRAANode).toBe(true);
+        expect(graphContainsNode(output, activeTraa)).toBe(true);
+      } else {
+        expect(post.getActiveTraaNode()).toBeNull();
+      }
     }
 
     post.dispose();
@@ -101,6 +109,9 @@ describe('PostProcessingSystem.giSsrHook', () => {
 
     expect(activeSsgi.useScreenSpaceSampling.value).toBe(false);
     expect(activeSsgi.useLinearThickness.value).toBe(true);
+    expect(activeSsgi.useTemporalFiltering).toBe(false);
+    expect(activeSsgi.sliceCount.value).toBe(3);
+    expect(activeSsgi.stepCount.value).toBe(12);
     expect(activeSsgi.radius.value).toBeLessThanOrEqual(8.0);
     expect(graphContainsNode(output, activeSsgi)).toBe(true);
     expect(graphContainsNode(output, activeSsgi.getGINode().value)).toBe(true);
@@ -116,6 +127,9 @@ describe('PostProcessingSystem.giSsrHook', () => {
       throw new Error('Expected GTAO SSGINode to be active for tier "balanced"');
     }
     expect(balancedGtao.giIntensity.value).toBe(0);
+    expect(balancedGtao.useTemporalFiltering).toBe(false);
+    expect(balancedGtao.sliceCount.value).toBe(2);
+    expect(balancedGtao.stepCount.value).toBe(8);
 
     post.dispose();
   });

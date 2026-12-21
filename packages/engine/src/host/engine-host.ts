@@ -22,6 +22,7 @@ import {
   type EngineHostInputPort,
   type EngineHostTerrainPort,
   type EngineHostViewportElementLike,
+  type EngineHostWaterPort,
   type TerrainBuildState,
   type TerrainBuildStatus,
 } from './engine-host-types';
@@ -41,6 +42,7 @@ export type {
   EngineHostInputPort,
   EngineHostTerrainPort,
   EngineHostViewportElementLike,
+  EngineHostWaterPort,
   TerrainBuildState,
   TerrainBuildStatus,
 };
@@ -74,6 +76,7 @@ export function createEngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasEl
   let prePlayEnvSnapshot: { normalizedTime: number; cloudPreset: string } | null = null;
   let editorHandle: EditorHandle | null = null;
   let syncingHandle = false;
+  let wadingHeatmapEnabled = opts.waterSystem?.isWadingHeatmapEnabled() ?? false;
   let disposed = false;
 
   camera.updateProjectionMatrix = (): void => {
@@ -364,6 +367,16 @@ export function createEngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasEl
     getQualityTier: () => opts.getQualityTier(),
 
     sampleTerrainHeight: (x, z) => opts.terrainSystem.sampleHeightAt(x, z),
+    setWadingHeatmapEnabled(enabled: boolean): void {
+      wadingHeatmapEnabled = enabled;
+      opts.waterSystem?.setWadingHeatmapEnabled(enabled);
+      opts.terrainSystem.setWadingHeatmapEnabled?.(enabled);
+      notify();
+    },
+    isWadingHeatmapEnabled: () =>
+      opts.waterSystem?.isWadingHeatmapEnabled() ?? wadingHeatmapEnabled,
+    traceSpringRiverValley: (startX, startZ) =>
+      opts.traceSpringRiverValley?.(startX, startZ) ?? null,
     rebuildTerrainNow: () => opts.terrainRebuild.rebuildNow(),
     getTerrainBuildState: () => opts.terrainRebuild.getState(),
     subscribeTerrainBuildState: (listener) => opts.terrainRebuild.subscribe(listener),

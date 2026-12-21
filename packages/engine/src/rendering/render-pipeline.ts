@@ -21,6 +21,8 @@ const MIN_EXPOSURE_SCALE = 0.15;
 const MAX_EXPOSURE_SCALE = 2.8;
 const MIN_REQUIRED_STORAGE_BUFFERS_PER_STAGE = 4;
 const MIN_REQUIRED_COMPUTE_WORKGROUPS_PER_DIMENSION = 1024;
+const DEFAULT_SAMPLED_TEXTURES_PER_SHADER_STAGE = 16;
+const TARGET_SAMPLED_TEXTURES_PER_SHADER_STAGE = 32;
 
 export function computeExposureFromEv100(exposureEv100: number): number {
   if (!Number.isFinite(exposureEv100)) return 1.0;
@@ -53,6 +55,7 @@ export interface WebGPUCapabilityReport {
   adapter: GpuAdapterSummary;
   maxStorageBuffersPerShaderStage: number;
   maxComputeWorkgroupsPerDimension: number;
+  maxSampledTexturesPerShaderStage: number;
 }
 
 interface RawBackendDeviceInfo {
@@ -110,11 +113,17 @@ export async function assertWebGPUComputeSupport(): Promise<WebGPUCapabilityRepo
       .filter(Boolean)
       .join(' ') || 'WebGPU Adapter';
 
+  const maxSampledTexturesPerShaderStage =
+    typeof limits.maxSampledTexturesPerShaderStage === 'number'
+      ? limits.maxSampledTexturesPerShaderStage
+      : DEFAULT_SAMPLED_TEXTURES_PER_SHADER_STAGE;
+
   return {
     adapterInfo,
     adapter: summarizeAdapterInfo(adapterIdentity, adapterIsFallback),
     maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage,
     maxComputeWorkgroupsPerDimension: limits.maxComputeWorkgroupsPerDimension,
+    maxSampledTexturesPerShaderStage,
   };
 }
 
@@ -142,9 +151,21 @@ export type PostStageHook = (
   ctx: PipelineAttachmentContext,
 ) => Node<'vec4'>;
 
+export interface WaterCompositeResult {
+  colorNode: Node<'vec4'>;
+  depthNode?: TextureNode | undefined;
+  velocityNode?: TextureNode | undefined;
+}
+
+export type WaterCompositeHook = (
+  colorNode: Node<'vec4'>,
+  ctx: PipelineAttachmentContext,
+) => Node<'vec4'> | WaterCompositeResult;
+
 export interface PipelinePostHooks {
   giSsrHook?: PostStageHook | null | undefined;
   cloudCompositeHook?: PostStageHook | null | undefined;
+  waterCompositeHook?: WaterCompositeHook | null | undefined;
   postAaBloomHook?: PostStageHook | null | undefined;
 }
 
@@ -200,6 +221,8 @@ export class WebGPURenderPipeline {
 
     const viewSpaceNormalTexture = this.scenePass.getTexture('normal');
     viewSpaceNormalTexture.type = HalfFloatType;
+    const motionVelocityTexture = this.scenePass.getTexture('velocity');
+    motionVelocityTexture.type = HalfFloatType;
 
     this.mrtNodes = {
       scenePass: this.scenePass,
@@ -225,10 +248,20 @@ export class WebGPURenderPipeline {
   }): Promise<WebGPURenderPipeline> {
     const capabilityReport = await assertWebGPUComputeSupport();
 
+    const requestedSampledTextures = Math.min(
+      TARGET_SAMPLED_TEXTURES_PER_SHADER_STAGE,
+      capabilityReport.maxSampledTexturesPerShaderStage,
+    );
+    const requiredLimits =
+      requestedSampledTextures > DEFAULT_SAMPLED_TEXTURES_PER_SHADER_STAGE
+        ? { maxSampledTexturesPerShaderStage: requestedSampledTextures }
+        : undefined;
+
     const renderer = new WebGPURenderer({
       canvas: options.canvas,
       antialias: false,
       powerPreference: 'high-performance',
+      ...(requiredLimits ? { requiredLimits } : {}),
     });
 
     await renderer.init();
@@ -373,8 +406,28 @@ export class WebGPURenderPipeline {
       colorNode = this.postHooks.cloudCompositeHook(colorNode, ctx);
     }
 
+    let postMrt: PipelineMrtNodes = this.mrtNodes;
+    if (this.postHooks.waterCompositeHook) {
+      const waterOutput = this.postHooks.waterCompositeHook(colorNode, ctx);
+      if ('colorNode' in waterOutput) {
+        colorNode = waterOutput.colorNode;
+        if (waterOutput.depthNode || waterOutput.velocityNode) {
+          postMrt = {
+            ...this.mrtNodes,
+            depthNode: waterOutput.depthNode ?? this.mrtNodes.depthNode,
+            velocityNode: waterOutput.velocityNode ?? this.mrtNodes.velocityNode,
+          };
+        }
+      } else {
+        colorNode = waterOutput;
+      }
+    }
+
     if (this.postHooks.postAaBloomHook) {
-      colorNode = this.postHooks.postAaBloomHook(colorNode, ctx);
+      colorNode = this.postHooks.postAaBloomHook(colorNode, {
+        ...ctx,
+        mrt: postMrt,
+      });
     }
 
     this.renderPipeline.outputNode = colorNode;

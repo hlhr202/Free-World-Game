@@ -15,7 +15,15 @@ import { GrassSystem } from './grass-compute';
 import { buildGrassTemplateBank } from './meadow-tuft-geo';
 import { createGrassMaterial, createGrassSharedUniformState } from './grass-material';
 import { SparseFoliageSystem } from './sparse-foliage';
-import { createStaticRockMaterial } from './sparse-foliage-material';
+import {
+  DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
+  IMPOSTOR_TEXTURE_ANISOTROPY,
+} from './foliage-specular-aa';
+import {
+  createStaticRockMaterial,
+  createWindSparseFoliageMaterial,
+  createWildflowerClusterMaterial,
+} from './sparse-foliage-material';
 import { buildTreeMaterial, TreeStandardNodeMaterial } from './tree-material';
 import { WildflowerSystem } from './wildflower-system';
 
@@ -71,6 +79,17 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     expect(impostorMat.transmissionStrength).toBeGreaterThan(0);
     expect(foliageMat.emissiveNode).toBeNull();
     expect(impostorMat.emissiveNode).toBeNull();
+    expect(foliageMat.normalVarianceNode).not.toBeNull();
+    expect(foliageMat.cameraDistanceNode).not.toBeNull();
+    expect(impostorMat.normalVarianceNode).not.toBeNull();
+    expect(impostorMat.cameraDistanceNode).not.toBeNull();
+    expect(tex.anisotropy).toBeGreaterThanOrEqual(DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+
+    const impTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    const impMat = buildTreeMaterial(3, TREE_RESIDENT_CAP, 'impostor', impTex, impTex, bag);
+    expect(impTex.anisotropy).toBeGreaterThanOrEqual(IMPOSTOR_TEXTURE_ANISOTROPY);
+    impMat.dispose();
+    impTex.dispose();
 
     trunkMat.dispose();
     foliageMat.dispose();
@@ -292,5 +311,50 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
 
     expect(bound).toBeGreaterThanOrEqual(exactSurvivors);
     expect(bound).toBeLessThan(20000);
+  });
+
+  it('wires normal-variance specular AA and anisotropic texture filtering across sparse foliage and wildflowers', () => {
+    const shrubAlb = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    const shrubNr = new THREE.DataTexture(new Uint8Array([128, 128, 255, 200]), 1, 1);
+    const uWind = tsl.uniform(new THREE.Vector4(1, 0, 0.4, 1));
+    const uTime = tsl.uniform(0);
+    const uPrevTime = tsl.uniform(0);
+
+    const sparseMat = createWindSparseFoliageMaterial(
+      shrubAlb,
+      shrubNr,
+      0.8,
+      uWind,
+      uTime,
+      uPrevTime,
+    );
+    expect(sparseMat.normalVarianceNode).not.toBeNull();
+    expect(sparseMat.cameraDistanceNode).not.toBeNull();
+    expect(shrubAlb.anisotropy).toBeGreaterThanOrEqual(DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+    expect(shrubNr.anisotropy).toBeGreaterThanOrEqual(DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+
+    const flowerAlb = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    const flowerNr = new THREE.DataTexture(new Uint8Array([128, 128, 255, 200]), 1, 1);
+    const instAttr = new THREE.StorageBufferAttribute(new Float32Array(16), 4);
+    const flowerMat = createWildflowerClusterMaterial(
+      flowerAlb,
+      flowerNr,
+      instAttr,
+      0,
+      uWind,
+      uTime,
+      uPrevTime,
+    );
+    expect(flowerMat.normalVarianceNode).not.toBeNull();
+    expect(flowerMat.cameraDistanceNode).not.toBeNull();
+    expect(flowerAlb.anisotropy).toBeGreaterThanOrEqual(DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+    expect(flowerNr.anisotropy).toBeGreaterThanOrEqual(DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+
+    sparseMat.dispose();
+    flowerMat.dispose();
+    shrubAlb.dispose();
+    shrubNr.dispose();
+    flowerAlb.dispose();
+    flowerNr.dispose();
   });
 });

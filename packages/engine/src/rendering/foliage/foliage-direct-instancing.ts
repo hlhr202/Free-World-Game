@@ -11,7 +11,9 @@ export type FoliageTerrainFieldInput = Pick<
   | 'moisture513'
   | 'exposure513'
   | 'gameplayMask513'
->;
+> & {
+  waterField513?: Float32Array | undefined;
+};
 
 export interface FrustumPlaneLike {
   readonly normal: { readonly x: number; readonly y: number; readonly z: number };
@@ -49,7 +51,7 @@ export function makeNearestTex(
   data: Float32Array | Uint8Array,
   w: number,
   h: number,
-  format: typeof THREE.RedFormat | typeof THREE.RGBAFormat,
+  format: typeof THREE.RedFormat | typeof THREE.RGFormat | typeof THREE.RGBAFormat,
   type: typeof THREE.FloatType | typeof THREE.UnsignedByteType,
 ): THREE.DataTexture {
   const t = new THREE.DataTexture(data, w, h, format, type);
@@ -70,8 +72,10 @@ export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
 } {
   const { samplesX: sx, samplesZ: sz } = data.domain;
   const n = sx * sz;
+  const heightWaterRg = new Float32Array(n * 2);
   const norm4 = new Float32Array(n * 4);
   const eco4 = new Uint8Array(n * 4);
+  const waterField = data.waterField513;
   let minY = Infinity;
   let maxY = -Infinity;
 
@@ -79,6 +83,8 @@ export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
     const h = data.heights513[i] ?? 0;
     if (h < minY) minY = h;
     if (h > maxY) maxY = h;
+    heightWaterRg[i * 2] = h;
+    heightWaterRg[i * 2 + 1] = waterField ? (waterField[i * 4 + 2] ?? -10000) : -10000;
     const k = i * 3;
     const o = i * 4;
     norm4[o] = data.normals513[k] ?? 0;
@@ -99,7 +105,7 @@ export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
   const u8 = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
   return {
     textures: [
-      makeNearestTex(new Float32Array(data.heights513), sx, sz, THREE.RedFormat, THREE.FloatType),
+      makeNearestTex(heightWaterRg, sx, sz, THREE.RGFormat, THREE.FloatType),
       makeNearestTex(norm4, sx, sz, THREE.RGBAFormat, THREE.FloatType),
       makeNearestTex(new Uint8Array(data.semantic513), sx, sz, ...u8),
       makeNearestTex(new Uint8Array(data.vegMacro513), sx, sz, ...u8),
@@ -113,7 +119,7 @@ export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
 export function createPlaceholderFoliageTextures(vegGreen = 0): FoliageFieldTextureTuple {
   const u8Fmt = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
   return [
-    makeNearestTex(new Float32Array([0]), 1, 1, THREE.RedFormat, THREE.FloatType),
+    makeNearestTex(new Float32Array([0, -10000]), 1, 1, THREE.RGFormat, THREE.FloatType),
     makeNearestTex(new Float32Array([0, 1, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType),
     makeNearestTex(new Uint8Array([255, 0, 0, 0]), 1, 1, ...u8Fmt),
     makeNearestTex(new Uint8Array([0, vegGreen, 0, 0]), 1, 1, ...u8Fmt),

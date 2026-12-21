@@ -15,7 +15,14 @@ import type {
   TransformSpace,
   ViewAxisDirection,
   ViewportToolMode,
+  WaterConfluenceSnapInfo,
+  WaterCreationMode,
 } from '../state/studio-types';
+import {
+  createIslandWaterBody,
+  createLakeWaterBody,
+  createRiverWaterBody,
+} from '../state/water-mutations';
 import { EditorCameraController } from './camera-rig-editor';
 import { raycastGroundAndProps, StudioSpatialHelpers } from './spatial-helpers';
 import { EditorSplineSystem } from './spline-handles';
@@ -47,6 +54,10 @@ export interface StudioViewportControllerOptions {
   onMarqueeChange?: ((rect: MarqueeRect | null) => void) | undefined;
   onFlySpeedChange?: ((speedMps: number) => void) | undefined;
   onProjectionChange?: ((isOrthographic: boolean) => void) | undefined;
+  onWaterCreationModeChange?: ((mode: WaterCreationMode) => void) | undefined;
+  onWaterDraftCountChange?: ((count: number) => void) | undefined;
+  onConfluenceSnapChange?: ((snap: WaterConfluenceSnapInfo | null) => void) | undefined;
+  onTraceSpringRiver?: ((startX: number, startZ: number) => void) | undefined;
   onNotice?:
     | ((message: string, level?: 'info' | 'success' | 'warning' | 'error') => void)
     | undefined;
@@ -67,8 +78,12 @@ export class StudioViewportController {
   private tool: ViewportToolMode = 'translate';
   private space: TransformSpace = 'world';
   private selection: StudioSelection = null;
+  private waterCreationMode: WaterCreationMode = null;
+  private waterDraftPoints: Array<[number, number]> = [];
   private dragMode: 'none' | 'fly' | 'orbit' | 'pan' | 'marquee' = 'none';
   private pointerDownPos: { x: number; y: number } | null = null;
+  private rightDownPos: { x: number; y: number } | null = null;
+  private altClickInsertCandidate = false;
   private lastMouse = { x: 0, y: 0 };
   private rafId = 0;
   private lastTickMs = 0;
@@ -93,6 +108,7 @@ export class StudioViewportController {
       splines: this.splines,
       resolveSceneObject: this.resolveSceneObject,
       sampleTerrainHeight: this.sampleTerrainHeight,
+      onConfluenceSnapChange: opts.onConfluenceSnapChange,
     });
 
     this.bindEvents(true);
@@ -103,7 +119,7 @@ export class StudioViewportController {
       isEditActive: this.isInteractiveSceneEdit,
       onSync: ({ levelChanged, terrainChanged }) => {
         if (levelChanged) this.helpers.syncIntentMarkers(opts.store, this.sampleTerrainHeight);
-        if (terrainChanged) this.splines.rebuild(this.selection);
+        if (terrainChanged) this.rebuildSplineOverlay();
         if (!this.gizmo.isDragging()) this.gizmo.syncAttachment();
       },
     });
@@ -145,6 +161,15 @@ export class StudioViewportController {
     window.removeEventListener('blur', this.onBlur);
   }
 
+  private rebuildSplineOverlay(): void {
+    this.splines.rebuild(
+      this.selection,
+      this.waterCreationMode
+        ? { mode: this.waterCreationMode, points: this.waterDraftPoints }
+        : undefined,
+    );
+  }
+
   setState(params: {
     active: boolean;
     mode: 'edit' | 'play';
@@ -155,15 +180,22 @@ export class StudioViewportController {
     gridVisible: boolean;
     splinesVisible: boolean;
     selection: StudioSelection;
+    waterCreationMode?: WaterCreationMode | undefined;
   }): void {
     if (this.disposed) return;
     const wasEdit = this.isInteractiveSceneEdit();
+    const prevCreationMode = this.waterCreationMode;
     this.active = params.active;
     this.mode = params.mode;
     this.viewTab = params.viewTab;
     this.tool = params.tool;
     this.space = params.space;
     this.selection = params.selection;
+    this.waterCreationMode = params.waterCreationMode ?? null;
+    if (prevCreationMode !== this.waterCreationMode) {
+      this.waterDraftPoints = [];
+      this.opts.onWaterDraftCountChange?.(0);
+    }
 
     const editNow = this.isInteractiveSceneEdit();
     if (!this.opts.engineHost) {
@@ -181,7 +213,7 @@ export class StudioViewportController {
         this.startLoop();
       }
       this.helpers.syncIntentMarkers(this.opts.store, this.sampleTerrainHeight);
-      this.splines.rebuild(this.selection);
+      this.rebuildSplineOverlay();
     } else {
       this.stopLoop();
       this.heldKeys.clear();
@@ -189,12 +221,53 @@ export class StudioViewportController {
       this.opts.onMarqueeChange?.(null);
     }
     this.gizmo.configure({
-      editActive: editNow,
+      editActive: editNow && !this.waterCreationMode,
       tool: params.tool,
       space: params.space,
       snap: params.snap,
       selection: params.selection,
     });
+  }
+
+  finishWaterCreation(): void {
+    const mode = this.waterCreationMode;
+    const pts = [...this.waterDraftPoints];
+    if (mode === 'lake-polygon' && pts.length >= 3) {
+      const id = createLakeWaterBody(this.opts.store, pts, this.sampleTerrainHeight);
+      if (id) {
+        this.opts.onSelect({
+          kind: 'waterBody',
+          waterBodyId: id,
+          pointIndex: 0,
+          handlePart: 'center',
+        });
+        this.opts.onToolChange?.('spline');
+        this.opts.onNotice?.(`已闭合创建湖泊（${pts.length} 控制点）`, 'success');
+      }
+    } else if (mode === 'river-draw' && pts.length >= 2) {
+      const id = createRiverWaterBody(this.opts.store, pts);
+      if (id) {
+        this.opts.onSelect({
+          kind: 'waterBody',
+          waterBodyId: id,
+          pointIndex: 0,
+          handlePart: 'center',
+        });
+        this.opts.onToolChange?.('spline');
+        this.opts.onNotice?.(`已创建手绘河流（${pts.length} 节点）`, 'success');
+      }
+    }
+    this.waterDraftPoints = [];
+    this.opts.onWaterDraftCountChange?.(0);
+    this.opts.onWaterCreationModeChange?.(null);
+    this.rebuildSplineOverlay();
+  }
+
+  cancelWaterCreation(): void {
+    this.waterDraftPoints = [];
+    this.opts.onWaterDraftCountChange?.(0);
+    this.opts.onWaterCreationModeChange?.(null);
+    this.rebuildSplineOverlay();
   }
 
   private updateNdc(clientX: number, clientY: number): DOMRect | null {
@@ -207,7 +280,9 @@ export class StudioViewportController {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (!this.isInteractiveSceneEdit()) return;
     this.lastMouse = { x: e.clientX, y: e.clientY };
+    this.altClickInsertCandidate = false;
     if (e.button === 2) {
+      this.rightDownPos = { x: e.clientX, y: e.clientY };
       this.dragMode = 'fly';
       return;
     }
@@ -218,6 +293,10 @@ export class StudioViewportController {
     }
     if (e.button === 0 && e.altKey) {
       e.preventDefault();
+      if (this.tool === 'spline' && this.selection?.kind === 'waterBody') {
+        this.altClickInsertCandidate = true;
+        this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      }
       this.dragMode = 'orbit';
       return;
     }
@@ -259,8 +338,58 @@ export class StudioViewportController {
   private readonly onPointerUp = (e: PointerEvent): void => {
     const prevMode = this.dragMode;
     const downPos = this.pointerDownPos;
+    const rightDown = this.rightDownPos;
+    const altInsert = this.altClickInsertCandidate;
     this.pointerDownPos = null;
-    if (prevMode === 'fly' || prevMode === 'orbit' || prevMode === 'pan') {
+    this.rightDownPos = null;
+    this.altClickInsertCandidate = false;
+
+    if (prevMode === 'fly') {
+      this.dragMode = 'none';
+      if (
+        e.button === 2 &&
+        rightDown &&
+        this.waterCreationMode &&
+        Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) <= 5
+      ) {
+        if (
+          (this.waterCreationMode === 'lake-polygon' && this.waterDraftPoints.length >= 3) ||
+          (this.waterCreationMode === 'river-draw' && this.waterDraftPoints.length >= 2)
+        ) {
+          this.finishWaterCreation();
+        } else {
+          this.cancelWaterCreation();
+        }
+      }
+      return;
+    }
+    if (prevMode === 'orbit') {
+      this.dragMode = 'none';
+      if (
+        altInsert &&
+        downPos &&
+        Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) <= 5 &&
+        this.updateNdc(e.clientX, e.clientY)
+      ) {
+        performViewportSingleClick({
+          e,
+          raycaster: this.raycaster,
+          ndc: this.ndc,
+          camera: this.opts.camera,
+          store: this.opts.store,
+          tool: this.tool,
+          selection: this.selection,
+          helpers: this.helpers,
+          splines: this.splines,
+          gameplaySession: this.opts.gameplaySession,
+          sampleTerrainHeight: this.sampleTerrainHeight,
+          onSelect: this.opts.onSelect,
+          onNotice: this.opts.onNotice,
+        });
+      }
+      return;
+    }
+    if (prevMode === 'pan') {
       this.dragMode = 'none';
       return;
     }
@@ -284,6 +413,41 @@ export class StudioViewportController {
     if (this.gizmo.isDragging() || this.gizmo.hasActiveAxis()) return;
     if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) <= 5) {
       if (!this.updateNdc(e.clientX, e.clientY)) return;
+      if (this.waterCreationMode) {
+        const hit = raycastGroundAndProps({
+          raycaster: this.raycaster,
+          camera: this.opts.camera,
+          ndc: this.ndc,
+          gameplaySession: this.opts.gameplaySession,
+          sampleTerrainHeight: this.sampleTerrainHeight,
+        });
+        if (!hit) return;
+        if (this.waterCreationMode === 'spring-valley') {
+          this.opts.onTraceSpringRiver?.(hit[0], hit[2]);
+          this.cancelWaterCreation();
+          return;
+        }
+        if (this.waterCreationMode === 'island-place') {
+          const id = createIslandWaterBody(this.opts.store, [hit[0], hit[2]]);
+          if (id) {
+            this.opts.onSelect({
+              kind: 'waterBody',
+              waterBodyId: id,
+              pointIndex: 0,
+              handlePart: 'center',
+            });
+            this.opts.onToolChange?.('spline');
+            this.opts.onNotice?.('已在点击位置创建水中沙洲岛', 'success');
+          }
+          this.cancelWaterCreation();
+          return;
+        }
+        this.waterDraftPoints.push([hit[0], hit[2]]);
+        this.opts.onWaterDraftCountChange?.(this.waterDraftPoints.length);
+        this.rebuildSplineOverlay();
+        return;
+      }
+
       performViewportSingleClick({
         e,
         raycaster: this.raycaster,
@@ -315,6 +479,18 @@ export class StudioViewportController {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.isInteractiveSceneEdit()) return;
     this.heldKeys.add(e.code);
+    if (this.waterCreationMode && !isEditableElementFocused()) {
+      if (e.code === 'Enter') {
+        e.preventDefault();
+        this.finishWaterCreation();
+        return;
+      }
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.cancelWaterCreation();
+        return;
+      }
+    }
     if (
       this.dragMode === 'fly' ||
       e.ctrlKey ||
@@ -402,6 +578,7 @@ export class StudioViewportController {
       this.lastTickMs = nowMs;
       this.cameraCtrl.tick(nowMs, dt, this.dragMode === 'fly', this.heldKeys);
       this.helpers.updateAdaptiveGrid(this.opts.camera, this.sampleTerrainHeight);
+      this.splines.tick(nowMs * 0.001);
       this.rafId = window.requestAnimationFrame(step);
     };
     this.rafId = window.requestAnimationFrame(step);

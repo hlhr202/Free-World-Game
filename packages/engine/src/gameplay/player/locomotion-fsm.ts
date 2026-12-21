@@ -1,7 +1,50 @@
-import type { LocomotionConfig, PlayerCombatConfig } from '@free-world/shared';
+import type {
+  DeepWaterRule,
+  LocomotionConfig,
+  LocomotionWaterConfig,
+  PlayerCombatConfig,
+} from '@free-world/shared';
 import type { LocomotionState, UpperActionState } from '../../core/world';
 
-export type { LocomotionState, UpperActionState };
+export type { DeepWaterRule, LocomotionState, LocomotionWaterConfig, UpperActionState };
+
+export type PlayerWaterMode = 'Dry' | 'Splash' | 'Wade' | 'SwimTread' | 'SwimMove' | 'ShoreReturn';
+export type ShoreReturnReason = 'Exhausted' | 'FordOnly';
+
+export interface SafeShoreAnchor {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export const WATER_SPLASH_MIN_DEPTH_M = 0.02;
+export const WATER_WADE_MIN_DEPTH_M = 0.35;
+export const WATER_SWIM_EXIT_DEPTH_M = 1.22;
+export const WATER_SWIM_ENTRY_DEPTH_M = 1.38;
+export const WATER_SAFE_SHORE_MAX_DEPTH_M = 0.65;
+export const WATER_SAFE_SHORE_MAX_SLOPE_DEG = 38.0;
+export const WATER_SAFE_SHORE_MAX_SLOPE_RAD = (WATER_SAFE_SHORE_MAX_SLOPE_DEG * Math.PI) / 180;
+export const WATER_SPLASH_SPEED_SCALE = 0.96;
+export const WATER_CHEST_BAND_SPEED_SCALE = 0.45;
+export const WATER_WADE_JUMP_SPEED_SCALE = 0.75;
+export const WATER_WADE_DODGE_STAMINA_SCALE = 1.3;
+export const SWIM_EQUILIBRIUM_IMMERSION_M = 1.32;
+export const SWIM_BUOYANCY_DAMPING_PER_SEC = 7.2;
+export const SHORE_RETURN_EXHAUSTION_DURATION_SEC = 0.65;
+export const SHORE_RETURN_FORD_PLUNGE_DURATION_SEC = 0.45;
+export const SHORE_RETURN_STAMINA_RESTORE_RATIO = 0.4;
+
+export const DEFAULT_LOCOMOTION_WATER_CONFIG: LocomotionWaterConfig = {
+  deepWaterRule: 'StaminaSwim',
+  wadeMinSpeedScale: 0.58,
+  currentDriftScale: 1.0,
+  swimSpeedMps: 3.8,
+  swimSprintMultiplier: 1.526,
+  swimStaminaDrainPerSec: 8.0,
+  swimSprintStaminaDrainPerSec: 22.0,
+  exhaustionHpPenaltyRatio: 0.15,
+};
 
 export const DEFAULT_LOCOMOTION_CONFIG: LocomotionConfig = {
   speed: 6.0,
@@ -12,6 +55,7 @@ export const DEFAULT_LOCOMOTION_CONFIG: LocomotionConfig = {
   gravity: -20.0,
   jumpSpeed: 8.5,
   jumpCutMultiplier: 0.45,
+  water: DEFAULT_LOCOMOTION_WATER_CONFIG,
 };
 
 export const DEFAULT_PLAYER_COMBAT_CORE: PlayerCombatConfig['core'] = {
@@ -72,6 +116,24 @@ export interface PlayerFsmState {
   stamina: number;
   maxStamina: number;
   staminaRegenDelay: number;
+  waterMode: PlayerWaterMode;
+  submergedDepthM: number;
+  waterFlowSpeedMps: number;
+  wadingSpeedScale: number;
+  swimSprinting: boolean;
+  shoreReturnTimer: number;
+  shoreReturnReason: ShoreReturnReason | null;
+  weaponSheathedForSwim: boolean;
+}
+
+export interface PlayerWaterFrameContext {
+  hasWater: boolean;
+  surfaceY: number;
+  bedY: number;
+  submergedDepthM: number;
+  flowVx: number;
+  flowVz: number;
+  sprintHeld: boolean;
 }
 
 export interface LocomotionFrameInput {
@@ -84,6 +146,7 @@ export interface LocomotionFrameInput {
   impulseX?: number | undefined;
   impulseZ?: number | undefined;
   forcedFacingYaw?: number | null | undefined;
+  water?: PlayerWaterFrameContext | undefined;
 }
 
 export interface LocomotionTickOutput {
@@ -95,6 +158,14 @@ export interface LocomotionTickOutput {
   dodgeClip: DodgeClipName;
   jumpStarted: boolean;
   landed: boolean;
+  waterMode: PlayerWaterMode;
+  wadingSpeedScale: number;
+  aimBlockedByWater: boolean;
+  weaponSheathed: boolean;
+  enteredDeepWater: boolean;
+  shoreReturnStarted: boolean;
+  shoreReturnCompleted: boolean;
+  shoreReturnReason: ShoreReturnReason | null;
 }
 
 export function createInitialPlayerFsmState(
@@ -131,6 +202,14 @@ export function createInitialPlayerFsmState(
     stamina: combatCore.staminaMax,
     maxStamina: combatCore.staminaMax,
     staminaRegenDelay: 0,
+    waterMode: 'Dry',
+    submergedDepthM: 0,
+    waterFlowSpeedMps: 0,
+    wadingSpeedScale: 1,
+    swimSprinting: false,
+    shoreReturnTimer: 0,
+    shoreReturnReason: null,
+    weaponSheathedForSwim: false,
   };
 }
 
@@ -139,6 +218,51 @@ export function resetPlayerFsm(
   combatCore: PlayerCombatConfig['core'] = DEFAULT_PLAYER_COMBAT_CORE,
 ): void {
   Object.assign(state, createInitialPlayerFsmState(combatCore));
+}
+
+export function computeWadeRatio(submergedDepthM: number): number {
+  if (submergedDepthM <= WATER_WADE_MIN_DEPTH_M) return 0;
+  return Math.min(
+    1,
+    (submergedDepthM - WATER_WADE_MIN_DEPTH_M) / (WATER_SWIM_EXIT_DEPTH_M - WATER_WADE_MIN_DEPTH_M),
+  );
+}
+
+export function computeWadeSpeedScale(submergedDepthM: number, wadeMinSpeedScale: number): number {
+  if (submergedDepthM < WATER_SPLASH_MIN_DEPTH_M) return 1.0;
+  if (submergedDepthM < WATER_WADE_MIN_DEPTH_M) return WATER_SPLASH_SPEED_SCALE;
+  if (submergedDepthM <= WATER_SWIM_EXIT_DEPTH_M) {
+    const wadeRatio = computeWadeRatio(submergedDepthM);
+    const minScale = Math.max(0.2, Math.min(WATER_SPLASH_SPEED_SCALE, wadeMinSpeedScale));
+    return WATER_SPLASH_SPEED_SCALE - (WATER_SPLASH_SPEED_SCALE - minScale) * wadeRatio * wadeRatio;
+  }
+  return WATER_CHEST_BAND_SPEED_SCALE;
+}
+
+export function computeArchimedesBuoyancyAccelY(
+  submergedDepthM: number,
+  vy: number,
+  gravity: number,
+): number {
+  const volumeRatio = Math.max(0, Math.min(1.45, submergedDepthM / SWIM_EQUILIBRIUM_IMMERSION_M));
+  return gravity * (1 - volumeRatio) - SWIM_BUOYANCY_DAMPING_PER_SEC * vy;
+}
+
+export function applyShoreReturnRescue(
+  state: PlayerFsmState,
+  exhaustionHpPenaltyRatio: number,
+): { hpDeducted: number; staminaRestored: number } {
+  const clampedRatio = Math.max(0, Math.min(0.95, exhaustionHpPenaltyRatio));
+  const targetHp = Math.max(1, state.hp - state.maxHp * clampedRatio);
+  const hpDeducted = Math.max(0, state.hp - targetHp);
+  state.hp = targetHp;
+  const restoredTarget = Math.max(
+    state.stamina,
+    state.maxStamina * SHORE_RETURN_STAMINA_RESTORE_RATIO,
+  );
+  const staminaRestored = Math.max(0, restoredTarget - state.stamina);
+  state.stamina = Math.min(state.maxStamina, restoredTarget);
+  return { hpDeducted, staminaRestored };
 }
 
 export function computeCameraRelativeMoveDir(
@@ -202,12 +326,15 @@ export function consumeDodgeFrame(
 export function tryStartJump(
   state: PlayerFsmState,
   loco: LocomotionConfig = DEFAULT_LOCOMOTION_CONFIG,
+  jumpSpeedScale = 1.0,
 ): boolean {
   if (
     state.locomotion === 'Dead' ||
     state.locomotion === 'HitStagger' ||
     state.locomotion === 'Dodging' ||
     state.locomotion === 'Dashing' ||
+    state.locomotion === 'Swimming' ||
+    state.waterMode === 'ShoreReturn' ||
     state.upperAction === 'Charging' ||
     state.upperAction === 'Casting' ||
     !state.grounded
@@ -215,7 +342,7 @@ export function tryStartJump(
     return false;
   }
   state.grounded = false;
-  state.vy = loco.jumpSpeed;
+  state.vy = loco.jumpSpeed * jumpSpeedScale;
   state.locomotion = 'Airborne';
   return true;
 }
@@ -226,13 +353,17 @@ export function tryStartDodge(
   dirZ: number,
   combatCore: PlayerCombatConfig['core'] = DEFAULT_PLAYER_COMBAT_CORE,
   loco: LocomotionConfig = DEFAULT_LOCOMOTION_CONFIG,
+  staminaCostScale = 1.0,
 ): boolean {
+  const effectiveStaminaCost = combatCore.dodgeStaminaCost * staminaCostScale;
   if (
     state.locomotion === 'Dead' ||
     state.locomotion === 'HitStagger' ||
     state.locomotion === 'Dodging' ||
+    state.locomotion === 'Swimming' ||
+    state.waterMode === 'ShoreReturn' ||
     state.dodgeCooldown > 0 ||
-    state.stamina < combatCore.dodgeStaminaCost
+    state.stamina < effectiveStaminaCost
   ) {
     return false;
   }
@@ -241,7 +372,7 @@ export function tryStartDodge(
   const nx = lenSq > 1e-6 ? dirX * inv : -Math.sin(state.facingYaw);
   const nz = lenSq > 1e-6 ? dirZ * inv : -Math.cos(state.facingYaw);
 
-  state.stamina = Math.max(0, state.stamina - combatCore.dodgeStaminaCost);
+  state.stamina = Math.max(0, state.stamina - effectiveStaminaCost);
   state.staminaRegenDelay = 0.25;
   if (state.upperAction !== 'Reloading') state.upperAction = 'None';
   state.dashTimer = 0;
@@ -262,7 +393,14 @@ export function startChargeDash(
   dirZ: number,
   loco: LocomotionConfig = DEFAULT_LOCOMOTION_CONFIG,
 ): boolean {
-  if (state.locomotion === 'Dead' || state.locomotion === 'HitStagger') return false;
+  if (
+    state.locomotion === 'Dead' ||
+    state.locomotion === 'HitStagger' ||
+    state.locomotion === 'Swimming' ||
+    state.waterMode === 'ShoreReturn'
+  ) {
+    return false;
+  }
   const lenSq = dirX * dirX + dirZ * dirZ;
   const inv = lenSq > 1e-6 ? 1 / Math.sqrt(lenSq) : 1;
   state.dashDirX = lenSq > 1e-6 ? dirX * inv : -Math.sin(state.facingYaw);
@@ -295,6 +433,8 @@ export function applyHitToPlayer(
     state.knockbackTimer = 0;
     state.vx = 0;
     state.vz = 0;
+    state.shoreReturnTimer = 0;
+    state.shoreReturnReason = null;
     return { applied: true, lethal: true };
   }
   const lenSq = knockbackDirX * knockbackDirX + knockbackDirZ * knockbackDirZ;
@@ -315,6 +455,9 @@ export function notifyGroundContact(state: PlayerFsmState, grounded: boolean): b
   const effectiveGrounded = grounded && state.vy <= 0;
   const wasGrounded = state.grounded;
   state.grounded = effectiveGrounded;
+  if (state.locomotion === 'Swimming' || state.waterMode === 'ShoreReturn') {
+    return false;
+  }
   if (effectiveGrounded && state.vy < 0) state.vy = 0;
   const landed = !wasGrounded && effectiveGrounded;
   if (effectiveGrounded && state.locomotion === 'Airborne') {
@@ -333,6 +476,8 @@ export function tickPlayerFsm(
   combatCore: PlayerCombatConfig['core'] = DEFAULT_PLAYER_COMBAT_CORE,
 ): LocomotionTickOutput {
   const clampedDt = Math.max(0, dt);
+  const waterCfg = loco.water;
+
   state.dodgeCooldown = Math.max(0, state.dodgeCooldown - clampedDt);
   if (state.dodgeCooldown <= TIMER_EPS) state.dodgeCooldown = 0;
   state.iframeTimer = Math.max(0, state.iframeTimer - clampedDt);
@@ -342,10 +487,21 @@ export function tickPlayerFsm(
   state.staminaRegenDelay = Math.max(0, state.staminaRegenDelay - clampedDt);
   if (state.staminaRegenDelay <= TIMER_EPS) state.staminaRegenDelay = 0;
 
+  const water = input.water;
+  const submergedDepthM = water && water.hasWater ? Math.max(0, water.submergedDepthM) : 0;
+  const flowVx = water && water.hasWater ? water.flowVx : 0;
+  const flowVz = water && water.hasWater ? water.flowVz : 0;
+  state.submergedDepthM = submergedDepthM;
+  state.waterFlowSpeedMps = Math.hypot(flowVx, flowVz);
+
   if (state.locomotion === 'Dead') {
     state.vx = 0;
     state.vz = 0;
     state.vy = stepVerticalVelocity(state.vy, loco.gravity, clampedDt);
+    state.waterMode = submergedDepthM >= WATER_SPLASH_MIN_DEPTH_M ? 'Splash' : 'Dry';
+    state.wadingSpeedScale = 1;
+    state.swimSprinting = false;
+    state.weaponSheathedForSwim = false;
     return {
       desiredDeltaX: 0,
       desiredDeltaY: state.vy * clampedDt,
@@ -355,8 +511,262 @@ export function tickPlayerFsm(
       dodgeClip: state.dodgeClip,
       jumpStarted: false,
       landed: false,
+      waterMode: state.waterMode,
+      wadingSpeedScale: 1,
+      aimBlockedByWater: true,
+      weaponSheathed: false,
+      enteredDeepWater: false,
+      shoreReturnStarted: false,
+      shoreReturnCompleted: false,
+      shoreReturnReason: null,
     };
   }
+
+  if (state.waterMode === 'ShoreReturn') {
+    const activeReason = state.shoreReturnReason ?? 'Exhausted';
+    state.shoreReturnTimer = Math.max(0, state.shoreReturnTimer - clampedDt);
+    state.vx = 0;
+    state.vz = 0;
+    state.swimSprinting = false;
+    state.upperAction = 'None';
+    if (submergedDepthM > WATER_WADE_MIN_DEPTH_M) {
+      state.vy +=
+        computeArchimedesBuoyancyAccelY(submergedDepthM, state.vy, loco.gravity) * clampedDt;
+    } else {
+      state.vy = stepVerticalVelocity(state.vy, loco.gravity, clampedDt);
+    }
+
+    if (state.shoreReturnTimer <= TIMER_EPS) {
+      applyShoreReturnRescue(state, waterCfg.exhaustionHpPenaltyRatio);
+      state.shoreReturnTimer = 0;
+      state.shoreReturnReason = null;
+      state.waterMode = 'Dry';
+      state.locomotion = 'Idle';
+      state.grounded = true;
+      state.vx = 0;
+      state.vy = 0;
+      state.vz = 0;
+      state.wadingSpeedScale = 1;
+      state.weaponSheathedForSwim = false;
+      return {
+        desiredDeltaX: 0,
+        desiredDeltaY: 0,
+        desiredDeltaZ: 0,
+        targetYaw: state.facingYaw,
+        dodgeStarted: false,
+        dodgeClip: state.dodgeClip,
+        jumpStarted: false,
+        landed: false,
+        waterMode: 'Dry',
+        wadingSpeedScale: 1,
+        aimBlockedByWater: false,
+        weaponSheathed: false,
+        enteredDeepWater: false,
+        shoreReturnStarted: false,
+        shoreReturnCompleted: true,
+        shoreReturnReason: activeReason,
+      };
+    }
+
+    return {
+      desiredDeltaX: 0,
+      desiredDeltaY: state.vy * clampedDt,
+      desiredDeltaZ: 0,
+      targetYaw: state.facingYaw,
+      dodgeStarted: false,
+      dodgeClip: state.dodgeClip,
+      jumpStarted: false,
+      landed: false,
+      waterMode: 'ShoreReturn',
+      wadingSpeedScale: WATER_CHEST_BAND_SPEED_SCALE,
+      aimBlockedByWater: true,
+      weaponSheathed: state.weaponSheathedForSwim,
+      enteredDeepWater: false,
+      shoreReturnStarted: false,
+      shoreReturnCompleted: false,
+      shoreReturnReason: activeReason,
+    };
+  }
+
+  let enteredDeepWater = false;
+  if (state.locomotion === 'Swimming') {
+    if (waterCfg.deepWaterRule === 'FordOnlyReturn' && submergedDepthM > WATER_SWIM_ENTRY_DEPTH_M) {
+      state.waterMode = 'ShoreReturn';
+      state.shoreReturnTimer = SHORE_RETURN_FORD_PLUNGE_DURATION_SEC;
+      state.shoreReturnReason = 'FordOnly';
+      state.swimSprinting = false;
+      state.upperAction = 'None';
+      state.vx = 0;
+      state.vz = 0;
+      state.vy = Math.min(0, state.vy);
+      return {
+        desiredDeltaX: 0,
+        desiredDeltaY: state.vy * clampedDt,
+        desiredDeltaZ: 0,
+        targetYaw: state.facingYaw,
+        dodgeStarted: false,
+        dodgeClip: state.dodgeClip,
+        jumpStarted: false,
+        landed: false,
+        waterMode: 'ShoreReturn',
+        wadingSpeedScale: WATER_CHEST_BAND_SPEED_SCALE,
+        aimBlockedByWater: true,
+        weaponSheathed: state.weaponSheathedForSwim,
+        enteredDeepWater: false,
+        shoreReturnStarted: true,
+        shoreReturnCompleted: false,
+        shoreReturnReason: 'FordOnly',
+      };
+    }
+    if (submergedDepthM <= WATER_SWIM_EXIT_DEPTH_M) {
+      state.locomotion = state.grounded ? 'Idle' : 'Airborne';
+      state.weaponSheathedForSwim = false;
+      state.swimSprinting = false;
+    }
+  } else if (submergedDepthM > WATER_SWIM_ENTRY_DEPTH_M) {
+    enteredDeepWater = true;
+    state.dodgeTimer = 0;
+    state.dashTimer = 0;
+    state.upperAction = 'None';
+    if (waterCfg.deepWaterRule === 'FordOnlyReturn') {
+      state.waterMode = 'ShoreReturn';
+      state.shoreReturnTimer = SHORE_RETURN_FORD_PLUNGE_DURATION_SEC;
+      state.shoreReturnReason = 'FordOnly';
+      state.swimSprinting = false;
+      state.weaponSheathedForSwim = false;
+      state.vx = 0;
+      state.vz = 0;
+      state.vy = Math.max(-2.5, state.vy * 0.25);
+      return {
+        desiredDeltaX: 0,
+        desiredDeltaY: state.vy * clampedDt,
+        desiredDeltaZ: 0,
+        targetYaw: state.facingYaw,
+        dodgeStarted: false,
+        dodgeClip: state.dodgeClip,
+        jumpStarted: false,
+        landed: false,
+        waterMode: 'ShoreReturn',
+        wadingSpeedScale: WATER_CHEST_BAND_SPEED_SCALE,
+        aimBlockedByWater: true,
+        weaponSheathed: false,
+        enteredDeepWater: true,
+        shoreReturnStarted: true,
+        shoreReturnCompleted: false,
+        shoreReturnReason: 'FordOnly',
+      };
+    }
+    state.locomotion = 'Swimming';
+    state.grounded = false;
+    state.weaponSheathedForSwim = true;
+    state.vy *= 0.35;
+  }
+
+  const moveDir = computeCameraRelativeMoveDir(input.moveForward, input.moveRight, input.cameraYaw);
+
+  if (state.locomotion === 'Swimming') {
+    const inputMag = Math.min(1, Math.hypot(input.moveForward, input.moveRight));
+    const hasMoveInput = inputMag > 1e-3 && moveDir.x * moveDir.x + moveDir.z * moveDir.z > 1e-6;
+    const buoyancyAccelY = computeArchimedesBuoyancyAccelY(submergedDepthM, state.vy, loco.gravity);
+    state.vy += buoyancyAccelY * clampedDt;
+    state.wadingSpeedScale = 1.0;
+
+    const driftDeltaX = flowVx * waterCfg.currentDriftScale * clampedDt;
+    const driftDeltaZ = flowVz * waterCfg.currentDriftScale * clampedDt;
+
+    if (hasMoveInput) {
+      const sprinting = Boolean(water?.sprintHeld);
+      const swimSpeed = sprinting
+        ? waterCfg.swimSpeedMps * waterCfg.swimSprintMultiplier
+        : waterCfg.swimSpeedMps;
+      const drainPerSec = sprinting
+        ? waterCfg.swimSprintStaminaDrainPerSec
+        : waterCfg.swimStaminaDrainPerSec;
+      state.swimSprinting = sprinting;
+      state.waterMode = 'SwimMove';
+      state.vx = moveDir.x * swimSpeed * inputMag;
+      state.vz = moveDir.z * swimSpeed * inputMag;
+      state.stamina = Math.max(0, state.stamina - drainPerSec * clampedDt);
+      state.staminaRegenDelay = 0.35;
+
+      if (state.stamina <= TIMER_EPS) {
+        state.stamina = 0;
+        state.waterMode = 'ShoreReturn';
+        state.shoreReturnTimer = SHORE_RETURN_EXHAUSTION_DURATION_SEC;
+        state.shoreReturnReason = 'Exhausted';
+        state.swimSprinting = false;
+        state.vx = 0;
+        state.vz = 0;
+        return {
+          desiredDeltaX: driftDeltaX,
+          desiredDeltaY: state.vy * clampedDt,
+          desiredDeltaZ: driftDeltaZ,
+          targetYaw: state.facingYaw,
+          dodgeStarted: false,
+          dodgeClip: state.dodgeClip,
+          jumpStarted: false,
+          landed: false,
+          waterMode: 'ShoreReturn',
+          wadingSpeedScale: WATER_CHEST_BAND_SPEED_SCALE,
+          aimBlockedByWater: true,
+          weaponSheathed: true,
+          enteredDeepWater,
+          shoreReturnStarted: true,
+          shoreReturnCompleted: false,
+          shoreReturnReason: 'Exhausted',
+        };
+      }
+    } else {
+      state.swimSprinting = false;
+      state.waterMode = 'SwimTread';
+      state.vx = 0;
+      state.vz = 0;
+    }
+
+    const targetYaw =
+      input.forcedFacingYaw !== undefined && input.forcedFacingYaw !== null
+        ? input.forcedFacingYaw
+        : hasMoveInput
+          ? (computeYawFromDirection(moveDir.x, moveDir.z) ?? state.facingYaw)
+          : state.facingYaw;
+
+    return {
+      desiredDeltaX: state.vx * clampedDt + driftDeltaX,
+      desiredDeltaY: state.vy * clampedDt,
+      desiredDeltaZ: state.vz * clampedDt + driftDeltaZ,
+      targetYaw,
+      dodgeStarted: false,
+      dodgeClip: state.dodgeClip,
+      jumpStarted: false,
+      landed: false,
+      waterMode: state.waterMode,
+      wadingSpeedScale: 1.0,
+      aimBlockedByWater: true,
+      weaponSheathed: true,
+      enteredDeepWater,
+      shoreReturnStarted: false,
+      shoreReturnCompleted: false,
+      shoreReturnReason: null,
+    };
+  }
+
+  const wadingSpeedScale = computeWadeSpeedScale(submergedDepthM, waterCfg.wadeMinSpeedScale);
+  const wadeRatio = computeWadeRatio(submergedDepthM);
+  const inSplashBand =
+    submergedDepthM >= WATER_SPLASH_MIN_DEPTH_M && submergedDepthM < WATER_WADE_MIN_DEPTH_M;
+  const inWadeBand =
+    submergedDepthM >= WATER_WADE_MIN_DEPTH_M && submergedDepthM <= WATER_SWIM_EXIT_DEPTH_M;
+  const inChestBand = submergedDepthM > WATER_SWIM_EXIT_DEPTH_M;
+
+  state.waterMode = inSplashBand ? 'Splash' : inWadeBand || inChestBand ? 'Wade' : 'Dry';
+  state.wadingSpeedScale = wadingSpeedScale;
+  state.swimSprinting = false;
+  state.weaponSheathedForSwim = false;
+
+  const jumpSpeedScale = inWadeBand || inChestBand ? WATER_WADE_JUMP_SPEED_SCALE : 1.0;
+  const dodgeStaminaScale = inWadeBand ? WATER_WADE_DODGE_STAMINA_SCALE : 1.0;
+  const dodgeBlockedByWater = inChestBand;
+  const aimBlockedByWater = inChestBand;
 
   const staminaLocked =
     state.locomotion === 'Dodging' ||
@@ -370,11 +780,12 @@ export function tickPlayerFsm(
     );
   }
 
-  const moveDir = computeCameraRelativeMoveDir(input.moveForward, input.moveRight, input.cameraYaw);
-  const dodgeStarted = input.dodgePressed
-    ? tryStartDodge(state, moveDir.x, moveDir.z, combatCore, loco)
-    : false;
-  const jumpStarted = input.jumpPressed && !dodgeStarted ? tryStartJump(state, loco) : false;
+  const dodgeStarted =
+    input.dodgePressed && !dodgeBlockedByWater
+      ? tryStartDodge(state, moveDir.x, moveDir.z, combatCore, loco, dodgeStaminaScale)
+      : false;
+  const jumpStarted =
+    input.jumpPressed && !dodgeStarted ? tryStartJump(state, loco, jumpSpeedScale) : false;
 
   if (!state.grounded && input.jumpReleased) {
     state.vy = applyJumpCut(state.vy, true, loco.jumpCutMultiplier);
@@ -431,7 +842,8 @@ export function tickPlayerFsm(
     state.vz = 0;
   } else {
     const inputMag = Math.min(1, Math.hypot(input.moveForward, input.moveRight));
-    const moveSpeed = (state.upperAction === 'Aiming' ? loco.speed * 0.72 : loco.speed) * inputMag;
+    const baseSpeed = state.upperAction === 'Aiming' ? loco.speed * 0.72 : loco.speed;
+    const moveSpeed = baseSpeed * wadingSpeedScale * inputMag;
     state.vx = moveDir.x * moveSpeed;
     state.vz = moveDir.z * moveSpeed;
     if (state.grounded) {
@@ -451,14 +863,25 @@ export function tickPlayerFsm(
     targetYaw = computeYawFromDirection(state.dashDirX, state.dashDirZ) ?? targetYaw;
   }
 
+  const riverDriftDeltaX = flowVx * waterCfg.currentDriftScale * wadeRatio * clampedDt;
+  const riverDriftDeltaZ = flowVz * waterCfg.currentDriftScale * wadeRatio * clampedDt;
+
   return {
-    desiredDeltaX: state.vx * clampedDt + (input.impulseX ?? 0),
+    desiredDeltaX: state.vx * clampedDt + (input.impulseX ?? 0) + riverDriftDeltaX,
     desiredDeltaY: state.vy * clampedDt,
-    desiredDeltaZ: state.vz * clampedDt + (input.impulseZ ?? 0),
+    desiredDeltaZ: state.vz * clampedDt + (input.impulseZ ?? 0) + riverDriftDeltaZ,
     targetYaw,
     dodgeStarted,
     dodgeClip: state.dodgeClip,
     jumpStarted,
     landed: false,
+    waterMode: state.waterMode,
+    wadingSpeedScale,
+    aimBlockedByWater,
+    weaponSheathed: false,
+    enteredDeepWater,
+    shoreReturnStarted: false,
+    shoreReturnCompleted: false,
+    shoreReturnReason: null,
   };
 }

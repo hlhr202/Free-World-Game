@@ -6,20 +6,23 @@ import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
 import type SSGINode from 'three/addons/tsl/display/SSGINode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import type SSRNode from 'three/addons/tsl/display/SSRNode.js';
-import { traa } from 'three/addons/tsl/display/TRAANode.js';
-import type TRAANode from 'three/addons/tsl/display/TRAANode.js';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
 import {
   Fn,
+  abs,
   clamp,
   convertToTexture,
   dot,
+  exp,
   float,
+  floor,
   isBackgroundDepth,
   max,
   min,
   mix,
+  perspectiveDepthToViewZ,
   pow,
+  reference,
   renderOutput,
   saturation,
   screenSize,
@@ -43,6 +46,7 @@ import {
 import type { CelestialLightingState } from './atmosphere/time-of-day';
 import type { ResolvedQualityPolicy } from './quality';
 import { computeExposureFromEv100, type PipelineMrtNodes } from './render-pipeline';
+import { stabilizedTraa, type StabilizedTraaNode } from './stabilized-traa-node';
 
 const REC709_LUMA_R = 0.2126;
 const REC709_LUMA_G = 0.7152;
@@ -51,15 +55,34 @@ const KARIS_GI_LUMA_DAMPING = 0.85;
 const KARIS_SSR_LUMA_DAMPING = 0.45;
 const MAX_VALID_SSGI_RADIANCE = 16.0;
 const MAX_VALID_SSR_RADIANCE = 32.0;
-const SSGI_HALF_RES_DIAGONAL_STEP_PX = 2.0;
 const SSGI_WORLD_RADIUS_METERS = 6.0;
-const SSGI_CENTER_OUTLIER_GAIN = 1.25;
-const SSGI_CENTER_OUTLIER_BIAS = 0.004;
+const HALF_RES_BILATERAL_DEPTH_SHARPNESS = 120.0;
+const HALF_RES_BILATERAL_NORMAL_POWER = 1.5;
+const HALF_RES_BILATERAL_NORMAL_FLOOR = 0.22;
+const HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS = 1.5;
+const HALF_RES_BILATERAL_MIN_LINEAR_DEPTH_M = 0.25;
+const HALF_RES_BILATERAL_MIN_WEIGHT_SUM = 0.0001;
+const HALF_RES_BILATERAL_NORMAL_EPSILON = 1e-5;
+const TRAA_DISOCCLUSION_DEPTH_THRESHOLD = 0.0025;
+const TRAA_EDGE_DEPTH_DIFFERENCE = 0.0006;
+const SSR_NON_METAL_MASK_RANGE = 0.05;
 const SSGI_MAX_ADDITIVE_EXPOSED_FLOOR = 0.025;
 const SSGI_FLOOR_EXPOSURE_DENOM_MIN = 0.5;
 const MIDDLE_GRAY_EXPOSURE_LUMA = 0.18;
 const FILMIC_SHADOW_CONTRAST_FLOOR = 0.68;
 const FILMIC_HIGHLIGHT_CONTRAST_CEIL = 1.48;
+
+const HALF_RES_3X3_OFFSETS = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [-1, 0],
+  [0, 0],
+  [1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+] as const;
 
 function isFiniteNonNegativeRgb(rgbSample: Node<'vec3'>, maxChannelRadiance: number): Node<'bool'> {
   return rgbSample
@@ -89,108 +112,217 @@ export interface PostAaBloomAttachmentContext {
   readonly renderPipeline: Pick<RenderPipeline, 'outputColorTransform'>;
 }
 
+function safeNormalizeViewNormal(normalSample: Node<'vec3'>): Node<'vec3'> {
+  return normalSample.div(max(normalSample.length(), float(HALF_RES_BILATERAL_NORMAL_EPSILON)));
+}
+
+function computeHalfResBilateralTapWeight(params: {
+  readonly sampleUv: Node<'vec2'>;
+  readonly spatialWeight: Node<'float'>;
+  readonly centerLinearDepthMeters: Node<'float'>;
+  readonly centerNormal: Node<'vec3'>;
+  readonly depthTexture: TextureNode;
+  readonly normalTexture: TextureNode;
+  readonly cameraNearNode: Node<'float'>;
+  readonly cameraFarNode: Node<'float'>;
+}): { readonly isForeground: Node<'bool'>; readonly weight: Node<'float'> } {
+  const {
+    sampleUv,
+    spatialWeight,
+    centerLinearDepthMeters,
+    centerNormal,
+    depthTexture,
+    normalTexture,
+    cameraNearNode,
+    cameraFarNode,
+  } = params;
+  const halfFullPixelUv = vec2(0.5).div(screenSize);
+  const depthTopLeft = depthTexture.sample(
+    clamp(sampleUv.sub(halfFullPixelUv), vec2(0.001), vec2(0.999)),
+  ).r;
+  const depthBottomRight = depthTexture.sample(
+    clamp(sampleUv.add(halfFullPixelUv), vec2(0.001), vec2(0.999)),
+  ).r;
+  const representativeRawDepth = min(depthTopLeft, depthBottomRight);
+  const isForeground = isBackgroundDepth(representativeRawDepth).not();
+  const sampleLinearDepthMeters = abs(
+    perspectiveDepthToViewZ(representativeRawDepth, cameraNearNode, cameraFarNode),
+  );
+  const relativeDepthDiff = abs(sampleLinearDepthMeters.sub(centerLinearDepthMeters)).div(
+    max(centerLinearDepthMeters, float(HALF_RES_BILATERAL_MIN_LINEAR_DEPTH_M)),
+  );
+  const depthWeight = exp(
+    relativeDepthDiff.mul(relativeDepthDiff).mul(float(-HALF_RES_BILATERAL_DEPTH_SHARPNESS)),
+  );
+  const sampleNormal = safeNormalizeViewNormal(normalTexture.sample(sampleUv).xyz);
+  const normalAlignment = clamp(dot(centerNormal, sampleNormal), 0.0, 1.0);
+  const normalWeight = pow(normalAlignment, HALF_RES_BILATERAL_NORMAL_POWER)
+    .mul(1.0 - HALF_RES_BILATERAL_NORMAL_FLOOR)
+    .add(HALF_RES_BILATERAL_NORMAL_FLOOR);
+  const weight = select(isForeground, spatialWeight.mul(depthWeight).mul(normalWeight), float(0.0));
+  return { isForeground, weight };
+}
+
 function denoiseHalfResSsgi(
   rawGiTexture: TextureNode<'vec3'>,
   rawAoTexture: TextureNode<'float'>,
   normalTexture: TextureNode,
   depthTexture: TextureNode,
+  camera: PerspectiveCamera,
+  resolutionScale: number,
 ): Node<'vec4'> {
   const lumaWeights = vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B);
   const karisClampGi = (giSample: Node<'vec3'>): Node<'vec3'> =>
     giSample.div(float(1.0).add(dot(giSample, lumaWeights).mul(KARIS_GI_LUMA_DAMPING)));
+  const cameraNearNode = reference('near', 'float', camera);
+  const cameraFarNode = reference('far', 'float', camera);
 
   return Fn(() => {
     const centerUv = screenUV;
-    const stepUv = vec2(SSGI_HALF_RES_DIAGONAL_STEP_PX).div(screenSize);
-    const centerNormal = normalTexture.sample(centerUv).xyz;
-    const symmetricDiagonalOffsets = [
-      stepUv,
-      vec2(stepUv.x.negate(), stepUv.y),
-      vec2(stepUv.x, stepUv.y.negate()),
-      stepUv.negate(),
-    ] as const;
+    const centerRawDepth = depthTexture.sample(centerUv).r;
+    const centerLinearDepthMeters = abs(
+      perspectiveDepthToViewZ(centerRawDepth, cameraNearNode, cameraFarNode),
+    );
+    const centerNormal = safeNormalizeViewNormal(normalTexture.sample(centerUv).xyz);
+    const halfResSize = max(vec2(1.0), floor(screenSize.mul(resolutionScale).add(0.5)));
+    const halfCoord = centerUv.mul(halfResSize).sub(0.5);
+    const nearestTexel = floor(halfCoord.add(0.5));
 
-    let neighborGiSum: Node<'vec3'> = vec3(0.0);
-    let neighborGiWeightSum: Node<'float'> = float(0.0);
-    let validGiNeighborCount: Node<'float'> = float(0.0);
-    let peakNeighborGi: Node<'vec3'> = vec3(0.0);
-    let peakNeighborWeight: Node<'float'> = float(0.0);
-    let peakNeighborLuma: Node<'float'> = float(-1.0);
+    let giSum: Node<'vec3'> = vec3(0.0);
+    let giWeightSum: Node<'float'> = float(0.0);
+    let validGiTapCount: Node<'float'> = float(0.0);
+    let peakGi: Node<'vec3'> = vec3(0.0);
+    let peakGiWeight: Node<'float'> = float(0.0);
+    let peakGiLuma: Node<'float'> = float(-1.0);
 
-    let neighborAoSum: Node<'float'> = float(0.0);
-    let neighborAoWeightSum: Node<'float'> = float(0.0);
+    let aoSum: Node<'float'> = float(0.0);
+    let aoWeightSum: Node<'float'> = float(0.0);
 
-    for (const offset of symmetricDiagonalOffsets) {
-      const neighborUv = clamp(centerUv.add(offset), vec2(0.001), vec2(0.999));
-      const neighborIsForeground = isBackgroundDepth(depthTexture.sample(neighborUv).r).not();
-      const neighborNormal = normalTexture.sample(neighborUv).xyz;
-      const normalAlignment = dot(centerNormal, neighborNormal);
-      const safeNormalAlignment = select(
-        normalAlignment.greaterThanEqual(0.0).and(normalAlignment.lessThanEqual(1.0)),
-        normalAlignment,
-        float(0.0),
+    for (const [offsetX, offsetY] of HALF_RES_3X3_OFFSETS) {
+      const tapTexel = nearestTexel.add(vec2(offsetX, offsetY));
+      const sampleUv = clamp(tapTexel.add(vec2(0.5)).div(halfResSize), vec2(0.001), vec2(0.999));
+      const texelDelta = abs(tapTexel.sub(halfCoord));
+      const spatialWeightX = float(1.0).sub(
+        smoothstep(0.0, HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS, texelDelta.x),
       );
-      const bilateralWeight = pow(safeNormalAlignment, 4.0).add(0.05);
-
-      const rawNeighborGi = rawGiTexture.sample(neighborUv).rgb;
-      const neighborGiValid = neighborIsForeground.and(
-        isFiniteNonNegativeRgb(rawNeighborGi, MAX_VALID_SSGI_RADIANCE),
+      const spatialWeightY = float(1.0).sub(
+        smoothstep(0.0, HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS, texelDelta.y),
       );
-      const safeNeighborGi = select(neighborGiValid, karisClampGi(rawNeighborGi), vec3(0.0));
-      const giWeight = select(neighborGiValid, bilateralWeight, float(0.0));
-      const neighborGiLuma = dot(safeNeighborGi, lumaWeights);
+      const spatialWeight = spatialWeightX.mul(spatialWeightY);
+      const { isForeground, weight: bilateralWeight } = computeHalfResBilateralTapWeight({
+        sampleUv,
+        spatialWeight,
+        centerLinearDepthMeters,
+        centerNormal,
+        depthTexture,
+        normalTexture,
+        cameraNearNode,
+        cameraFarNode,
+      });
 
-      neighborGiSum = neighborGiSum.add(safeNeighborGi.mul(giWeight));
-      neighborGiWeightSum = neighborGiWeightSum.add(giWeight);
-      validGiNeighborCount = validGiNeighborCount.add(
-        select(neighborGiValid, float(1.0), float(0.0)),
-      );
+      const rawSampleGi = rawGiTexture.sample(sampleUv).rgb;
+      const sampleGiValid = isForeground
+        .and(bilateralWeight.greaterThan(HALF_RES_BILATERAL_MIN_WEIGHT_SUM))
+        .and(isFiniteNonNegativeRgb(rawSampleGi, MAX_VALID_SSGI_RADIANCE));
+      const safeSampleGi = select(sampleGiValid, karisClampGi(rawSampleGi), vec3(0.0));
+      const giWeight = select(sampleGiValid, bilateralWeight, float(0.0));
+      const sampleGiLuma = dot(safeSampleGi, lumaWeights);
 
-      const isNewPeak = neighborGiValid.and(neighborGiLuma.greaterThan(peakNeighborLuma));
-      peakNeighborLuma = select(isNewPeak, neighborGiLuma, peakNeighborLuma);
-      peakNeighborGi = select(isNewPeak, safeNeighborGi, peakNeighborGi);
-      peakNeighborWeight = select(isNewPeak, giWeight, peakNeighborWeight);
+      giSum = giSum.add(safeSampleGi.mul(giWeight));
+      giWeightSum = giWeightSum.add(giWeight);
+      validGiTapCount = validGiTapCount.add(select(sampleGiValid, float(1.0), float(0.0)));
 
-      const rawNeighborAo = clamp(rawAoTexture.sample(neighborUv).r, 0.0, 1.0);
-      const aoWeight = select(neighborIsForeground, bilateralWeight, float(0.0));
-      neighborAoSum = neighborAoSum.add(rawNeighborAo.mul(aoWeight));
-      neighborAoWeightSum = neighborAoWeightSum.add(aoWeight);
+      const isNewPeak = sampleGiValid.and(sampleGiLuma.greaterThan(peakGiLuma));
+      peakGiLuma = select(isNewPeak, sampleGiLuma, peakGiLuma);
+      peakGi = select(isNewPeak, safeSampleGi, peakGi);
+      peakGiWeight = select(isNewPeak, giWeight, peakGiWeight);
+
+      const rawSampleAo = clamp(rawAoTexture.sample(sampleUv).r, 0.0, 1.0);
+      aoSum = aoSum.add(rawSampleAo.mul(bilateralWeight));
+      aoWeightSum = aoWeightSum.add(bilateralWeight);
     }
 
-    const canTrimPeakOutlier = validGiNeighborCount.greaterThan(1.5);
+    const canTrimPeakOutlier = validGiTapCount.greaterThan(2.5);
     const effectiveGiSum = select(
       canTrimPeakOutlier,
-      max(vec3(0.0), neighborGiSum.sub(peakNeighborGi.mul(peakNeighborWeight))),
-      neighborGiSum,
+      max(vec3(0.0), giSum.sub(peakGi.mul(peakGiWeight))),
+      giSum,
     );
     const effectiveGiWeightSum = select(
       canTrimPeakOutlier,
-      max(float(0.0), neighborGiWeightSum.sub(peakNeighborWeight)),
-      neighborGiWeightSum,
+      max(float(0.0), giWeightSum.sub(peakGiWeight)),
+      giWeightSum,
     );
-    const trimmedNeighborGi = select(
-      effectiveGiWeightSum.greaterThan(0.0001),
+    const denoisedGi = select(
+      effectiveGiWeightSum.greaterThan(HALF_RES_BILATERAL_MIN_WEIGHT_SUM),
       effectiveGiSum.div(effectiveGiWeightSum),
       vec3(0.0),
     );
-
-    const rawCenterGi = rawGiTexture.sample(centerUv).rgb;
-    const centerGiValid = isFiniteNonNegativeRgb(rawCenterGi, MAX_VALID_SSGI_RADIANCE);
-    const centerGi = select(centerGiValid, karisClampGi(rawCenterGi), trimmedNeighborGi);
-    const outlierClampedCenterGi = min(
-      centerGi,
-      trimmedNeighborGi.mul(SSGI_CENTER_OUTLIER_GAIN).add(vec3(SSGI_CENTER_OUTLIER_BIAS)),
+    const denoisedAo = select(
+      aoWeightSum.greaterThan(HALF_RES_BILATERAL_MIN_WEIGHT_SUM),
+      clamp(aoSum.div(aoWeightSum), 0.0, 1.0),
+      float(1.0),
     );
-    const denoisedGi = outlierClampedCenterGi.mul(0.42).add(trimmedNeighborGi.mul(0.58));
-
-    const centerAo = clamp(rawAoTexture.sample(centerUv).r, 0.0, 1.0);
-    const neighborAo = select(
-      neighborAoWeightSum.greaterThan(0.0001),
-      neighborAoSum.div(neighborAoWeightSum),
-      centerAo,
-    );
-    const denoisedAo = clamp(centerAo.mul(0.44).add(neighborAo.mul(0.56)), 0.0, 1.0);
     return vec4(denoisedGi, denoisedAo);
+  })();
+}
+
+function denoiseHalfResAo(
+  rawAoTexture: TextureNode<'float'>,
+  normalTexture: TextureNode,
+  depthTexture: TextureNode,
+  camera: PerspectiveCamera,
+  resolutionScale: number,
+): Node<'float'> {
+  const cameraNearNode = reference('near', 'float', camera);
+  const cameraFarNode = reference('far', 'float', camera);
+
+  return Fn(() => {
+    const centerUv = screenUV;
+    const centerRawDepth = depthTexture.sample(centerUv).r;
+    const centerLinearDepthMeters = abs(
+      perspectiveDepthToViewZ(centerRawDepth, cameraNearNode, cameraFarNode),
+    );
+    const centerNormal = safeNormalizeViewNormal(normalTexture.sample(centerUv).xyz);
+    const halfResSize = max(vec2(1.0), floor(screenSize.mul(resolutionScale).add(0.5)));
+    const halfCoord = centerUv.mul(halfResSize).sub(0.5);
+    const nearestTexel = floor(halfCoord.add(0.5));
+
+    let aoSum: Node<'float'> = float(0.0);
+    let aoWeightSum: Node<'float'> = float(0.0);
+
+    for (const [offsetX, offsetY] of HALF_RES_3X3_OFFSETS) {
+      const tapTexel = nearestTexel.add(vec2(offsetX, offsetY));
+      const sampleUv = clamp(tapTexel.add(vec2(0.5)).div(halfResSize), vec2(0.001), vec2(0.999));
+      const texelDelta = abs(tapTexel.sub(halfCoord));
+      const spatialWeightX = float(1.0).sub(
+        smoothstep(0.0, HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS, texelDelta.x),
+      );
+      const spatialWeightY = float(1.0).sub(
+        smoothstep(0.0, HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS, texelDelta.y),
+      );
+      const spatialWeight = spatialWeightX.mul(spatialWeightY);
+      const { weight: bilateralWeight } = computeHalfResBilateralTapWeight({
+        sampleUv,
+        spatialWeight,
+        centerLinearDepthMeters,
+        centerNormal,
+        depthTexture,
+        normalTexture,
+        cameraNearNode,
+        cameraFarNode,
+      });
+
+      const rawSampleAo = clamp(rawAoTexture.sample(sampleUv).r, 0.0, 1.0);
+      aoSum = aoSum.add(rawSampleAo.mul(bilateralWeight));
+      aoWeightSum = aoWeightSum.add(bilateralWeight);
+    }
+
+    return select(
+      aoWeightSum.greaterThan(HALF_RES_BILATERAL_MIN_WEIGHT_SUM),
+      clamp(aoSum.div(aoWeightSum), 0.0, 1.0),
+      float(1.0),
+    );
   })();
 }
 
@@ -203,7 +335,7 @@ export class PostProcessingSystem {
 
   private activeSsgiNode: SSGINode | null = null;
   private activeSsrNode: SSRNode | null = null;
-  private activeTraaNode: TRAANode | null = null;
+  private activeTraaNode: StabilizedTraaNode | null = null;
   private activeBloomNode: BloomNode | null = null;
   private disposed = false;
 
@@ -213,6 +345,10 @@ export class PostProcessingSystem {
 
   getActiveSsgiNode(): SSGINode | null {
     return this.activeSsgiNode;
+  }
+
+  getActiveTraaNode(): StabilizedTraaNode | null {
+    return this.activeTraaNode;
   }
 
   readonly giSsrHook = (colorNode: Node<'vec4'>, ctx: GiSsrAttachmentContext): Node<'vec4'> => {
@@ -233,7 +369,7 @@ export class PostProcessingSystem {
       ssgiPass.sliceCount.value = quality.gi.sliceCount;
       ssgiPass.stepCount.value = quality.gi.stepCount;
       ssgiPass.resolutionScale = quality.gi.resolutionScale;
-      ssgiPass.useTemporalFiltering = quality.post.antiAliasing === 'traa';
+      ssgiPass.useTemporalFiltering = false;
       ssgiPass.useScreenSpaceSampling.value = false;
       ssgiPass.radius.value = SSGI_WORLD_RADIUS_METERS;
       ssgiPass.useLinearThickness.value = true;
@@ -246,6 +382,8 @@ export class PostProcessingSystem {
         ssgiPass.getAONode(),
         mrt.normalNode,
         mrt.depthNode,
+        camera as PerspectiveCamera,
+        ssgiPass.resolutionScale,
       );
       aoNode = filteredGiAo.w;
       giNode = filteredGiAo.xyz;
@@ -256,26 +394,33 @@ export class PostProcessingSystem {
         mrt.normalNode,
         camera as PerspectiveCamera,
       );
-      horizonBitmaskGtaoPass.sliceCount.value = 1;
+      horizonBitmaskGtaoPass.sliceCount.value = quality.gi.sliceCount;
       horizonBitmaskGtaoPass.stepCount.value = quality.gi.stepCount;
-      horizonBitmaskGtaoPass.resolutionScale = 0.5;
-      horizonBitmaskGtaoPass.useTemporalFiltering = quality.post.antiAliasing === 'traa';
+      horizonBitmaskGtaoPass.resolutionScale = quality.gi.resolutionScale;
+      horizonBitmaskGtaoPass.useTemporalFiltering = false;
+      horizonBitmaskGtaoPass.useScreenSpaceSampling.value = false;
+      horizonBitmaskGtaoPass.radius.value = SSGI_WORLD_RADIUS_METERS;
+      horizonBitmaskGtaoPass.useLinearThickness.value = true;
       horizonBitmaskGtaoPass.aoIntensity.value = 1.0;
       horizonBitmaskGtaoPass.giIntensity.value = 0.0;
       this.activeSsgiNode = horizonBitmaskGtaoPass;
 
-      aoNode = horizonBitmaskGtaoPass.getAONode().r;
+      aoNode = denoiseHalfResAo(
+        horizonBitmaskGtaoPass.getAONode(),
+        mrt.normalNode,
+        mrt.depthNode,
+        camera as PerspectiveCamera,
+        horizonBitmaskGtaoPass.resolutionScale,
+      );
     }
 
     if (hasSsr) {
       this.uSsrMaxRoughness.value = quality.ssr.maxRoughness;
-      const roughnessNode = quality.ssr.stochastic
-        ? Fn(() => {
-            const pixelRoughness = mrt.metalRoughnessNode.g;
-            pixelRoughness.greaterThan(this.uSsrMaxRoughness).discard();
-            return pixelRoughness;
-          })()
-        : float(0.0);
+      const roughnessNode = Fn(() => {
+        const pixelRoughness = mrt.metalRoughnessNode.g;
+        pixelRoughness.greaterThan(this.uSsrMaxRoughness).discard();
+        return pixelRoughness;
+      })();
       const ssrPass = ssr(colorNode, mrt.depthNode, texture<'vec3'>(mrt.normalNode), {
         stochastic: quality.ssr.stochastic,
         metalnessNode: mrt.metalRoughnessNode.r,
@@ -325,12 +470,15 @@ export class PostProcessingSystem {
             mrt.metalRoughnessNode.g,
           ),
         );
+        const surfaceEligibilityMask = quality.ssr.stochastic
+          ? roughFade
+          : roughFade.mul(smoothstep(0.0, SSR_NON_METAL_MASK_RANGE, mrt.metalRoughnessNode.r));
         const finiteSsrRgb = sanitizeFiniteNonNegativeRgb(ssrNode.rgb, MAX_VALID_SSR_RADIANCE);
         const ssrLum = dot(finiteSsrRgb, vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B));
         const karisClampedSsr = finiteSsrRgb.div(
           float(1.0).add(ssrLum.mul(KARIS_SSR_LUMA_DAMPING)),
         );
-        lit = lit.add(karisClampedSsr.mul(roughFade));
+        lit = lit.add(karisClampedSsr.mul(surfaceEligibilityMask));
       }
 
       return vec4(select(isBg, colorNode.rgb, lit), colorNode.a);
@@ -350,7 +498,10 @@ export class PostProcessingSystem {
     let current: Node<'vec4'> = colorNode;
 
     if (quality.post.antiAliasing === 'traa') {
-      const traaPass = traa(current, mrt.depthNode, mrt.velocityNode, camera);
+      const traaPass = stabilizedTraa(current, mrt.depthNode, mrt.velocityNode, camera);
+      traaPass.useSubpixelCorrection = false;
+      traaPass.depthThreshold = TRAA_DISOCCLUSION_DEPTH_THRESHOLD;
+      traaPass.edgeDepthDiff = TRAA_EDGE_DEPTH_DIFFERENCE;
       this.activeTraaNode = traaPass;
       current = traaPass;
     } else if (quality.post.bloom || quality.post.antiAliasing === 'fxaa') {
@@ -432,7 +583,7 @@ export class PostProcessingSystem {
 
     const displayOut = renderOutput(current, renderer.toneMapping, renderer.outputColorSpace);
 
-    if (quality.post.antiAliasing === 'fxaa') {
+    if (quality.post.antiAliasing === 'fxaa' || quality.post.antiAliasing === 'traa') {
       return fxaa(displayOut) as FXAANode & Node<'vec4'>;
     }
 

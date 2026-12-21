@@ -34,8 +34,8 @@
 2. **工作台四大区域**（`packages/studio/src/`）：
    - `workbench/`：顶部菜单栏、主工具栏、`Ctrl/Cmd+K` 全局命令搜索与可拖拽缩放的四向停靠面板布局。
    - `hierarchy/`：支持文件夹分组、多选、显示/隐藏、防误选锁定、重命名、复制与右键菜单的场景层级树。
-   - `viewport/`：对齐 Unity / Cocos Creator 的环绕/平移/飞行漫游控制器（快捷键见 [keymap.md](./keymap.md)）、变换坐标轴、右上角方向盒、自适应地面网格、选中包围盒线框，以及直接在 3D 地面拖拽修改道路/平整区/山脉走势的路径点手柄（[spline-handles.ts](../packages/studio/src/viewport/spline-handles.ts)）。
-   - `inspector/` 与 `assets/`：按领域组织的中文属性检查器（节点变换、地形与道路、天空与光照、角色与战斗手感）；底部资源面板支持浏览预制体及 `models/` 目录下的外部 glTF/GLB 模型，并直接拖入 3D 视口射线贴地放置。
+   - `viewport/`：对齐 Unity / Cocos Creator 的环绕/平移/飞行漫游控制器（快捷键见 [keymap.md](./keymap.md)）、变换坐标轴、右上角方向盒、自适应地面网格、选中包围盒线框，以及直接在 3D 地面拖拽修改道路/平整区/山脉走势与海洋湖河水系的双速路径手柄（[spline-handles.ts](../packages/studio/src/viewport/spline-handles.ts)、[water/gameplay-and-studio.md](./water/gameplay-and-studio.md)）。
+   - `inspector/` 与 `assets/`：按领域组织的中文属性检查器（节点变换、地形道路与水文湖河、天空与光照、角色涉水与战斗手感）及工具栏「涉水渡口热力图」开关；底部资源面板支持浏览预制体及 `models/` 目录下的外部 glTF/GLB 模型，并直接拖入 3D 视口射线贴地放置。
 
 ---
 
@@ -55,6 +55,6 @@
 Coding Agent 在修改渲染、物理、战斗或编辑器交互后，可通过以下接口读取运行态指标、下发控制指令并抓取真实 WebGPU 画面：
 
 - `GET /__debug/health`：查看调试服务运行模式、最新快照时间戳与待执行命令队列长度。
-- `GET /__debug/snapshot?waitMs=2000`：读取引擎实时上报的 `SceneRuntimeSnapshot`（含画质档位、地形分块与缝合指标、太阳高度角与地平线可见度、体积云覆盖率、草海/森林/稀疏植被实例统计、玩家与敌人战斗状态及帧耗时）。
-- `POST /__debug/command`：向浏览器运行实例下发调试指令并可选等待执行结果（`?waitMs=3000`），如切换时间/天气/画质、传送或驱动角色输入、开关 Studio 编辑模式、重置遭遇战及触发截图采样。
+- `GET /__debug/snapshot?waitMs=2000`：读取引擎实时上报的 `SceneRuntimeSnapshot`（含画质档位、地形分块与缝合指标、太阳高度角与地平线可见度、体积云覆盖率、草海/森林/稀疏植被实例统计、水体与涉水诊断字段 `water`（[water/rendering-and-waves.md](./water/rendering-and-waves.md)）、玩家与敌人战斗状态及帧耗时）。
+- `POST /__debug/command`：向浏览器运行实例下发调试指令并可选等待执行结果（`?waitMs=3000`），如切换时间/天气/画质、传送角色（`teleportPlayer`）、开关涉水热力图（`setWadingHeatmap`）、开关 Studio 编辑模式、重置遭遇战及触发截图采样。
 - `GET /__debug/screenshot`：获取最近一次由 WebGPU 画布采集上传的真实 PNG 画面字节流，供视觉与渲染回归核验。

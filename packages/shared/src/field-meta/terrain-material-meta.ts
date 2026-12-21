@@ -4,8 +4,13 @@ export const TERRAIN_MATERIAL_SECTIONS_CN: readonly DomainSectionMeta[] = [
   { id: 'textures', title: '贴图与平铺尺度', description: '地表贴图数组路径与每米纹理重复密度' },
   {
     id: 'channels',
-    title: '草地 / 泥土 / 岩石材质层',
-    description: '各材质层的颜色、粗糙度、反射率与清漆光泽',
+    title: '7 类地表与水岸沉积材质',
+    description: '草地、泥土、岩石、丰水草甸及细沙、鹅卵石、淤泥的颜色与光泽',
+  },
+  {
+    id: 'shore-wetness',
+    title: '水岸孔隙湿润带',
+    description: '跨水线漫反射暗化、低粗糙度与薄水膜高光控制',
   },
   {
     id: 'detail-lod',
@@ -15,7 +20,8 @@ export const TERRAIN_MATERIAL_SECTIONS_CN: readonly DomainSectionMeta[] = [
 ];
 
 const M_TX = '贴图与平铺尺度';
-const M_CH = '草地 / 泥土 / 岩石材质层';
+const M_CH = '7 类地表与水岸沉积材质';
+const M_SW = '水岸孔隙湿润带';
 const M_DL = '远近细节与潮湿染色';
 
 export const TERRAIN_MATERIAL_FIELD_META: Record<string, FieldMeta> = Object.fromEntries([
@@ -41,7 +47,35 @@ export const TERRAIN_MATERIAL_FIELD_META: Record<string, FieldMeta> = Object.fro
     'materials.*.macroSurface.rock',
     grp('陡坡岩石层材质', M_CH, '悬崖与山脊岩石区域的宏观色彩与粗糙度'),
   ],
-  ['materials.*.macroSurface.damp', grp('潮湿低地层材质', M_CH, '水边与低洼潮湿地表的色彩与反光')],
+  ['materials.*.macroSurface.damp', grp('河岸丰水草甸层', M_CH, '水边与低洼潮湿地表的色彩与反光')],
+  [
+    'materials.*.macroSurface.coastalSand',
+    grp('海岸与湖滩细沙层', M_CH, '低坡海滩与湖畔浅滩的石英细沙外观'),
+  ],
+  [
+    'materials.*.macroSurface.riverPebble',
+    grp('溪流鹅卵石层', M_CH, '河床主槽与浅滩渡口的分选卵石外观'),
+  ],
+  [
+    'materials.*.macroSurface.siltMud',
+    grp('深湖底淤泥层', M_CH, '静水湖盆深处与河湾回流区的橄榄褐淤泥外观'),
+  ],
+  [
+    'materials.*.shoreWetness',
+    grp('跨水线孔隙湿润参数', M_SW, '控制岸边湿沙湿石的毛细湿润带宽、暗化与水膜反光'),
+  ],
+  [
+    'materials.*.shoreWetness.wetBandHeightM',
+    sld('毛细湿润带高度', M_SW, '水线以上因毛细吸湿与拍岸浪形成的潮湿高度范围', 0, 3, 0.05, 'm'),
+  ],
+  [
+    'materials.*.shoreWetness.porosityDarkeningScale',
+    sld('孔隙湿润暗化倍率', M_SW, '按地表孔隙率压暗湿润漫反射颜色的整体强度', 0, 1.5, 0.05),
+  ],
+  [
+    'materials.*.shoreWetness.wetClearcoatStrength',
+    sld('潮湿水膜清漆强度', M_SW, '岸边湿沙与出水礁石表面镜面水膜的高光强度', 0, 1, 0.02),
+  ],
   [
     'materials.*.macroSurface.*.colorLinear',
     col('材质基础颜色', M_CH, '该地表层的线性空间基础色调'),

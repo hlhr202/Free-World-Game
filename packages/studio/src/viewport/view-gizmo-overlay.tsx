@@ -1,4 +1,4 @@
-import { Camera, Compass, Eye, Navigation, RotateCcw } from 'lucide-react';
+import { Camera, Compass, Eye, Navigation, RotateCcw, Waves } from 'lucide-react';
 import type { LevelDocument } from '@free-world/shared';
 import { Badge, Button, Tooltip, TooltipContent, TooltipTrigger } from '@free-world/ui';
 import { roundNum } from '../state/level-actions';
@@ -7,6 +7,8 @@ import type {
   StudioSelection,
   ViewAxisDirection,
   ViewportToolMode,
+  WaterConfluenceSnapInfo,
+  WaterCreationMode,
 } from '../state/studio-types';
 
 export interface ViewGizmoOverlayProps {
@@ -19,6 +21,11 @@ export interface ViewGizmoOverlayProps {
   showSpawnCard: boolean;
   level: LevelDocument;
   selection: StudioSelection;
+  waterCreationMode?: WaterCreationMode | undefined;
+  waterDraftPointCount?: number | undefined;
+  confluenceSnap?: WaterConfluenceSnapInfo | null | undefined;
+  onFinishWaterCreation?: (() => void) | undefined;
+  onCancelWaterCreation?: (() => void) | undefined;
   onAlignAxis: (axis: ViewAxisDirection) => void;
   onToggleProjection: () => void;
   onResetOverview: () => void;
@@ -56,6 +63,11 @@ export function ViewGizmoOverlay({
   showSpawnCard,
   level,
   selection,
+  waterCreationMode,
+  waterDraftPointCount = 0,
+  confluenceSnap,
+  onFinishWaterCreation,
+  onCancelWaterCreation,
   onAlignAxis,
   onToggleProjection,
   onResetOverview,
@@ -92,9 +104,55 @@ export function ViewGizmoOverlay({
         </div>
       )}
 
-      {tool === 'spline' && flySpeedToast === null && (
+      {waterCreationMode && (
+        <div
+          data-testid="studio-water-creation-banner"
+          className="pointer-events-auto absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-cyan-400/50 bg-neutral-950/92 px-3 py-1 text-[11px] text-cyan-100 shadow-lg backdrop-blur-sm"
+        >
+          <Waves className="size-3.5 text-cyan-400" />
+          <span>
+            {waterCreationMode === 'lake-polygon'
+              ? `围湖绘制模式（已点 ${waterDraftPointCount} 点，满 3 点后按 Enter 或右键闭合）`
+              : waterCreationMode === 'river-draw'
+                ? `手绘河流模式（已点 ${waterDraftPointCount} 点，满 2 点后按 Enter 或右键完成）`
+                : waterCreationMode === 'spring-valley'
+                  ? '泉眼顺谷建河：左键单击山坡任意位置自动顺谷寻路生成河流'
+                  : '水中沙洲岛：左键单击水面或湖心位置放置闭合沙洲岛'}
+          </span>
+          {(waterCreationMode === 'lake-polygon' && waterDraftPointCount >= 3) ||
+          (waterCreationMode === 'river-draw' && waterDraftPointCount >= 2) ? (
+            <Button
+              size="xs"
+              variant="secondary"
+              className="h-5 px-2 text-[10px]"
+              onClick={onFinishWaterCreation}
+            >
+              完成
+            </Button>
+          ) : null}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="h-5 px-2 text-[10px] text-muted-foreground"
+            onClick={onCancelWaterCreation}
+          >
+            取消 (Esc)
+          </Button>
+        </div>
+      )}
+
+      {confluenceSnap && (
+        <div
+          data-testid="studio-confluence-snap-badge"
+          className="absolute top-12 left-1/2 -translate-x-1/2 rounded-full border border-emerald-400/60 bg-emerald-950/90 px-3 py-1 text-[11px] font-medium text-emerald-100 shadow-lg backdrop-blur-sm"
+        >
+          已汇入：{confluenceSnap.targetName}（水位 {confluenceSnap.targetElevationM.toFixed(1)} m）
+        </div>
+      )}
+
+      {tool === 'spline' && flySpeedToast === null && !waterCreationMode && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-amber-500/35 bg-neutral-950/90 px-3 py-1 text-[11px] text-amber-200 shadow-lg backdrop-blur-sm">
-          路径点模式：拖动球形控制点改道 · 按住 Shift+左键点击地面新增点 · Delete 删除点
+          路径点模式：拖动球形手柄改形 · Shift+左键追加点 · Alt+点击线段插入中点 · Delete 删除点
         </div>
       )}
 

@@ -1,5 +1,15 @@
 import * as THREE from 'three/webgpu';
 import * as tsl from 'three/tsl';
+import {
+  DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
+  IMPOSTOR_TEXTURE_ANISOTROPY,
+  applyNormalVarianceRoughnessAa,
+  computeFilteredFoliageSheenIntensity,
+  computeMipPreservedAlphaCoverage,
+  computeScreenSpaceDitherNoise,
+  computeScreenSpaceNormalVariance,
+  configureFoliageTextureAnisotropy,
+} from './foliage-specular-aa';
 
 export type TreeRole = 'trunk' | 'foliage' | 'impostor';
 export type StorageV4 = ReturnType<typeof tsl.storage<'vec4'>>;
@@ -46,11 +56,44 @@ function builderNeedsPreviousData(builder: THREE.NodeBuilder): boolean {
 
 const IMPOSTOR_BAKER_RESTORE_GAIN = 2.75;
 const DISTANT_MIP_ALPHA_MAX_BOOST = 0.58;
+const TREE_LEAF_DERIVATIVE_ALPHA_SCALE = 6.5;
+const TREE_LEAF_MAX_DERIVATIVE_ALPHA_BOOST = 0.36;
+const TREE_LEAF_ALPHA_CUTOFF = 0.45;
+const TREE_FOLIAGE_MIN_BASE_ROUGHNESS = 0.46;
+const TREE_FOLIAGE_MAX_BASE_ROUGHNESS = 0.76;
+const TREE_TRUNK_IMPOSTOR_MIN_ROUGHNESS = 0.56;
+const TREE_MAX_ROUGHNESS = 0.96;
+const TREE_VARIANCE_ROUGHNESS_GAIN = 0.65;
+const TREE_VARIANCE_ROUGHNESS_MAX_BOOST = 0.48;
+const TREE_DISTANCE_ROUGHNESS_MAX_BOOST = 0.18;
+const TREE_SHEEN_FRONT_EXPONENT = 36.0;
+const TREE_SHEEN_FRONT_EXP_VARIANCE_DAMPING = 14.0;
+const TREE_SHEEN_FRONT_GAIN = 0.16;
+const TREE_SHEEN_FRONT_GAIN_VARIANCE_DAMPING = 3.6;
+const TREE_SHEEN_FRONT_DISTANCE_FADE_M = [18.0, 85.0] as const;
+const TREE_SHEEN_FRONT_DISTANCE_MIN_GAIN = 0.2;
+const TREE_SHEEN_RIM_FRESNEL_EXPONENT = 2.8;
+const TREE_SHEEN_RIM_FRESNEL_MIN_EXPONENT = 2.0;
+const TREE_SHEEN_RIM_ALIGN_EXPONENT = 5.0;
+const TREE_SHEEN_RIM_GAIN = 0.54;
+const TREE_SHEEN_RIM_GAIN_VARIANCE_DAMPING = 2.8;
+const TREE_SHEEN_RIM_DISTANCE_FADE_M = [24.0, 110.0] as const;
+const TREE_SHEEN_RIM_DISTANCE_MIN_GAIN = 0.3;
+const TREE_FOLIAGE_SUBPIXEL_UV_DERIVATIVE_RANGE = [0.0025, 0.014] as const;
+const TREE_FOLIAGE_DOME_DISTANCE_FADE_M = [16.0, 68.0] as const;
+const TREE_FOLIAGE_NORMAL_MAP_NEAR_STRENGTH = 0.32;
+const TREE_FOLIAGE_NORMAL_MAP_FAR_STRENGTH = 0.06;
+const TREE_FOLIAGE_DOME_NEAR_BLEND = 0.58;
+const TREE_FOLIAGE_DOME_FAR_BLEND = 0.9;
+const TREE_FOLIAGE_AO_NEAR_FLOOR = 0.38;
+const TREE_FOLIAGE_AO_FAR_FLOOR = 0.58;
 
 export class TreeStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
   previousPositionNode: N3 | null = null;
   transmissionStrength = 0;
   shellNode: THREE.Node<'float'> | null = null;
+  normalVarianceNode: THREE.Node<'float'> | null = null;
+  cameraDistanceNode: THREE.Node<'float'> | null = null;
   bucketBaseUniform: THREE.UniformNode<'uint', number> | null = null;
 
   override setupPosition(builder: THREE.NodeBuilder): THREE.Node {
@@ -69,6 +112,8 @@ export class TreeStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
     const origDirect = model.direct.bind(model);
     const transStrength = this.transmissionStrength;
     const shell = this.shellNode ?? tsl.float(1.0);
+    const normalVariance = this.normalVarianceNode ?? tsl.float(0.0);
+    const cameraDistanceMeters = this.cameraDistanceNode ?? tsl.float(0.0);
     model.direct = (input, b) => {
       origDirect(input, b);
       const lightDirection = input.lightDirection as N3;
@@ -94,19 +139,31 @@ export class TreeStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
       const tLum = tsl.dot(rawTrans, tsl.vec3(0.2126, 0.7152, 0.0722));
       directDiffuse.addAssign(rawTrans.div(tsl.float(1.0).add(tLum.mul(1.15))));
 
-      const fresnel = tsl.pow(
-        tsl.float(1.0).sub(tsl.normalView.dot(viewDir).abs().saturate()),
-        2.8,
-      );
-      const halfVec = lightDirection.add(viewDir).normalize();
-      const frontSpec = tsl
-        .pow(tsl.max(0.0, tsl.normalView.dot(halfVec)), 36.0)
-        .mul(tsl.max(0.0, nDotL))
-        .mul(0.16);
-      const backRim = fresnel.mul(tsl.pow(viewAlign, 5.0)).mul(0.54);
+      const filteredSheenIntensity = computeFilteredFoliageSheenIntensity({
+        normalView: tsl.normalView,
+        lightDirection,
+        viewDirection: viewDir,
+        nDotL,
+        viewAlign,
+        normalVariance,
+        cameraDistanceMeters,
+        frontExponent: TREE_SHEEN_FRONT_EXPONENT,
+        frontExponentVarianceDamping: TREE_SHEEN_FRONT_EXP_VARIANCE_DAMPING,
+        frontGain: TREE_SHEEN_FRONT_GAIN,
+        frontGainVarianceDamping: TREE_SHEEN_FRONT_GAIN_VARIANCE_DAMPING,
+        frontDistanceFadeRangeMeters: TREE_SHEEN_FRONT_DISTANCE_FADE_M,
+        frontDistanceMinGain: TREE_SHEEN_FRONT_DISTANCE_MIN_GAIN,
+        rimFresnelExponent: TREE_SHEEN_RIM_FRESNEL_EXPONENT,
+        rimFresnelMinExponent: TREE_SHEEN_RIM_FRESNEL_MIN_EXPONENT,
+        rimAlignExponent: TREE_SHEEN_RIM_ALIGN_EXPONENT,
+        rimGain: TREE_SHEEN_RIM_GAIN,
+        rimGainVarianceDamping: TREE_SHEEN_RIM_GAIN_VARIANCE_DAMPING,
+        rimDistanceFadeRangeMeters: TREE_SHEEN_RIM_DISTANCE_FADE_M,
+        rimDistanceMinGain: TREE_SHEEN_RIM_DISTANCE_MIN_GAIN,
+      });
       const rawSheen = lightColor
         .mul(tsl.vec3(1.24, 0.9, 0.32))
-        .mul(frontSpec.add(backRim))
+        .mul(filteredSheenIntensity)
         .mul(outerShell);
       const sLum = tsl.dot(rawSheen, tsl.vec3(0.2126, 0.7152, 0.0722));
       directSpecular.addAssign(rawSheen.div(tsl.float(1.0).add(sLum.mul(0.95))));
@@ -127,6 +184,10 @@ export function buildTreeMaterial(
   nrTex: THREE.Texture,
   u: ForestUniformBag,
 ): TreeStandardNodeMaterial {
+  const targetAnisotropy =
+    role === 'impostor' ? IMPOSTOR_TEXTURE_ANISOTROPY : DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY;
+  configureFoliageTextureAnisotropy(albTex, targetAnisotropy);
+  configureFoliageTextureAnisotropy(nrTex, targetAnisotropy);
   const mat = new TreeStandardNodeMaterial({
     side: role === 'trunk' ? THREE.FrontSide : THREE.DoubleSide,
     metalness: 0.0,
@@ -135,7 +196,6 @@ export function buildTreeMaterial(
   const vUv = varying(V2(0, 0), `vTUv_${role}`);
   const vTint = varying(F(1.0), `vTTint_${role}`);
   const vDith = varying(F(31.0), `vTDith_${role}`);
-  const vSeed = varying(F(0.0), `vTSeed_${role}`);
   const vWN = varying(V3(0, 1, 0), `vTN_${role}`);
   const vWT = varying(V3(1, 0, 0), `vTT_${role}`);
   const vWB = varying(V3(0, 1, 0), `vTB_${role}`);
@@ -169,7 +229,6 @@ export function buildTreeMaterial(
     const [d0, d1] = [u.treeBuf.element(tid.mul(2)), u.treeBuf.element(tid.mul(2).add(1))];
     const [tPos, yaw, sXZ, sY, seed] = [d0.xyz, d0.w, d1.x, d1.y, d1.w];
     vDith.assign(slot.y);
-    vSeed.assign(seed);
     vTint.assign(mix(0.92, 1.08, frc(seed.mul(0.0137))));
     const [lp, ln, cy, sy] = [
       tsl.positionLocal.toVar(),
@@ -257,6 +316,7 @@ export function buildTreeMaterial(
   const alb = role === 'impostor' ? sampleImp(albTex) : texture(albTex, vUv);
   const nr = role === 'impostor' ? sampleImp(nrTex) : texture(nrTex, vUv);
   const nt = nr.xyz.mul(2.0).sub(1.0);
+  const cameraDistanceMeters = len(tsl.positionWorld.sub(u.cam.xyz));
 
   let worldN: N3;
   if (role === 'impostor') {
@@ -291,17 +351,51 @@ export function buildTreeMaterial(
     mat.transmissionStrength = 0.34;
     mat.shellNode = impShell;
   } else if (role === 'foliage') {
+    const uvDerivative = max(tsl.fwidth(vUv.x), tsl.fwidth(vUv.y));
+    const subpixelLeafFactor = clp(
+      max(
+        sst(
+          TREE_FOLIAGE_SUBPIXEL_UV_DERIVATIVE_RANGE[0],
+          TREE_FOLIAGE_SUBPIXEL_UV_DERIVATIVE_RANGE[1],
+          uvDerivative,
+        ),
+        sst(
+          TREE_FOLIAGE_DOME_DISTANCE_FADE_M[0],
+          TREE_FOLIAGE_DOME_DISTANCE_FADE_M[1],
+          cameraDistanceMeters,
+        ),
+      ),
+      0.0,
+      1.0,
+    );
+    const normalDetailStrength = mix(
+      F(TREE_FOLIAGE_NORMAL_MAP_NEAR_STRENGTH),
+      F(TREE_FOLIAGE_NORMAL_MAP_FAR_STRENGTH),
+      subpixelLeafFactor,
+    );
+    const crownDomeBlend = mix(
+      F(TREE_FOLIAGE_DOME_NEAR_BLEND),
+      F(TREE_FOLIAGE_DOME_FAR_BLEND),
+      subpixelLeafFactor,
+    );
     const faceFlippedCardNormal = nrm(vWN.mul(tsl.faceDirection));
     const cardB = nrm(cross(faceFlippedCardNormal, vWT));
     const pertCardN = nrm(
-      faceFlippedCardNormal.add(vWT.mul(nt.x.mul(0.32))).add(cardB.mul(nt.y.mul(0.32))),
+      faceFlippedCardNormal
+        .add(vWT.mul(nt.x.mul(normalDetailStrength)))
+        .add(cardB.mul(nt.y.mul(normalDetailStrength))),
     );
-    worldN = nrm(mix(pertCardN, nrm(vWB), 0.58));
+    worldN = nrm(mix(pertCardN, nrm(vWB), crownDomeBlend));
     const leafLum = dot(alb.rgb, V3(0.2126, 0.7152, 0.0722));
     const calLeaf = mix(V3(leafLum), alb.rgb, 1.24).mul(V3(1.34, 1.46, 1.08));
     const shadedRgb = clp(calLeaf.mul(vTint).mul(mix(0.68, 1.15, vShell)), 0.0, 1.0);
     mat.colorNode = V4(shadedRgb, alb.a);
-    mat.aoNode = mix(0.38, 1.0, vShell);
+    const foliageInteriorAoFloor = mix(
+      F(TREE_FOLIAGE_AO_NEAR_FLOOR),
+      F(TREE_FOLIAGE_AO_FAR_FLOOR),
+      subpixelLeafFactor,
+    );
+    mat.aoNode = mix(foliageInteriorAoFloor, F(1.0), vShell);
     mat.transmissionStrength = 0.48;
     mat.shellNode = vShell;
   } else {
@@ -313,27 +407,46 @@ export function buildTreeMaterial(
   }
 
   const viewN = tsl.transformNormalByViewMatrix(worldN, tsl.cameraViewMatrix).normalize();
+  const normalVariance = computeScreenSpaceNormalVariance(viewN);
   mat.normalNode = viewN;
-  const nDx = tsl.dFdx(viewN);
-  const nDy = tsl.dFdy(viewN);
-  const nVar = tsl.min(F(0.28), dot(nDx, nDx).add(dot(nDy, nDy))).mul(0.75);
-  const baseR = role === 'foliage' ? mix(F(0.36), F(0.66), nr.a) : clp(nr.a, 0.54, 0.96);
-  mat.roughnessNode = tsl.sqrt(clp(baseR.mul(baseR).add(nVar), 0.22, 0.96));
+  mat.normalVarianceNode = normalVariance;
+  mat.cameraDistanceNode = cameraDistanceMeters;
+  const baseR =
+    role === 'foliage'
+      ? mix(F(TREE_FOLIAGE_MIN_BASE_ROUGHNESS), F(TREE_FOLIAGE_MAX_BASE_ROUGHNESS), nr.a)
+      : clp(nr.a, TREE_TRUNK_IMPOSTOR_MIN_ROUGHNESS, TREE_MAX_ROUGHNESS);
+  const distantRoughnessBoost =
+    role === 'trunk'
+      ? F(0.0)
+      : sst(22.0, 95.0, cameraDistanceMeters).mul(TREE_DISTANCE_ROUGHNESS_MAX_BOOST);
+  mat.roughnessNode = applyNormalVarianceRoughnessAa({
+    baseRoughness: baseR,
+    normalVariance,
+    varianceGain: TREE_VARIANCE_ROUGHNESS_GAIN,
+    maxVarianceBoost: TREE_VARIANCE_ROUGHNESS_MAX_BOOST,
+    minRoughness: TREE_FOLIAGE_MIN_BASE_ROUGHNESS,
+    maxRoughness: TREE_MAX_ROUGHNESS,
+    distanceBoost: distantRoughnessBoost,
+  });
   mat.maskNode = Fn((): THREE.Node<'bool'> => {
-    const camDist = len(tsl.positionWorld.sub(u.cam.xyz));
-    const mipAlphaBoost = F(1.0).add(sst(55.0, 210.0, camDist).mul(DISTANT_MIP_ALPHA_MAX_BOOST));
+    const distantAlphaBoost = sst(55.0, 210.0, cameraDistanceMeters).mul(
+      DISTANT_MIP_ALPHA_MAX_BOOST,
+    );
+    const coveredAlpha = computeMipPreservedAlphaCoverage(
+      alb.a,
+      vUv,
+      TREE_LEAF_DERIVATIVE_ALPHA_SCALE,
+      TREE_LEAF_MAX_DERIVATIVE_ALPHA_BOOST,
+      distantAlphaBoost,
+    );
     const alphaOk =
-      role === 'trunk' ? tsl.bool(true) : alb.a.mul(mipAlphaBoost).greaterThanEqual(0.45);
+      role === 'trunk' ? tsl.bool(true) : coveredAlpha.greaterThanEqual(TREE_LEAF_ALPHA_CUTOFF);
     const dithOk = tsl.bool(true).toVar();
     If(vDith.lessThan(30.5), () => {
       const inc = vDith.greaterThanEqual(15.5);
       const unit = sel(inc, vDith.sub(16.0), vDith).div(15.0);
-      const worldDitherCell = flr(
-        tsl.positionWorld.xz.mul(230.0).add(tsl.positionWorld.y.mul(173.0)),
-      );
-      const px = dot(worldDitherCell, V2(12.9898, 78.233)).add(vSeed.mul(0.7548));
-      const noise = frc(sin(px).mul(43758.5453));
-      dithOk.assign(sel(inc, noise.lessThan(unit), noise.greaterThanEqual(unit)));
+      const screenNoise = computeScreenSpaceDitherNoise();
+      dithOk.assign(sel(inc, screenNoise.lessThan(unit), screenNoise.greaterThanEqual(unit)));
     });
     return alphaOk.and(dithOk);
   })();

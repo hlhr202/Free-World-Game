@@ -59,6 +59,16 @@ export const DEFAULT_GAMEPLAY_CATALOG: GameplayCatalog = {
         gravity: -20.0,
         jumpSpeed: 8.5,
         jumpCutMultiplier: 0.45,
+        water: {
+          deepWaterRule: 'StaminaSwim',
+          wadeMinSpeedScale: 0.58,
+          currentDriftScale: 1.0,
+          swimSpeedMps: 3.8,
+          swimSprintMultiplier: 1.526,
+          swimStaminaDrainPerSec: 8.0,
+          swimSprintStaminaDrainPerSec: 22.0,
+          exhaustionHpPenaltyRatio: 0.15,
+        },
       },
       camera: {
         orbit: {

@@ -29,6 +29,8 @@ import * as Q from './rendering/quality';
 import type { QualityTier } from './rendering/quality';
 import { WebGPURenderPipeline } from './rendering/render-pipeline';
 import { BootLoadingScreen, orchestrateWorldBoot } from './ui/loading-screen';
+import { traceSpringRiverValley } from './workers/terrain-hydrology';
+import type { TerrainDomainBounds } from './workers/terrain-noise';
 
 const TOD_ANCHOR_CYCLE = ['day', 'golden_hour', 'night'] as const;
 const CLOUD_PRESET_CYCLE = ['fair', 'overcast', 'clear', 'best'] as const;
@@ -88,6 +90,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     atmosphere,
     cloudSystem,
     terrainSystem,
+    waterSystem,
     grassSystem,
     forestSystem,
     sparseFoliageSystem,
@@ -112,22 +115,27 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
   let treeCount = 0;
   let sparseCount = 0;
   let latestDebugSnapshot: LiveDebugSnapshot | null = null;
+  let latestTerrainField: { heights513: Float32Array; domain: TerrainDomainBounds } | null = null;
   let simElapsed = 0;
 
   const applyTerrainStats = (res: {
     buildTimeMs: number;
     treeCount: number;
     sparseCount: number;
+    heights513: Float32Array;
+    domain: TerrainDomainBounds;
   }) => {
     terrainReady = true;
     terrainBuildTimeMs = res.buildTimeMs;
     treeCount = res.treeCount;
     sparseCount = res.sparseCount;
+    latestTerrainField = { heights513: res.heights513, domain: res.domain };
   };
 
   const terrainRebuild = createTerrainHotRebuildController({
     store: documentStore,
     terrainSystem,
+    waterSystem,
     grassSystem,
     forestSystem,
     sparseFoliageSystem,
@@ -153,6 +161,21 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     atmosphere,
     cloudSystem,
     terrainSystem,
+    waterSystem,
+    traceSpringRiverValley: (startX, startZ) => {
+      if (!latestTerrainField) return null;
+      const cat = documentStore.getState().getEffectiveState('terrainRecipe');
+      const activeRecipe = cat.recipes[cat.activeRecipe] ?? Object.values(cat.recipes)[0];
+      if (!activeRecipe) return null;
+      const traced = traceSpringRiverValley({
+        startXzM: [startX, startZ],
+        heights513: latestTerrainField.heights513,
+        domain: latestTerrainField.domain,
+        ocean: activeRecipe.ocean,
+        waterBodies: activeRecipe.waterBodies,
+      });
+      return traced.nodes;
+    },
     terrainRebuild,
     resizePipeline: (w, h, dpr) => pipeline.resize(w, h, dpr),
     getMaxPixelRatio: () => policy.post.maxPixelRatio,
@@ -180,6 +203,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     atmosphere,
     cloudSystem,
     terrainSystem,
+    waterSystem,
     grassSystem,
     forestSystem,
     sparseFoliageSystem,
@@ -204,6 +228,22 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     gameplaySession,
     signal: bootstrapAbort.signal,
     onTerrainApplied: (res) => {
+      const cat = documentStore.getState().getEffectiveState('terrainRecipe');
+      const activeRecipe =
+        cat.recipes[cat.activeRecipe] ?? Object.values(cat.recipes)[0] ?? terrainRecipe;
+      waterSystem.applyWorkerResponse(res);
+      waterSystem.applyRecipe(activeRecipe);
+      gameplaySession.syncWaterField({
+        waterField513: res.waterField513,
+        heights513: res.heights513,
+        samplesX: res.domain.samplesX,
+        samplesZ: res.domain.samplesZ,
+        originX: res.domain.originX,
+        originZ: res.domain.originZ,
+        extentX: res.domain.extentX,
+        extentZ: res.domain.extentZ,
+      });
+      gameplaySession.syncOceanConfig(activeRecipe.ocean);
       applyTerrainStats(res);
       terrainRebuild.recordInitialBuildTime(res.buildTimeMs);
     },
@@ -224,6 +264,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       atmosphere,
       cloudSystem,
       terrainSystem,
+      waterSystem,
       grassSystem,
       forestSystem,
       sparseFoliageSystem,
@@ -245,6 +286,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     screenshotCapturer,
     getLatestSnapshot: () => latestDebugSnapshot,
     engineHost,
+    gameplaySession,
     atmosphere,
     cloudSystem,
     sparseFoliageSystem,
@@ -317,6 +359,10 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       simulationPaused,
       frameDt: dt,
     });
+    const waterRipples = gameplaySession.drainWaterRippleImpulses();
+    if (waterRipples.length > 0) {
+      waterSystem.pushRippleImpulses(waterRipples);
+    }
     applyCamPose();
 
     touchControls.update(gameplaySnap.player, qualityTier, playMode);
@@ -336,8 +382,10 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       elapsed,
       viewportHeight: vp.height,
       foliageFocus,
+      playerPosition: gameplaySnap.playerPosition,
       atmosphere,
       terrainSystem,
+      waterSystem,
       cloudSystem,
       grassSystem,
       forestSystem,
@@ -358,6 +406,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       grassDiag,
       forestSystem,
       sparseFoliageSystem,
+      waterSystem,
       gameplaySnap,
       fps: smoothedFps,
       frameMs: smoothedFrameMs,
@@ -404,6 +453,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       forestSystem,
       grassSystem,
       cloudSystem,
+      waterSystem,
       terrainSystem,
       atmosphere,
       input,

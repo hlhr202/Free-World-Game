@@ -12,6 +12,8 @@ import type {
 } from '../rendering/foliage/sparse-foliage';
 import type { QualityTier } from '../rendering/quality';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
+import type { WaterSystem } from '../rendering/water/water-system';
+import type { LiveDebugWaterSnapshot } from './live-debug-bridge';
 
 export interface M2RuntimeSnapshot {
   qualityTier: QualityTier;
@@ -36,6 +38,7 @@ export interface SceneRuntimeSnapshot extends M2RuntimeSnapshot {
   forest: ForestSystemDiagnostics;
   sparse: SparseFoliageDiagnostics;
   gameplay: GameplayDiagnosticsSnapshot;
+  water?: LiveDebugWaterSnapshot | undefined;
 }
 
 declare global {
@@ -59,6 +62,7 @@ export interface EditorMountContext {
   atmosphere?: AtmosphereSystem | undefined;
   cloudSystem?: CloudSystem | undefined;
   terrainSystem?: TerrainSystem | undefined;
+  waterSystem?: WaterSystem | undefined;
   grassSystem?: GrassSystem | undefined;
   forestSystem?: ForestSystem | undefined;
   sparseFoliageSystem?: SparseFoliageSystem | undefined;

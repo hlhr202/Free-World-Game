@@ -12,7 +12,7 @@ import {
 } from 'three/webgpu';
 import type { DocumentStore, TerrainConstraint } from '@free-world/shared';
 import { getActiveTerrainRecipeEntry } from '../state/level-actions';
-import type { StudioSelection } from '../state/studio-types';
+import type { StudioSelection, WaterCreationMode } from '../state/studio-types';
 import {
   appendSplinePoint,
   computeSplineSelectionBounds,
@@ -22,6 +22,7 @@ import {
   updateSplinePointPosition,
   type SplineHandleTag,
 } from './spline-mutations';
+import { EditorWaterOverlaySystem } from './water-handles';
 
 export { readSplineHandleTag, type SplineHandleTag };
 
@@ -45,6 +46,7 @@ function disposeObjectMaterial(material: Material | Material[]): void {
 
 export class EditorSplineSystem {
   readonly group = new Group();
+  readonly waterOverlay: EditorWaterOverlaySystem;
   private readonly handleMeshes: Mesh[] = [];
   private readonly handleGeo = new SphereGeometry(0.85, 14, 12);
   private visibleEnabled = true;
@@ -56,16 +58,23 @@ export class EditorSplineSystem {
   ) {
     this.group.name = 'EditorSplineGroup';
     this.group.visible = false;
-    this.scene.add(this.group);
+    this.waterOverlay = new EditorWaterOverlaySystem(store, sampleTerrainHeight);
+    this.waterOverlay.group.visible = false;
+    this.scene.add(this.group, this.waterOverlay.group);
   }
 
   setSplinesVisible(visible: boolean, editActive: boolean): void {
     this.visibleEnabled = visible;
-    this.group.visible = editActive && visible;
+    const shown = editActive && visible;
+    this.group.visible = shown;
+    this.waterOverlay.group.visible = shown;
   }
 
   isSplinesVisible = (): boolean => this.visibleEnabled;
-  getHandleMeshes = (): readonly Mesh[] => this.handleMeshes;
+  getHandleMeshes = (): readonly Mesh[] => [
+    ...this.handleMeshes,
+    ...this.waterOverlay.getHandleMeshes(),
+  ];
 
   private clearGroup(): void {
     for (
@@ -186,8 +195,16 @@ export class EditorSplineSystem {
     this.handleMeshes.push(mesh);
   }
 
-  rebuild(selection: StudioSelection): void {
+  rebuild(
+    selection: StudioSelection,
+    creationDraft?: {
+      mode: WaterCreationMode;
+      points: ReadonlyArray<readonly [number, number]>;
+    },
+    forceOceanBox = false,
+  ): void {
     this.clearGroup();
+    this.waterOverlay.rebuild(selection, creationDraft, forceOceanBox);
     const { recipe } = getActiveTerrainRecipeEntry(this.store);
     if (!recipe) return;
 
@@ -240,10 +257,14 @@ export class EditorSplineSystem {
     });
   }
 
+  tick(elapsedSec: number): void {
+    this.waterOverlay.tick(elapsedSec);
+  }
+
   getActivePointWorldPos = (sel: StudioSelection) =>
     getActiveSplinePointWorldPos(this.store, sel, this.sampleTerrainHeight);
-  updatePointPosition = (sel: StudioSelection, x: number, z: number) =>
-    updateSplinePointPosition(this.store, sel, x, z);
+  updatePointPosition = (sel: StudioSelection, x: number, z: number, y?: number) =>
+    updateSplinePointPosition(this.store, sel, x, z, y, this.sampleTerrainHeight);
   appendPoint = (sel: StudioSelection, x: number, z: number) =>
     appendSplinePoint(this.store, sel, x, z);
   deleteActivePoint = (sel: StudioSelection) => deleteActiveSplinePoint(this.store, sel);
@@ -252,7 +273,8 @@ export class EditorSplineSystem {
 
   dispose(): void {
     this.clearGroup();
-    this.scene.remove(this.group);
+    this.waterOverlay.dispose();
+    this.scene.remove(this.group, this.waterOverlay.group);
     this.handleGeo.dispose();
   }
 }

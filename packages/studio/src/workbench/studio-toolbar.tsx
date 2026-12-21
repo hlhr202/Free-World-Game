@@ -13,6 +13,7 @@ import {
   Square,
   StepForward,
   Undo2,
+  Waves,
   Waypoints,
 } from 'lucide-react';
 import {
@@ -58,6 +59,8 @@ export interface StudioToolbarProps extends ToolbarEnvironmentControlsProps {
   onSnapChange: (patch: Partial<SnapSettings>) => void;
   hasInstanceSelection: boolean;
   onSnapSelectionToGround: () => void;
+  wadingHeatmapOn?: boolean | undefined;
+  onToggleWadingHeatmap?: (() => void) | undefined;
   onSaveAll: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -255,6 +258,27 @@ export function StudioToolbar(props: StudioToolbarProps) {
             </Button>
           </TooltipTrigger>
           <TooltipContent>将选中节点垂直贴合至当前地形表面</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Toggle
+              size="sm"
+              variant="outline"
+              data-testid="studio-wading-heatmap-toggle"
+              pressed={props.wadingHeatmapOn ?? false}
+              onPressedChange={() => props.onToggleWadingHeatmap?.()}
+              aria-label="涉水渡口热力图"
+              className="h-7 gap-1 px-2"
+            >
+              <Waves className="size-3 text-cyan-400" />
+              涉水渡口热力图
+            </Toggle>
+          </TooltipTrigger>
+          <TooltipContent>
+            水深分层着色：翠绿 (&lt;0.35m 浅水) · 琥珀 (0.35~1.22m 涉水减速) · 深红 (&gt;1.38m
+            深水区)
+          </TooltipContent>
         </Tooltip>
       </div>
 

@@ -91,6 +91,7 @@ export interface PhysicsQueryAdapter {
   ): PhysicsHit | null;
   moveCharacter(handle: unknown, desiredDelta: Vec3Like, dt: number): CharacterMoveResult;
   setCharacterPosition?(handle: unknown, pos: Vec3Tuple): void;
+  setCharacterSnapToGround?(handle: unknown, snapDistanceM: number | null): void;
 }
 
 export function resolveProjectileQueryMask(
@@ -214,6 +215,8 @@ export interface WeaponTickInput {
   stamina: number;
   targets: readonly CombatTarget[];
   ownerEntityId: number;
+  aimBlocked?: boolean | undefined;
+  waterCombatDisabled?: boolean | undefined;
 }
 
 export interface WeaponTickOutput {

@@ -156,8 +156,20 @@ function setupEngineHostHarness() {
     },
   };
 
+  let terrainHeatmap = false;
+  let waterHeatmap = false;
   const terrainSystem: EngineHostTerrainPort = {
     sampleHeightAt: (x: number, z: number) => (x + z) * 0.1 + 3.0,
+    setWadingHeatmapEnabled: (enabled: boolean) => {
+      terrainHeatmap = enabled;
+    },
+    isWadingHeatmapEnabled: () => terrainHeatmap,
+  };
+  const waterSystem = {
+    setWadingHeatmapEnabled: (enabled: boolean) => {
+      waterHeatmap = enabled;
+    },
+    isWadingHeatmapEnabled: () => waterHeatmap,
   };
 
   const terrainRebuild: TerrainHotRebuildController = {
@@ -194,6 +206,11 @@ function setupEngineHostHarness() {
     atmosphere,
     cloudSystem,
     terrainSystem,
+    waterSystem,
+    traceSpringRiverValley: (x, z) => [
+      { xzM: [x, z], halfWidthM: 4, depthM: 1, elevationOffsetM: 0 },
+      { xzM: [x + 30, z - 20], halfWidthM: 6, depthM: 1.2, elevationOffsetM: 0 },
+    ],
     terrainRebuild,
     resizePipeline: (w, h, dpr) => resizeCalls.push({ w, h, dpr }),
     getMaxPixelRatio: () => 2,
@@ -334,6 +351,11 @@ describe('EngineHost unified control interface', () => {
     harness.host.setQualityTier('high');
     expect(harness.host.getQualityTier()).toBe('high');
     expect(harness.host.sampleTerrainHeight(10, 20)).toBeCloseTo(6.0, 5);
+
+    harness.host.setWadingHeatmapEnabled(true);
+    expect(harness.host.isWadingHeatmapEnabled()).toBe(true);
+    const traced = harness.host.traceSpringRiverValley(12, -8);
+    expect(traced).toHaveLength(2);
 
     harness.host.dispose();
   });

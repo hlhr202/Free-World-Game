@@ -62,7 +62,10 @@ free-world-game/
 
 - **工程宪章与开发规矩**：[AGENTS.md](./AGENTS.md)
 - **渲染管线、世界地形与运行时资产规格**：[docs/rendering-and-world.md](./docs/rendering-and-world.md)
+- **水文拓扑、地形雕刻与多材质生态过渡规格**：[docs/water/hydrology-and-terrain.md](./docs/water/hydrology-and-terrain.md)
+- **物理水体渲染管线与三级波浪模拟规格**：[docs/water/rendering-and-waves.md](./docs/water/rendering-and-waves.md)
 - **物理碰撞、角色状态机与武器战斗规格**：[docs/gameplay-and-physics.md](./docs/gameplay-and-physics.md)
+- **涉水物理、双模式深水交互与 Studio 水系工作台规格**：[docs/water/gameplay-and-studio.md](./docs/water/gameplay-and-studio.md)
 - **Studio 编辑器、状态存储与实时调试接口**：[docs/studio-and-debug.md](./docs/studio-and-debug.md)
 - **键鼠与触屏操作绑定表**：[docs/keymap.md](./docs/keymap.md)
 - **未来演进规划**：[docs/roadmap.md](./docs/roadmap.md)

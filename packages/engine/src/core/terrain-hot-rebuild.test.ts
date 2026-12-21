@@ -43,6 +43,9 @@ function makeDummyWorkerSuccess(seed: number, buildTimeMs = 88.4): TerrainWorker
     moisture513: new Uint8Array(513 * 513),
     exposure513: new Uint8Array(513 * 513),
     gameplayMask513: new Uint8Array(513 * 513),
+    waterField513: new Float32Array(513 * 513 * 4),
+    waterPreset513: new Uint8Array(513 * 513 * 4),
+    sediment513: new Uint8Array(513 * 513 * 4),
     trees: new Float32Array(16),
     treeCount: 2,
     sparseFoliage: new Float32Array(16),
@@ -102,12 +105,25 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
       };
 
       let editActorsSynced = 0;
+      let oceanSyncCount = 0;
+      let waterAppliedCount = 0;
+      const waterSystem = {
+        applyWorkerResponse: () => {
+          waterAppliedCount++;
+        },
+        applyRecipe: () => {},
+        applyWind: () => {},
+      };
       const gameplaySession = {
         isEditMode: () => true,
         isPaused: () => true,
         onTerrainReady: () => {
           gameplayTerrainCount++;
         },
+        syncOceanConfig: () => {
+          oceanSyncCount++;
+        },
+        syncWaterWind: () => {},
         syncEditModeActorsFromLevel: () => {
           editActorsSynced++;
         },
@@ -127,6 +143,7 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
       const controller = createTerrainHotRebuildController({
         store,
         terrainSystem: terrainSystem as never,
+        waterSystem: waterSystem as never,
         grassSystem: grassSystem as never,
         forestSystem: forestSystem as never,
         sparseFoliageSystem: sparseFoliageSystem as never,
@@ -142,6 +159,7 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
         atmosphere: atmosphere as never,
         cloudSystem: { setCatalog: () => {}, setProfile: () => {} } as never,
         terrainSystem: terrainSystem as never,
+        waterSystem: waterSystem as never,
         grassSystem: grassSystem as never,
         forestSystem: forestSystem as never,
         sparseFoliageSystem: sparseFoliageSystem as never,
@@ -191,6 +209,8 @@ describe('300ms debounced TerrainRecipe hot-rebuild & Edit-mode actor sync', () 
       await Promise.resolve();
 
       expect(appliedHashes).toEqual(['hash-204']);
+      expect(waterAppliedCount).toBe(1);
+      expect(oceanSyncCount).toBeGreaterThanOrEqual(4);
       expect(forestAppliedCount).toBe(2);
       expect(gameplayTerrainCount).toBe(1);
       expect(controller.getState()).toEqual({

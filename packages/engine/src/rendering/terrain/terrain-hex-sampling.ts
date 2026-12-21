@@ -4,7 +4,7 @@ import * as tsl from 'three/tsl';
 export type TexVec4 = ReturnType<typeof tsl.texture<'vec4'>>;
 
 export function makeTerrainFallbackTexture(
-  kind: 'array' | 'height' | 'rgba',
+  kind: 'array' | 'height' | 'rgba' | 'waterField',
   r = 0,
   g = 0,
   b = 0,
@@ -14,17 +14,31 @@ export function makeTerrainFallbackTexture(
   const t =
     kind === 'height'
       ? new THREE.DataTexture(new Float32Array([0]), 1, 1, THREE.RedFormat, THREE.FloatType)
-      : kind === 'array'
-        ? new THREE.DataArrayTexture(new Uint8Array([r, g, b, a, r, g, b, a, r, g, b, a]), 1, 1, 3)
-        : new THREE.DataTexture(
-            new Uint8Array([r, g, b, a]),
+      : kind === 'waterField'
+        ? new THREE.DataTexture(
+            new Float32Array([0, 0, -10000, 400]),
             1,
             1,
             THREE.RGBAFormat,
-            THREE.UnsignedByteType,
-          );
+            THREE.FloatType,
+          )
+        : kind === 'array'
+          ? new THREE.DataArrayTexture(
+              new Uint8Array([r, g, b, a, r, g, b, a, r, g, b, a]),
+              1,
+              1,
+              3,
+            )
+          : new THREE.DataTexture(
+              new Uint8Array([r, g, b, a]),
+              1,
+              1,
+              THREE.RGBAFormat,
+              THREE.UnsignedByteType,
+            );
   t.wrapS = t.wrapT = kind === 'array' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  t.minFilter = t.magFilter = kind === 'height' ? THREE.NearestFilter : THREE.LinearFilter;
+  t.minFilter = t.magFilter =
+    kind === 'height' || kind === 'waterField' ? THREE.NearestFilter : THREE.LinearFilter;
   t.colorSpace = colorSpace;
   t.generateMipmaps = false;
   t.needsUpdate = true;
@@ -76,6 +90,114 @@ export function createTerrainHeightSampler(
       f.y,
     );
   });
+}
+
+export function createTerrainRgbaFloatSampler(
+  texNode: TexVec4,
+  uDomain: THREE.UniformNode<'vec4', THREE.Vector4>,
+  uHeightGrid: THREE.UniformNode<'vec4', THREE.Vector4>,
+) {
+  return tsl.Fn(([xz]: [N2]): N4 => {
+    const gridPos = clamp(xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0)).mul(
+      uHeightGrid.z,
+    );
+    const maxC = vec2(uHeightGrid.x.sub(1.0), uHeightGrid.y.sub(1.0));
+    const base = tsl.floor(gridPos);
+    const f = tsl.fract(gridPos);
+    const ld = (ox: number, oz: number) =>
+      tsl.textureLoad(
+        texNode,
+        tsl.ivec2(clamp(base.add(vec2(ox, oz)), vec2(0.0), maxC)),
+        tsl.int(0),
+      );
+    return tsl.mix(tsl.mix(ld(0, 0), ld(1, 0), f.x), tsl.mix(ld(0, 1), ld(1, 1), f.x), f.y);
+  });
+}
+
+export function createTerrainValidWaterSurfaceSampler(
+  texNode: TexVec4,
+  uDomain: THREE.UniformNode<'vec4', THREE.Vector4>,
+  uHeightGrid: THREE.UniformNode<'vec4', THREE.Vector4>,
+) {
+  return tsl.Fn(([xz]: [N2]): N3 => {
+    const gridPos = clamp(xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0)).mul(
+      uHeightGrid.z,
+    );
+    const maxC = vec2(uHeightGrid.x.sub(1.0), uHeightGrid.y.sub(1.0));
+    const base = tsl.floor(gridPos);
+    const f = tsl.fract(gridPos);
+    const sf = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+    const ld = (ox: number, oz: number) =>
+      tsl.textureLoad(
+        texNode,
+        tsl.ivec2(clamp(base.add(vec2(ox, oz)), vec2(0.0), maxC)),
+        tsl.int(0),
+      );
+    const t00 = ld(0, 0);
+    const t10 = ld(1, 0);
+    const t01 = ld(0, 1);
+    const t11 = ld(1, 1);
+    const oneMinusX = float(1.0).sub(sf.x);
+    const oneMinusY = float(1.0).sub(sf.y);
+    const b00 = oneMinusX.mul(oneMinusY);
+    const b10 = sf.x.mul(oneMinusY);
+    const b01 = oneMinusX.mul(sf.y);
+    const b11 = sf.x.mul(sf.y);
+    const w00 = select(t00.z.greaterThan(-9000.0), b00, float(0.0));
+    const w10 = select(t10.z.greaterThan(-9000.0), b10, float(0.0));
+    const w01 = select(t01.z.greaterThan(-9000.0), b01, float(0.0));
+    const w11 = select(t11.z.greaterThan(-9000.0), b11, float(0.0));
+    const wSum = w00.add(w10).add(w01).add(w11);
+    const zSum = t00.z.mul(w00).add(t10.z.mul(w10)).add(t01.z.mul(w01)).add(t11.z.mul(w11));
+    const waterY = select(wSum.greaterThan(0.0001), zSum.div(wSum), float(-10000.0));
+    const shoreDistM = t00.w.mul(b00).add(t10.w.mul(b10)).add(t01.w.mul(b01)).add(t11.w.mul(b11));
+    return vec3(waterY, wSum, shoreDistM);
+  });
+}
+
+function hashValue2D(p: N2): NF {
+  return tsl.fract(tsl.sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453123));
+}
+
+function quinticValueNoise2D(p: N2): NF {
+  const i = tsl.floor(p);
+  const f = tsl.fract(p);
+  const u = f
+    .mul(f)
+    .mul(f)
+    .mul(f.mul(f.mul(6.0).sub(15.0)).add(10.0));
+  const a = hashValue2D(i);
+  const b = hashValue2D(i.add(vec2(1.0, 0.0)));
+  const c = hashValue2D(i.add(vec2(0.0, 1.0)));
+  const d = hashValue2D(i.add(vec2(1.0, 1.0)));
+  return tsl.mix(tsl.mix(a, b, u.x), tsl.mix(c, d, u.x), u.y);
+}
+
+export function evaluateShoreMicroFbm2D(worldXZ: N2): N3 {
+  const p0 = worldXZ.mul(0.118);
+  const p1 = vec2(
+    worldXZ.x.mul(0.285).sub(worldXZ.y.mul(0.214)),
+    worldXZ.x.mul(0.214).add(worldXZ.y.mul(0.285)),
+  ).add(vec2(19.3, -11.7));
+  const p2 = vec2(
+    worldXZ.x.mul(0.76).add(worldXZ.y.mul(0.74)),
+    worldXZ.y.mul(0.76).sub(worldXZ.x.mul(0.74)),
+  ).add(vec2(-7.1, 23.9));
+  const n0 = quinticValueNoise2D(p0);
+  const n1 = quinticValueNoise2D(p1);
+  const n2 = quinticValueNoise2D(p2);
+  const fbm = n0.mul(0.54).add(n1.mul(0.3)).add(n2.mul(0.16));
+  const wx = quinticValueNoise2D(p0.add(vec2(31.4, -17.8)))
+    .mul(0.65)
+    .add(n1.mul(0.35))
+    .mul(2.0)
+    .sub(1.0);
+  const wz = quinticValueNoise2D(p0.add(vec2(-22.6, 41.2)))
+    .mul(0.65)
+    .add(n2.mul(0.35))
+    .mul(2.0)
+    .sub(1.0);
+  return vec3(fbm, wx, wz);
 }
 
 export function sampleHexLayer(

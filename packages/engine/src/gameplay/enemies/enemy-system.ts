@@ -6,6 +6,9 @@ import {
   type LevelInstance,
 } from '@free-world/shared';
 import type { GltfAssetLoader } from '../../core/asset-registry';
+import { computeWadeRatio, computeWadeSpeedScale } from '../player/locomotion-fsm';
+import { createWaterSampleResult, type WaterQueryService } from '../water/water-query';
+import type { WaterSplashSystem } from '../water/water-splash-system';
 import { isInstanceEffectivelyVisible } from '../world-props-builder';
 import {
   advanceEnemyAttackPhase,
@@ -53,6 +56,11 @@ export type {
   Vec3Like,
 };
 
+export const ENEMY_DEEP_WATER_STOP_DEPTH_M = 1.25;
+const ENEMY_FORWARD_WATER_PROBE_M = 1.0;
+const ENEMY_WATER_WADE_MIN_SPEED_SCALE = 0.58;
+const ENEMY_WATER_RIPPLE_INTERVAL_SEC = 0.22;
+
 export interface DynamicEnemySpawnOptions {
   id?: string | undefined;
   position: [number, number, number];
@@ -70,6 +78,11 @@ export class EnemySystem {
 
   private physics: EnemyPhysicsBridge | null;
   private sampleTerrainHeight: ((x: number, z: number) => number) | null;
+  private waterQuery: WaterQueryService | null = null;
+  private waterSplash: WaterSplashSystem | null = null;
+  private readonly waterSample = createWaterSampleResult();
+  private readonly waterProbeSample = createWaterSampleResult();
+  private readonly wakeCooldownByEnemyId = new Map<string, number>();
   private usePrimitiveFallback: boolean;
   private assetsBundle: EnemyAssetsBundle | null = null;
   private dynamicCounter = 1;
@@ -110,6 +123,14 @@ export class EnemySystem {
 
   setTerrainSampler(sampler: ((x: number, z: number) => number) | null): void {
     this.sampleTerrainHeight = sampler;
+  }
+
+  setWaterQuery(waterQuery: WaterQueryService | null): void {
+    this.waterQuery = waterQuery;
+  }
+
+  setWaterSplashSystem(waterSplash: WaterSplashSystem | null): void {
+    this.waterSplash = waterSplash;
   }
 
   setUsePrimitiveFallback(enabled: boolean): void {
@@ -265,13 +286,26 @@ export class EnemySystem {
     return true;
   }
 
-  update(dt: number, playerPos: Vec3Like | null, playerDead = false): EnemyFrameResult {
+  update(
+    dt: number,
+    playerPos: Vec3Like | null,
+    playerDead = false,
+    elapsedSec = 0,
+  ): EnemyFrameResult {
     const activeAttackHits: EnemyAttackHit[] = [];
     const defeatedEvents: EnemyDefeatedEvent[] = [];
     let aliveCount = 0;
     const stepDt = Math.max(0, dt);
     for (const rec of this.records.values()) {
-      this.stepEnemy(rec, stepDt, playerPos, playerDead, activeAttackHits, defeatedEvents);
+      this.stepEnemy(
+        rec,
+        stepDt,
+        elapsedSec,
+        playerPos,
+        playerDead,
+        activeAttackHits,
+        defeatedEvents,
+      );
       if (rec.state !== 'Dead') aliveCount++;
     }
     return { activeAttackHits, defeatedEvents, aliveCount };
@@ -280,6 +314,7 @@ export class EnemySystem {
   private stepEnemy(
     rec: EnemyRecord,
     stepDt: number,
+    elapsedSec: number,
     playerPos: Vec3Like | null,
     playerDead: boolean,
     hits: EnemyAttackHit[],
@@ -382,6 +417,52 @@ export class EnemySystem {
               : 0;
     }
 
+    let wadingSpeedScale = 1.0;
+    let wadeRatio = 0;
+    let submergedDepthM = 0;
+    let flowVx = 0;
+    let flowVz = 0;
+    let surfaceY = rec.position.y;
+    let blockedByDeepWater = false;
+
+    if (this.waterQuery && this.waterQuery.hasFieldData()) {
+      const sample = this.waterQuery.sampleWaterAt(
+        rec.position.x,
+        rec.position.z,
+        elapsedSec,
+        this.waterSample,
+      );
+      if (sample.hasWater) {
+        surfaceY = sample.surfaceY;
+        submergedDepthM = Math.max(0, sample.surfaceY - rec.position.y);
+        wadingSpeedScale = computeWadeSpeedScale(submergedDepthM, ENEMY_WATER_WADE_MIN_SPEED_SCALE);
+        wadeRatio = computeWadeRatio(submergedDepthM);
+        flowVx = sample.flowVx;
+        flowVz = sample.flowVz;
+      }
+
+      if (rec.state === 'Chase' && dist > 1e-4) {
+        const probeX = rec.position.x + dirX * ENEMY_FORWARD_WATER_PROBE_M;
+        const probeZ = rec.position.z + dirZ * ENEMY_FORWARD_WATER_PROBE_M;
+        const probe = this.waterQuery.sampleWaterAt(
+          probeX,
+          probeZ,
+          elapsedSec,
+          this.waterProbeSample,
+        );
+        const probeGroundY = this.sampleTerrainHeight
+          ? this.sampleTerrainHeight(probeX, probeZ)
+          : probe.bedY;
+        const probeDepthM = probe.hasWater ? Math.max(0, probe.surfaceY - probeGroundY) : 0;
+        if (probeDepthM >= ENEMY_DEEP_WATER_STOP_DEPTH_M) {
+          blockedByDeepWater = true;
+        }
+      }
+    }
+
+    const effectiveChaseSpeed = blockedByDeepWater ? 0 : ai.chaseSpeed * wadingSpeedScale;
+    const prevX = rec.position.x;
+    const prevZ = rec.position.z;
     const loco = stepEnemyLocomotion({
       state: rec.state,
       posX: rec.position.x,
@@ -392,19 +473,47 @@ export class EnemySystem {
       dirZ,
       distToPlayer: dist,
       yaw: rec.yaw,
-      chaseSpeed: ai.chaseSpeed,
+      chaseSpeed: effectiveChaseSpeed,
       knockbackVelX: rec.knockbackVel.x,
       knockbackVelZ: rec.knockbackVel.z,
       knockbackTimer: rec.knockbackTimer,
       dt: stepDt,
     });
-    rec.position.x = loco.posX;
-    rec.position.z = loco.posZ;
+    rec.position.x = loco.posX + flowVx * wadeRatio * stepDt;
+    rec.position.z = loco.posZ + flowVz * wadeRatio * stepDt;
     rec.yaw = loco.yaw;
     rec.knockbackTimer = loco.knockbackTimer;
     if (this.sampleTerrainHeight) {
       rec.position.y = this.sampleTerrainHeight(rec.position.x, rec.position.z);
     }
+
+    const movedDist = Math.hypot(rec.position.x - prevX, rec.position.z - prevZ);
+    const enemyMoved = !blockedByDeepWater && loco.moving && movedDist > 1e-4;
+    if (this.waterQuery && submergedDepthM >= 0.02 && enemyMoved) {
+      const nextWakeCooldown = (this.wakeCooldownByEnemyId.get(rec.id) ?? 0) - stepDt;
+      if (nextWakeCooldown <= 0) {
+        const vx = stepDt > 1e-5 ? (rec.position.x - prevX) / stepDt : 0;
+        const vz = stepDt > 1e-5 ? (rec.position.z - prevZ) / stepDt : 0;
+        this.waterQuery.emitRippleImpulse({
+          worldX: rec.position.x,
+          worldZ: rec.position.z,
+          radiusM: 0.45,
+          strength: 0.25 + wadeRatio * 0.25,
+          velocityX: vx,
+          velocityZ: vz,
+        });
+        this.waterSplash?.emitFootstepSplash(
+          rec.position.x,
+          surfaceY,
+          rec.position.z,
+          0.65 + wadeRatio * 0.45,
+        );
+        this.wakeCooldownByEnemyId.set(rec.id, ENEMY_WATER_RIPPLE_INTERVAL_SEC);
+      } else {
+        this.wakeCooldownByEnemyId.set(rec.id, nextWakeCooldown);
+      }
+    }
+
     rec.root.position.copy(rec.position);
     rec.root.rotation.set(0, rec.yaw, 0);
     if (rec.colliderHandle !== null && this.physics) {
@@ -414,7 +523,12 @@ export class EnemySystem {
         rec.position.z,
       ]);
     }
-    this.playClip(rec, clipForEnemyState(rec.state, loco.moving));
+    const desiredClip = clipForEnemyState(rec.state, enemyMoved);
+    this.playClip(rec, desiredClip);
+    const walkAction = rec.actions['Walking_A'];
+    if (walkAction && rec.currentClip === 'Walking_A') {
+      walkAction.timeScale = Math.max(0.45, wadingSpeedScale);
+    }
     rec.mixer?.update(stepDt);
     rec.damageTakenThisFrame = false;
     syncEnemyEntityTraits(rec);
@@ -433,6 +547,7 @@ export class EnemySystem {
       this.physics.unregisterCollider(rec.colliderHandle);
     }
     if (rec.entity.isAlive()) rec.entity.destroy();
+    this.wakeCooldownByEnemyId.delete(id);
     this.records.delete(id);
   }
 

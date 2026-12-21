@@ -140,6 +140,89 @@ export const TerrainConstraintSchema = z.object({
   targetHeightM: z.number(),
 });
 
+export const WATER_OPTICAL_PRESET_IDS = [
+  'AlpineClear',
+  'MountainStream',
+  'SiltyRiver',
+  'DeepOcean',
+] as const;
+
+export const WaterOpticalPresetIdSchema = z.enum(WATER_OPTICAL_PRESET_IDS);
+
+export const WaterOpticalOverrideSchema = z.object({
+  extinctionRgbPerM: Vec3Schema,
+  scatterAlbedoLinear: Vec3Schema,
+  foamIntensityScale: z.number().min(0).max(3),
+  causticsIntensityScale: z.number().min(0).max(3),
+});
+
+export const OceanConfigSchema = z.object({
+  enabled: z.boolean(),
+  seaLevelM: z.number().min(-120).max(120),
+  airWallHalfExtentM: z.number().min(160).max(792),
+  coastalBeachWidthM: z.number().min(0).max(120),
+  waveAmplitudeScale: z.number().min(0).max(3),
+  opticalPreset: WaterOpticalPresetIdSchema,
+  opticalOverride: WaterOpticalOverrideSchema.nullable(),
+});
+
+export const LakeElevationModeSchema = z.enum(['AutoBasinFit', 'Manual']);
+
+export const LakeShelfProfileSchema = z.enum(['SandyBeach', 'AlpineTarn', 'TerracedFord']);
+
+export const RiverNodeSchema = z.object({
+  xzM: Vec2Schema,
+  halfWidthM: z.number().min(0.5).max(120),
+  depthM: z.number().min(0.1).max(30),
+  elevationOffsetM: z.number().min(-40).max(40),
+});
+
+export const LakeWaterBodySchema = z.object({
+  kind: z.literal('Lake'),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  enabled: z.boolean(),
+  pointsXzM: z.array(Vec2Schema).min(3),
+  elevationMode: LakeElevationModeSchema,
+  surfaceElevationM: z.number().min(-150).max(300),
+  maxDepthM: z.number().min(0.2).max(60),
+  shelfWidthM: z.number().min(0).max(120),
+  shelfProfile: LakeShelfProfileSchema,
+  embankmentSlopeRatio: z.number().min(0.4).max(8),
+  opticalPreset: WaterOpticalPresetIdSchema,
+  opticalOverride: WaterOpticalOverrideSchema.nullable(),
+});
+
+export const RiverWaterBodySchema = z.object({
+  kind: z.literal('River'),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  enabled: z.boolean(),
+  nodes: z.array(RiverNodeSchema).min(2),
+  minHydraulicSlope: z.number().min(0).max(0.2),
+  incisionDepthM: z.number().min(0).max(20),
+  bankBlendM: z.number().min(0.5).max(80),
+  flowSpeedScale: z.number().min(0).max(4),
+  opticalPreset: WaterOpticalPresetIdSchema,
+  opticalOverride: WaterOpticalOverrideSchema.nullable(),
+});
+
+export const IslandWaterBodySchema = z.object({
+  kind: z.literal('Island'),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  enabled: z.boolean(),
+  pointsXzM: z.array(Vec2Schema).min(3),
+  crestAboveWaterM: z.number().min(0.1).max(40),
+  shoreFalloffM: z.number().min(0.5).max(80),
+});
+
+export const WaterBodySchema = z.discriminatedUnion('kind', [
+  LakeWaterBodySchema,
+  RiverWaterBodySchema,
+  IslandWaterBodySchema,
+]);
+
 export const TerrainRecipeSchema = z.object({
   schemaMajor: z.number().int(),
   generatorContract: z.number().int(),
@@ -147,6 +230,8 @@ export const TerrainRecipeSchema = z.object({
   domain: TerrainDomainSchema,
   playableCore: TerrainPlayableCoreSchema.nullable(),
   naturalBoundary: TerrainNaturalBoundarySchema.nullable(),
+  ocean: OceanConfigSchema,
+  waterBodies: z.array(WaterBodySchema),
   operators: z.array(TerrainOperatorSchema),
   constraints: z.array(TerrainConstraintSchema),
   requiredOutputs: z.array(z.enum(['Height', 'SemanticWeights', 'GameplayMask'])),
@@ -182,6 +267,12 @@ export const MacroSurfaceChannelSchema = z.object({
   clearcoatRoughness: z.number().min(0).max(1),
 });
 
+export const ShoreWetnessConfigSchema = z.object({
+  wetBandHeightM: z.number().min(0).max(5),
+  porosityDarkeningScale: z.number().min(0).max(1.5),
+  wetClearcoatStrength: z.number().min(0).max(1),
+});
+
 export const TerrainMaterialSchema = z.object({
   schemaMajor: z.number().int(),
   textures: z.object({
@@ -196,7 +287,11 @@ export const TerrainMaterialSchema = z.object({
     dirt: MacroSurfaceChannelSchema,
     rock: MacroSurfaceChannelSchema,
     damp: MacroSurfaceChannelSchema,
+    coastalSand: MacroSurfaceChannelSchema,
+    riverPebble: MacroSurfaceChannelSchema,
+    siltMud: MacroSurfaceChannelSchema,
   }),
+  shoreWetness: ShoreWetnessConfigSchema,
   detailLod: z.object({
     dampTintLinear: Vec3Schema,
     dampStrength: z.number().min(0).max(1),
@@ -217,6 +312,17 @@ export const TerrainMaterialCatalogSchema = z.object({
     .catchall(TerrainMaterialSchema),
 });
 
+export type WaterOpticalPresetId = z.infer<typeof WaterOpticalPresetIdSchema>;
+export type WaterOpticalOverride = z.infer<typeof WaterOpticalOverrideSchema>;
+export type OceanConfig = z.infer<typeof OceanConfigSchema>;
+export type LakeElevationMode = z.infer<typeof LakeElevationModeSchema>;
+export type LakeShelfProfile = z.infer<typeof LakeShelfProfileSchema>;
+export type RiverNode = z.infer<typeof RiverNodeSchema>;
+export type LakeWaterBody = z.infer<typeof LakeWaterBodySchema>;
+export type RiverWaterBody = z.infer<typeof RiverWaterBodySchema>;
+export type IslandWaterBody = z.infer<typeof IslandWaterBodySchema>;
+export type WaterBody = z.infer<typeof WaterBodySchema>;
+export type ShoreWetnessConfig = z.infer<typeof ShoreWetnessConfigSchema>;
 export type TerrainProfile = z.infer<typeof TerrainProfileSchema>;
 export type TerrainOperator = z.infer<typeof TerrainOperatorSchema>;
 export type TerrainConstraint = z.infer<typeof TerrainConstraintSchema>;

@@ -168,7 +168,7 @@ export function CombatFeelInspector({ store, engineHost, mode, onLog }: StudioIn
 
       <Accordion
         type="multiple"
-        defaultValue={['locomotion', 'dodge', 'camera', 'weapons', 'enemies']}
+        defaultValue={['locomotion', 'water', 'dodge', 'camera', 'weapons', 'enemies']}
       >
         <CombatPlayerPanels
           profile={profile}

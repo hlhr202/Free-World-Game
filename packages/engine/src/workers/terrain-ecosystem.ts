@@ -25,6 +25,12 @@ export const STRUCTURAL_ROCK_CAP = 1024;
 const ALPINE_TIMBERLINE_MAX_ELEVATION_M = 96.0;
 const SUBALPINE_TREELINE_UPPER_BAND_M = 66.0;
 const DENSE_GRASS_ALPINE_CAP_M = 112.0;
+const TREE_MIN_ABOVE_WATER_M = 0.25;
+const TREE_MIN_SHORE_SIGNED_DIST_M = 2.0;
+const SPARSE_MIN_ABOVE_WATER_M = 0.08;
+const RAPID_ROCK_MIN_ABOVE_WATER_M = -1.2;
+const RAPID_ROCK_MAX_ABOVE_WATER_M = 0.4;
+const RAPID_ROCK_MIN_FLOW_SPEED_MPS = 0.75;
 
 export const SPARSE_SPECIES_IDS = [
   'woodland_low_shrub_v1',
@@ -155,8 +161,16 @@ function sampleEcologyAt(snap: TerrainSnapshotResult, wx: number, wz: number) {
     (arr[i10 * 4 + ch] ?? 0) * w10 +
     (arr[i01 * 4 + ch] ?? 0) * w01 +
     (arr[i11 * 4 + ch] ?? 0) * w11;
+  const y = bilinearSampleField(snap.heights513, snap.domain, wx, wz);
+  const flowVx = bilerp4(snap.waterField513, 0);
+  const flowVz = bilerp4(snap.waterField513, 1);
+  const waterSurfaceY = bilerp4(snap.waterField513, 2);
+  const shoreSignedDistM = bilerp4(snap.waterField513, 3);
   return {
-    y: bilinearSampleField(snap.heights513, snap.domain, wx, wz),
+    y,
+    aboveWaterM: y - waterSurfaceY,
+    shoreSignedDistM,
+    flowSpeedMps: Math.hypot(flowVx, flowVz),
     slopeDeg: Math.acos(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI),
     moisture: bilerp4(snap.signals513, 1),
     exposure: bilerp4(snap.signals513, 2),
@@ -238,9 +252,22 @@ function sampleSparseLattice(
       const wz = minZ + (cz + toUnit(h1)) * spacingM;
       if (isInsideArena(wx, wz, arenaOrigin, arenaSpawn)) continue;
       if (minDistToConstraints(wx, wz, recipe.constraints) < clearanceM) continue;
-      const sample = sampleEcologyAt(snap, wx, wz);
-      if (!passesEcology(sample, eco)) continue;
       const [v0, v1, v2, v3] = hashCellSlot(ecoSeed, tag + 1, cx, cz, h2 & 0xff);
+      const sample = sampleEcologyAt(snap, wx, wz);
+      const sp = pickSpecies(v3);
+      if (sp === 4) {
+        const isRapidInstreamBoulder =
+          sample.aboveWaterM >= RAPID_ROCK_MIN_ABOVE_WATER_M &&
+          sample.aboveWaterM <= RAPID_ROCK_MAX_ABOVE_WATER_M &&
+          sample.flowSpeedMps >= RAPID_ROCK_MIN_FLOW_SPEED_MPS;
+        if (!isRapidInstreamBoulder) {
+          if (sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M) continue;
+          if (!passesEcology(sample, eco)) continue;
+        }
+      } else {
+        if (sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M) continue;
+        if (!passesEcology(sample, eco)) continue;
+      }
       candidates.push({
         p: h2,
         x: wx,
@@ -249,7 +276,7 @@ function sampleSparseLattice(
         yaw: toUnit(v0) * Math.PI * 2,
         sXZ: 0.78 + toUnit(v1) * 0.44,
         sY: 0.78 + toUnit(v2) * 0.44,
-        sp: pickSpecies(v3),
+        sp,
         vr: (v3 >>> 8) % 6,
       });
     }
@@ -320,6 +347,12 @@ export function generateEcosystemPlacements(
         if (isInsideArena(wx, wz, 18.5, 11.0)) continue;
         if (minDistToConstraints(wx, wz, recipe.constraints) < clearanceM) continue;
         const sample = sampleEcologyAt(snapshot, wx, wz);
+        if (
+          sample.aboveWaterM < TREE_MIN_ABOVE_WATER_M ||
+          sample.shoreSignedDistM < TREE_MIN_SHORE_SIGNED_DIST_M
+        ) {
+          continue;
+        }
         if (!passesEcology(sample, eco)) continue;
         const soilCover = sample.grass + sample.damp;
         const subalpineTreeAffinity =
@@ -480,8 +513,11 @@ export function generateEcosystemPlacements(
           exp,
         );
       const gpFade = Math.pow(1 - clamp01(gp), 1.6);
+      const aboveWaterM =
+        (snapshot.heights513[i] ?? 0) - (snapshot.waterField513[i * 4 + 2] ?? -10000);
+      const waterFade = smoothstep(0.08, 0.65, aboveWaterM);
       featheredDenseCoverage = clamp01(
-        hFade * sFade * gFade * dFade * rFade * mFade * eFade * gpFade,
+        hFade * sFade * gFade * dFade * rFade * mFade * eFade * gpFade * waterFade,
       );
     }
     vegMacro513[i * 4] = Math.round(featheredDenseCoverage * 255);

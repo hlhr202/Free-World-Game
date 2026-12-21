@@ -101,7 +101,13 @@ export class WeaponController {
   update(i: wt.WeaponTickInput): wt.WeaponTickOutput {
     const out = wt.createEmptyWeaponOutput();
     const arch = this.getActiveArchetype();
-    if (i.locomotion === 'Dead' || i.locomotion === 'HitStagger' || i.locomotion === 'Dodging') {
+    if (
+      i.locomotion === 'Dead' ||
+      i.locomotion === 'HitStagger' ||
+      i.locomotion === 'Dodging' ||
+      i.locomotion === 'Swimming' ||
+      i.waterCombatDisabled
+    ) {
       this.reset(false);
       return out;
     }
@@ -346,7 +352,11 @@ export class WeaponController {
     this.ammo = wt.advanceReload(this.ammo, dt);
 
     const canAim =
-      this.ammo.reloadRemaining <= 0 && i.grounded && i.secondaryHeld && !i.secondaryReleased;
+      !i.aimBlocked &&
+      this.ammo.reloadRemaining <= 0 &&
+      i.grounded &&
+      i.secondaryHeld &&
+      !i.secondaryReleased;
     if (canAim && !this.aiming) {
       this.aiming = true;
       out.rigAction = {

@@ -7,6 +7,23 @@ export type StudioInspectorTab = 'node' | 'terrain' | 'combat';
 export type StudioBottomTab = 'assets' | 'console' | 'profiler';
 export type ViewportToolMode = 'hand' | 'translate' | 'rotate' | 'scale' | 'spline';
 
+export type WaterHandlePart = 'center' | 'elevation' | 'widthLeft' | 'widthRight';
+
+export type WaterCreationMode =
+  | null
+  | 'lake-polygon'
+  | 'river-draw'
+  | 'spring-valley'
+  | 'island-place';
+
+export interface WaterConfluenceSnapInfo {
+  targetName: string;
+  targetKind: 'Lake' | 'Ocean';
+  targetElevationM: number;
+  worldX: number;
+  worldZ: number;
+}
+
 export type StudioSelection =
   | { kind: 'instances'; ids: string[]; primaryId: string }
   | { kind: 'group'; groupId: string }
@@ -17,7 +34,13 @@ export type StudioSelection =
       chainIndex: number;
       pointIndex?: number | undefined;
     }
-  | { kind: 'world'; section: 'terrain' | 'combat' | 'sky' }
+  | {
+      kind: 'waterBody';
+      waterBodyId: string;
+      pointIndex?: number | undefined;
+      handlePart?: WaterHandlePart | undefined;
+    }
+  | { kind: 'world'; section: 'terrain' | 'water' | 'combat' | 'sky' }
   | null;
 
 export type StudioDragAssetPayload =
@@ -40,8 +63,11 @@ export interface StudioInspectorProps {
   selection: StudioSelection;
   onSelect: (selection: StudioSelection) => void;
   onSnapInstancesToGround?: ((instanceIds: string[]) => void) | undefined;
-  onFocusSelection?: (() => void) | undefined;
+  onFocusSelection?: ((override?: StudioSelection) => void) | undefined;
   onActivateSplineTool?: (() => void) | undefined;
+  waterCreationMode?: WaterCreationMode | undefined;
+  onStartWaterCreation?: ((mode: WaterCreationMode) => void) | undefined;
+  onCreateWaterInFront?: ((kind: 'Lake' | 'Island') => void) | undefined;
   onLog?: ((message: string, level?: StudioLogEntry['level']) => void) | undefined;
 }
 

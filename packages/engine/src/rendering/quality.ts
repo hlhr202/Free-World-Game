@@ -59,6 +59,15 @@ export interface ResolvedQualityPolicy {
     densityScale: number;
     projectedErrorPx: number;
   };
+  water: {
+    enabled: boolean;
+    waveMode: 'analytic' | 'ifft';
+    spectrumResolution: number;
+    rippleMode: 'analytic' | 'pde';
+    rippleResolution: number;
+    ssrSteps: number;
+    caustics: boolean;
+  };
   post: {
     antiAliasing: 'fxaa' | 'traa';
     bloom: boolean;
@@ -155,6 +164,15 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       densityScale: 0.55,
       projectedErrorPx: 0.9,
     },
+    water: {
+      enabled: true,
+      waveMode: 'analytic',
+      spectrumResolution: 0,
+      rippleMode: 'analytic',
+      rippleResolution: 0,
+      ssrSteps: 0,
+      caustics: false,
+    },
     post: {
       antiAliasing: 'fxaa',
       bloom: true,
@@ -185,7 +203,7 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       mode: 'gtao',
       sliceCount: 2,
       stepCount: 8,
-      resolutionScale: 0.75,
+      resolutionScale: 0.5,
     },
     ssr: {
       enabled: true,
@@ -215,6 +233,15 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       densityScale: 1.0,
       projectedErrorPx: 0.5,
     },
+    water: {
+      enabled: true,
+      waveMode: 'ifft',
+      spectrumResolution: 128,
+      rippleMode: 'pde',
+      rippleResolution: 256,
+      ssrSteps: 10,
+      caustics: true,
+    },
     post: {
       antiAliasing: 'traa',
       bloom: true,
@@ -243,8 +270,8 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
     },
     gi: {
       mode: 'ssgi',
-      sliceCount: 2,
-      stepCount: 10,
+      sliceCount: 3,
+      stepCount: 12,
       resolutionScale: 0.5,
     },
     ssr: {
@@ -274,6 +301,15 @@ const QUALITY_POLICIES: Record<QualityTier, ResolvedQualityPolicy> = {
       enabled: true,
       densityScale: 1.15,
       projectedErrorPx: 0.5,
+    },
+    water: {
+      enabled: true,
+      waveMode: 'ifft',
+      spectrumResolution: 256,
+      rippleMode: 'pde',
+      rippleResolution: 256,
+      ssrSteps: 16,
+      caustics: true,
     },
     post: {
       antiAliasing: 'traa',

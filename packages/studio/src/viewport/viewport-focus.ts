@@ -88,7 +88,11 @@ export function focusViewportOnSelection(params: {
   const { selection, store, cameraCtrl, helpers, splines, resolveSceneObject } = params;
   if (!selection) return;
 
-  if (selection.kind === 'constraint' || selection.kind === 'mountainChain') {
+  if (
+    selection.kind === 'constraint' ||
+    selection.kind === 'mountainChain' ||
+    selection.kind === 'waterBody'
+  ) {
     const b = splines.computeBounds(selection);
     if (b) cameraCtrl.focusPoint(b.center, b.radius);
     return;

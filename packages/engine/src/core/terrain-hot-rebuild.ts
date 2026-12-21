@@ -10,6 +10,7 @@ import type { ForestSystem } from '../rendering/foliage/forest-system';
 import type { GrassSystem } from '../rendering/foliage/grass-compute';
 import type { SparseFoliageSystem } from '../rendering/foliage/sparse-foliage';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
+import type { WaterSystem } from '../rendering/water/water-system';
 import {
   runTerrainWorker,
   type TerrainWorkerRunOptions,
@@ -34,6 +35,7 @@ export type TerrainWorkerRunner = (
 export interface TerrainHotRebuildOptions {
   store: DocumentStore;
   terrainSystem: TerrainSystem;
+  waterSystem?: WaterSystem | null | undefined;
   grassSystem: GrassSystem;
   forestSystem?: ForestSystem | null | undefined;
   sparseFoliageSystem: SparseFoliageSystem;
@@ -96,6 +98,7 @@ export function applyTerrainWorkerResultToSystems(
   opts: Pick<
     TerrainHotRebuildOptions,
     | 'terrainSystem'
+    | 'waterSystem'
     | 'grassSystem'
     | 'forestSystem'
     | 'sparseFoliageSystem'
@@ -103,8 +106,13 @@ export function applyTerrainWorkerResultToSystems(
     | 'gameplaySession'
     | 'onTerrainApplied'
   >,
+  recipe?: TerrainRecipe,
 ): void {
   opts.terrainSystem.applyWorkerResponse(res);
+  opts.waterSystem?.applyWorkerResponse(res);
+  if (recipe) {
+    opts.waterSystem?.applyRecipe(recipe);
+  }
   opts.grassSystem.applyTerrainData(res);
   opts.forestSystem?.applyTrees(res.trees, res.treeCount);
   opts.sparseFoliageSystem.applyTerrainData(res);
@@ -116,10 +124,14 @@ export function applyTerrainWorkerResultToSystems(
   });
   opts.gameplaySession.onTerrainReady({
     heights513: res.heights513,
+    waterField513: res.waterField513,
+    originX: res.domain.originX,
+    originZ: res.domain.originZ,
     samplesX: res.domain.samplesX,
     samplesZ: res.domain.samplesZ,
     extentX: res.domain.extentX,
     extentZ: res.domain.extentZ,
+    ocean: recipe?.ocean,
     trees: res.trees,
     treeCount: res.treeCount,
     rocks: opts.sparseFoliageSystem.getRockMetadata(),
@@ -181,7 +193,7 @@ export function createTerrainHotRebuildController(
       const res = await runner(recipe, vegetation, material, { signal: controller.signal });
       if (disposed || controller.signal.aborted || gen !== generation) return;
       activeAbort = null;
-      applyTerrainWorkerResultToSystems(res, options);
+      applyTerrainWorkerResultToSystems(res, options, recipe);
       setState({
         status: 'idle',
         lastBuildTimeMs: Math.round(res.buildTimeMs * 10) / 10,

@@ -1,7 +1,17 @@
 import type { ReactNode } from 'react';
-import { Camera, Flame, Footprints } from 'lucide-react';
-import type { GameplayProfile } from '@free-world/shared';
-import { AccordionContent, AccordionItem, AccordionTrigger, NumberScrubber } from '@free-world/ui';
+import { Camera, Flame, Footprints, Waves } from 'lucide-react';
+import type { DeepWaterRule, GameplayProfile } from '@free-world/shared';
+import {
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  NumberScrubber,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@free-world/ui';
 import type { CombatSectionId } from './combat-header-cards';
 import { SliderScrubberField } from './inspector-utils';
 
@@ -88,6 +98,149 @@ export function CombatPlayerPanels({
               updateProfile((p) => void (p.locomotion.jumpCutMultiplier = v), '调整松键起跳比例')
             }
             onTransactionStart={() => beginTx('调整松键起跳比例')}
+            onTransactionEnd={endTx}
+          />
+        </AccordionContent>
+      </AccordionItem>
+
+      <AccordionItem value="water">
+        <AccordionTrigger>
+          <span className="flex w-full items-center gap-1.5">
+            <Waves className="size-3.5 text-cyan-400" />
+            <span>角色涉水与深水游泳</span>
+            {renderSectionBadges('water', '角色涉水与深水游泳')}
+          </span>
+        </AccordionTrigger>
+        <AccordionContent contentClassName="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-medium text-muted-foreground">深水区交互规则</span>
+            <Select<DeepWaterRule>
+              value={profile.locomotion.water.deepWaterRule}
+              onValueChange={(val) => {
+                if (val) {
+                  updateProfile(
+                    (p) => void (p.locomotion.water.deepWaterRule = val),
+                    '切换深水区规则',
+                  );
+                }
+              }}
+            >
+              <SelectTrigger
+                aria-label="深水区交互规则"
+                data-testid="combat-deep-water-rule-select"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="StaminaSwim">耐力游泳 + 力竭冲回岸边</SelectItem>
+                <SelectItem value="FordOnlyReturn">仅浅滩涉水（入深水即冲回岸边）</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <SliderScrubberField
+            label="深涉水最低移速比例"
+            value={profile.locomotion.water.wadeMinSpeedScale}
+            min={0.2}
+            max={1}
+            step={0.02}
+            onChange={(v) =>
+              updateProfile(
+                (p) => void (p.locomotion.water.wadeMinSpeedScale = v),
+                '调整涉水最低移速比例',
+              )
+            }
+            onTransactionStart={() => beginTx('调整涉水最低移速比例')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="河道水流推力倍率"
+            value={profile.locomotion.water.currentDriftScale}
+            min={0}
+            max={3}
+            step={0.05}
+            onChange={(v) =>
+              updateProfile(
+                (p) => void (p.locomotion.water.currentDriftScale = v),
+                '调整河道水流推力',
+              )
+            }
+            onTransactionStart={() => beginTx('调整河道水流推力')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="常规游泳速度"
+            value={profile.locomotion.water.swimSpeedMps}
+            min={1}
+            max={12}
+            step={0.1}
+            unit="m/s"
+            onChange={(v) =>
+              updateProfile((p) => void (p.locomotion.water.swimSpeedMps = v), '调整常规游泳速度')
+            }
+            onTransactionStart={() => beginTx('调整常规游泳速度')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="冲刺游泳倍率"
+            value={profile.locomotion.water.swimSprintMultiplier}
+            min={1}
+            max={2.5}
+            step={0.02}
+            onChange={(v) =>
+              updateProfile(
+                (p) => void (p.locomotion.water.swimSprintMultiplier = v),
+                '调整冲刺游泳倍率',
+              )
+            }
+            onTransactionStart={() => beginTx('调整冲刺游泳倍率')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="常规游泳每秒耗体"
+            value={profile.locomotion.water.swimStaminaDrainPerSec}
+            min={0}
+            max={50}
+            step={0.5}
+            unit="/s"
+            onChange={(v) =>
+              updateProfile(
+                (p) => void (p.locomotion.water.swimStaminaDrainPerSec = v),
+                '调整游泳每秒耗体',
+              )
+            }
+            onTransactionStart={() => beginTx('调整游泳每秒耗体')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="冲刺游泳每秒耗体"
+            value={profile.locomotion.water.swimSprintStaminaDrainPerSec}
+            min={0}
+            max={80}
+            step={0.5}
+            unit="/s"
+            onChange={(v) =>
+              updateProfile(
+                (p) => void (p.locomotion.water.swimSprintStaminaDrainPerSec = v),
+                '调整冲刺游泳耗体',
+              )
+            }
+            onTransactionStart={() => beginTx('调整冲刺游泳耗体')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="力竭冲回岸边扣血比例"
+            value={profile.locomotion.water.exhaustionHpPenaltyRatio}
+            min={0}
+            max={0.5}
+            step={0.01}
+            onChange={(v) =>
+              updateProfile(
+                (p) => void (p.locomotion.water.exhaustionHpPenaltyRatio = v),
+                '调整力竭扣血比例',
+              )
+            }
+            onTransactionStart={() => beginTx('调整力竭扣血比例')}
             onTransactionEnd={endTx}
           />
         </AccordionContent>

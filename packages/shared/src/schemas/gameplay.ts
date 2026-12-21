@@ -13,6 +13,19 @@ export const AnimationPackSchema = z.object({
   knownClips: z.array(z.string()),
 });
 
+export const DeepWaterRuleSchema = z.enum(['StaminaSwim', 'FordOnlyReturn']);
+
+export const LocomotionWaterConfigSchema = z.object({
+  deepWaterRule: DeepWaterRuleSchema,
+  wadeMinSpeedScale: z.number().min(0.1).max(1),
+  currentDriftScale: z.number().min(0).max(3),
+  swimSpeedMps: z.number().min(0.5).max(15),
+  swimSprintMultiplier: z.number().min(1).max(3),
+  swimStaminaDrainPerSec: z.number().min(0).max(100),
+  swimSprintStaminaDrainPerSec: z.number().min(0).max(150),
+  exhaustionHpPenaltyRatio: z.number().min(0).max(0.95),
+});
+
 export const LocomotionConfigSchema = z.object({
   speed: z.number().positive(),
   rotationLerpSpeed: z.number().positive(),
@@ -22,6 +35,7 @@ export const LocomotionConfigSchema = z.object({
   gravity: z.number(),
   jumpSpeed: z.number().positive(),
   jumpCutMultiplier: z.number().min(0).max(1),
+  water: LocomotionWaterConfigSchema,
 });
 
 export const CameraConfigSchema = z.object({
@@ -234,6 +248,8 @@ export const GameplayCatalogSchema = z.object({
 });
 
 export type AnimationClipRef = z.infer<typeof AnimationClipRefSchema>;
+export type DeepWaterRule = z.infer<typeof DeepWaterRuleSchema>;
+export type LocomotionWaterConfig = z.infer<typeof LocomotionWaterConfigSchema>;
 export type LocomotionConfig = z.infer<typeof LocomotionConfigSchema>;
 export type CameraConfig = z.infer<typeof CameraConfigSchema>;
 export type PlayerCombatConfig = z.infer<typeof PlayerCombatConfigSchema>;

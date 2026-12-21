@@ -43,6 +43,9 @@ describe('resolveQualityPolicy', () => {
     expect(balanced.ibl.enabled).toBe(true);
     expect(balanced.ibl.skyEnvSize).toBe(128);
     expect(balanced.gi.mode).toBe('gtao');
+    expect(balanced.gi.sliceCount).toBe(2);
+    expect(balanced.gi.stepCount).toBe(8);
+    expect(balanced.gi.resolutionScale).toBe(0.5);
     expect(balanced.ssr.enabled).toBe(true);
     expect(balanced.ssr.stochastic).toBe(false);
     expect(balanced.clouds.renderScale).toBe(0.6);
@@ -60,7 +63,7 @@ describe('resolveQualityPolicy', () => {
     expect(balanced.post.aerialMoonScattering).toBe(false);
   });
 
-  it('configures high tier with temporal half-res SSGI, roughness-gated 0.5x stochastic SSR, 256 IBL, and amortized 512² cloud shadows', () => {
+  it('configures high tier with 3-slice half-res SSGI, roughness-gated 0.5x SSR, 256 IBL, and amortized 512² cloud shadows', () => {
     const high = resolveQualityPolicy('high');
     expect(high.cdlod.ordinarySsePx).toBe(1.25);
     expect(high.cdlod.skylineSsePx).toBe(0.65);
@@ -69,8 +72,8 @@ describe('resolveQualityPolicy', () => {
     expect(high.ibl.enabled).toBe(true);
     expect(high.ibl.skyEnvSize).toBe(256);
     expect(high.gi.mode).toBe('ssgi');
-    expect(high.gi.sliceCount).toBe(2);
-    expect(high.gi.stepCount).toBe(10);
+    expect(high.gi.sliceCount).toBe(3);
+    expect(high.gi.stepCount).toBe(12);
     expect(high.gi.resolutionScale).toBe(0.5);
     expect(high.ssr.enabled).toBe(true);
     expect(high.ssr.stochastic).toBe(false);

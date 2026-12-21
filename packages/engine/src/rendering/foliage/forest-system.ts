@@ -6,6 +6,11 @@ import type { ResolvedQualityPolicy } from '../quality';
 import { CASCADE_SHADOW_LAYER_BASE, MAX_SHADOW_CASCADES } from '../shadow-layers';
 import { toInstancedGeometry } from './foliage-direct-instancing';
 import {
+  DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
+  IMPOSTOR_TEXTURE_ANISOTROPY,
+  configureFoliageTextureAnisotropy,
+} from './foliage-specular-aa';
+import {
   ForestCpuCuller,
   TREE_LOD_ERRORS_M,
   extractTreePrims,
@@ -64,6 +69,12 @@ const prepWrap = (
   wrap: typeof THREE.RepeatWrapping | typeof THREE.ClampToEdgeWrapping,
 ): void => {
   tex.wrapS = tex.wrapT = wrap;
+  configureFoliageTextureAnisotropy(
+    tex,
+    wrap === THREE.ClampToEdgeWrapping
+      ? IMPOSTOR_TEXTURE_ANISOTROPY
+      : DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
+  );
   tex.needsUpdate = true;
 };
 

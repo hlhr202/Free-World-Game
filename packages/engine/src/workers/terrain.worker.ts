@@ -37,6 +37,9 @@ export interface TerrainWorkerSuccess {
   moisture513: Uint8Array;
   exposure513: Uint8Array;
   gameplayMask513: Uint8Array;
+  waterField513: Float32Array;
+  waterPreset513: Uint8Array;
+  sediment513: Uint8Array;
   trees: Float32Array;
   treeCount: number;
   sparseFoliage: Float32Array;
@@ -60,9 +63,19 @@ const ALPINE_GRANITE_START_ELEVATION_M = 58;
 const CIRQUE_SCREE_START_ELEVATION_M = 128;
 const CIRQUE_SCREE_MIN_CONCAVITY = 0.18;
 
+const SRGB_LUT_SIZE = 4096;
+const SRGB_LUT_MAX_INDEX = SRGB_LUT_SIZE - 1;
+const LINEAR_TO_SRGB_LUT = new Uint8Array(SRGB_LUT_SIZE);
+for (let i = 0; i < SRGB_LUT_SIZE; i++) {
+  const c = i / SRGB_LUT_MAX_INDEX;
+  LINEAR_TO_SRGB_LUT[i] = Math.round(
+    (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255,
+  );
+}
+
 const linearToSrgbByte = (v: number): number => {
-  const c = clamp01(v);
-  return Math.round((c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255);
+  const idx = v <= 0 ? 0 : v >= 1 ? SRGB_LUT_MAX_INDEX : (v * SRGB_LUT_MAX_INDEX + 0.5) | 0;
+  return LINEAR_TO_SRGB_LUT[idx] ?? 0;
 };
 
 function macroNoiseBand(wx: number, wz: number, cellM: number, seed: number): number {
@@ -100,6 +113,17 @@ function buildMacroSurface513(snap: TerrainSnapshotResult, material: TerrainMate
     material.macroSurface.dirt.roughness,
     material.macroSurface.rock.roughness,
     material.macroSurface.damp.roughness,
+  ] as const;
+
+  const sedPal = [
+    material.macroSurface.coastalSand.colorLinear,
+    material.macroSurface.riverPebble.colorLinear,
+    material.macroSurface.siltMud.colorLinear,
+  ] as const;
+  const sedRgh = [
+    material.macroSurface.coastalSand.roughness,
+    material.macroSurface.riverPebble.roughness,
+    material.macroSurface.siltMud.roughness,
   ] as const;
 
   for (let z = 0; z < samplesZ; z++) {
@@ -191,10 +215,31 @@ function buildMacroSurface513(snap: TerrainSnapshotResult, material: TerrainMate
         exp * 0.035 +
         Math.max(-0.03, Math.min(0.03, n256 * 0.012 + n512 * 0.018));
 
-      macro513[o4] = linearToSrgbByte(mr);
-      macro513[o4 + 1] = linearToSrgbByte(mg);
-      macro513[o4 + 2] = linearToSrgbByte(mb);
-      macro513[o4 + 3] = Math.round(clamp01(rough) * 255);
+      const sedBlend = (snap.sediment513[o4 + 3] ?? 0) / 255;
+      let finalR = mr;
+      let finalG = mg;
+      let finalB = mb;
+      let finalRough = rough;
+      if (sedBlend > 0.004) {
+        const s0 = (snap.sediment513[o4] ?? 0) / 255;
+        const s1 = (snap.sediment513[o4 + 1] ?? 0) / 255;
+        const s2 = (snap.sediment513[o4 + 2] ?? 0) / 255;
+        const sSum = Math.max(1e-5, s0 + s1 + s2);
+        const [ns0, ns1, ns2] = [s0 / sSum, s1 / sSum, s2 / sSum];
+        const sr = sedPal[0][0] * ns0 + sedPal[1][0] * ns1 + sedPal[2][0] * ns2 + broad * 0.45;
+        const sg = sedPal[0][1] * ns0 + sedPal[1][1] * ns1 + sedPal[2][1] * ns2 + broad * 0.35;
+        const sb = sedPal[0][2] * ns0 + sedPal[1][2] * ns1 + sedPal[2][2] * ns2 + broad * 0.25;
+        const sRough = sedRgh[0] * ns0 + sedRgh[1] * ns1 + sedRgh[2] * ns2;
+        finalR = mr + (sr - mr) * sedBlend;
+        finalG = mg + (sg - mg) * sedBlend;
+        finalB = mb + (sb - mb) * sedBlend;
+        finalRough = rough + (sRough - rough) * sedBlend;
+      }
+
+      macro513[o4] = linearToSrgbByte(finalR);
+      macro513[o4 + 1] = linearToSrgbByte(finalG);
+      macro513[o4 + 2] = linearToSrgbByte(finalB);
+      macro513[o4 + 3] = Math.round(clamp01(finalRough) * 255);
     }
   }
   return macro513;
@@ -234,6 +279,9 @@ export function buildTerrainWorkerPayload(req: TerrainWorkerRequest): TerrainWor
     moisture513,
     exposure513,
     gameplayMask513,
+    waterField513: snap.waterField513,
+    waterPreset513: snap.waterPreset513,
+    sediment513: snap.sediment513,
     trees: eco.trees,
     treeCount: eco.treeCount,
     sparseFoliage: eco.sparseFoliage,
@@ -256,6 +304,9 @@ export function collectTerrainTransferables(res: TerrainWorkerSuccess): Transfer
   add(res.moisture513);
   add(res.exposure513);
   add(res.gameplayMask513);
+  add(res.waterField513);
+  add(res.waterPreset513);
+  add(res.sediment513);
   add(res.trees);
   add(res.sparseFoliage);
   return Array.from(set);

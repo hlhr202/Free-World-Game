@@ -19,6 +19,12 @@ import {
   type ProjectileSpawnRequest,
   type Vec3Like,
 } from './weapon-types';
+import { createWaterSampleResult, type WaterQueryService } from '../water/water-query';
+import type { WaterSplashSystem } from '../water/water-splash-system';
+
+const ARROW_UNDERWATER_SPEED_RETAIN_PER_SEC = 0.15;
+const ARROW_UNDERWATER_EXTRA_GRAVITY_SCALE = 0.8;
+const ARROW_UNDERWATER_FALLBACK_EXTRA_GRAVITY_MPS2 = -12.0;
 
 export interface ProjectileInstance {
   id: number;
@@ -36,6 +42,7 @@ export interface ProjectileInstance {
   remainingLifetime: number;
   stuck: boolean;
   stuckTimer: number;
+  inWater: boolean;
   expired: boolean;
   hitMemory: number[];
   mesh: Object3D | null;
@@ -236,6 +243,7 @@ export class ProjectileManager {
   private templates: ProjectileVisualTemplates = {};
   private readonly tmpDir = new Vector3();
   private readonly tmpQuat = new Quaternion();
+  private readonly waterSample = createWaterSampleResult();
   private readonly fallbackArrowGeo = new BoxGeometry(0.06, 0.06, 0.65);
   private readonly fallbackArrowMat = new MeshStandardNodeMaterial({
     color: new Color(0xc8a464),
@@ -297,6 +305,7 @@ export class ProjectileManager {
       remainingLifetime: req.lifetime,
       stuck: false,
       stuckTimer: 0,
+      inWater: false,
       expired: false,
       hitMemory: [],
       mesh,
@@ -312,11 +321,17 @@ export class ProjectileManager {
     callbacks?: {
       onEnemyHit?: ((event: ProjectileEnemyHitEvent) => void) | undefined;
       onWorldImpact?: ((event: ProjectileWorldImpactEvent) => void) | undefined;
+      waterQuery?: WaterQueryService | null | undefined;
+      waterSplash?: WaterSplashSystem | null | undefined;
+      elapsedSec?: number | undefined;
     },
   ): void {
     const clampedDt = Math.max(0, dt);
     const queryMask = resolveProjectileQueryMask(physics);
     const enemyGroup = physics?.COLLISION_GROUPS?.['ENEMY'] ?? DEFAULT_COLLISION_GROUPS.ENEMY;
+    const waterQuery = callbacks?.waterQuery ?? null;
+    const waterSplash = callbacks?.waterSplash ?? null;
+    const elapsedSec = callbacks?.elapsedSec ?? 0;
 
     for (let i = this.items.length - 1; i >= 0; i--) {
       const p = this.items[i];
@@ -332,7 +347,20 @@ export class ProjectileManager {
         continue;
       }
 
+      const isArrow = p.kind === 'arrow_bow' || p.kind === 'arrow_crossbow';
       p.vy += p.gravity * clampedDt;
+      if (p.inWater && isArrow) {
+        const extraGravity =
+          p.gravity < 0
+            ? p.gravity * ARROW_UNDERWATER_EXTRA_GRAVITY_SCALE
+            : ARROW_UNDERWATER_FALLBACK_EXTRA_GRAVITY_MPS2;
+        p.vy += extraGravity * clampedDt;
+        const dragFactor = Math.pow(ARROW_UNDERWATER_SPEED_RETAIN_PER_SEC, clampedDt);
+        p.vx *= dragFactor;
+        p.vy *= dragFactor;
+        p.vz *= dragFactor;
+      }
+
       const sx = p.vx * clampedDt;
       const sy = p.vy * clampedDt;
       const sz = p.vz * clampedDt;
@@ -379,7 +407,6 @@ export class ProjectileManager {
         p.x = physHit.point.x;
         p.y = physHit.point.y;
         p.z = physHit.point.z;
-        const isArrow = p.kind === 'arrow_bow' || p.kind === 'arrow_crossbow';
         callbacks?.onWorldImpact?.({
           projectileId: p.id,
           kind: p.kind,
@@ -429,9 +456,74 @@ export class ProjectileManager {
         continue;
       }
 
-      p.x += sx;
-      p.y += sy;
-      p.z += sz;
+      const prevX = p.x;
+      const prevY = p.y;
+      const prevZ = p.z;
+      const nextX = prevX + sx;
+      const nextY = prevY + sy;
+      const nextZ = prevZ + sz;
+
+      if (waterQuery && waterQuery.hasFieldData()) {
+        const midX = (prevX + nextX) * 0.5;
+        const midZ = (prevZ + nextZ) * 0.5;
+        const water = waterQuery.sampleWaterAt(midX, midZ, elapsedSec, this.waterSample);
+        if (water.hasWater) {
+          const crossedSurface = !p.inWater && prevY >= water.surfaceY && nextY < water.surfaceY;
+          const startedInWater = !p.inWater && prevY < water.surfaceY && nextY < water.surfaceY;
+          if (crossedSurface || startedInWater) {
+            const frac =
+              crossedSurface && prevY - nextY > 1e-5
+                ? Math.max(0, Math.min(1, (prevY - water.surfaceY) / (prevY - nextY)))
+                : 0;
+            const impactX = prevX + sx * frac;
+            const impactZ = prevZ + sz * frac;
+            const impactY = water.surfaceY;
+            if (!isArrow) {
+              const isOrb = p.kind === 'magic_orb';
+              waterSplash?.emitProjectileWaterHit(impactX, impactY, impactZ, 'magic');
+              waterQuery.emitRippleImpulse({
+                worldX: impactX,
+                worldZ: impactZ,
+                radiusM: isOrb ? 1.35 : 0.65,
+                strength: isOrb ? 0.95 : 0.45,
+                velocityX: 0,
+                velocityZ: 0,
+              });
+              callbacks?.onWorldImpact?.({
+                projectileId: p.id,
+                kind: p.kind,
+                pointX: impactX,
+                pointY: impactY,
+                pointZ: impactZ,
+                normalX: 0,
+                normalY: 1,
+                normalZ: 0,
+                stuck: false,
+              });
+              this.removeAt(i);
+              continue;
+            }
+            p.inWater = true;
+            waterSplash?.emitProjectileWaterHit(impactX, impactY, impactZ, 'arrow');
+            waterQuery.emitRippleImpulse({
+              worldX: impactX,
+              worldZ: impactZ,
+              radiusM: 0.45,
+              strength: 0.35,
+              velocityX: p.vx * 0.08,
+              velocityZ: p.vz * 0.08,
+            });
+          } else if (p.inWater && nextY > water.surfaceY) {
+            p.inWater = false;
+          }
+        } else if (p.inWater) {
+          p.inWater = false;
+        }
+      }
+
+      p.x = nextX;
+      p.y = nextY;
+      p.z = nextZ;
       if (p.mesh) {
         p.mesh.position.set(p.x, p.y, p.z);
         alignObjectToDirection(p.mesh, p.vx, p.vy, p.vz, this.tmpDir, this.tmpQuat);

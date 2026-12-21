@@ -16,6 +16,7 @@ import { SliderScrubberField, useDocumentState } from './inspector-utils';
 import { TerrainLandformErosionPanels } from './terrain-landform-panel';
 import { TerrainMaterialPanel } from './terrain-material-panel';
 import { TerrainSkyPanel } from './terrain-sky-panel';
+import { TerrainWaterPanel } from './terrain-water-panel';
 import type { StudioInspectorProps } from './types';
 
 const CONSTRAINT_TYPE_CN: Record<TerrainConstraint['kind'], string> = {
@@ -30,7 +31,11 @@ export function TerrainEnvInspector({
   selection,
   onSelect,
   onTabChange,
+  onFocusSelection,
   onActivateSplineTool,
+  waterCreationMode,
+  onStartWaterCreation,
+  onCreateWaterInFront,
   onLog,
 }: StudioInspectorProps) {
   const state = useDocumentState(store);
@@ -169,8 +174,25 @@ export function TerrainEnvInspector({
 
       <Accordion
         type="multiple"
-        defaultValue={['landform', 'erosion', 'roads', 'material-foliage', 'sky-clouds']}
+        defaultValue={['water', 'landform', 'erosion', 'roads', 'material-foliage', 'sky-clouds']}
       >
+        <TerrainWaterPanel
+          store={store}
+          recipe={recipe}
+          engineHost={engineHost}
+          selection={selection}
+          onSelect={onSelect}
+          onTabChange={onTabChange}
+          onFocusSelection={onFocusSelection}
+          onActivateSplineTool={onActivateSplineTool}
+          waterCreationMode={waterCreationMode}
+          onStartWaterCreation={onStartWaterCreation}
+          onCreateWaterInFront={onCreateWaterInFront}
+          beginTx={beginTx}
+          endTx={endTx}
+          onLog={onLog}
+        />
+
         <TerrainLandformErosionPanels
           recipe={recipe}
           selection={selection}

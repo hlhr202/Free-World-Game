@@ -8,6 +8,7 @@ import {
 import type { GameplaySession } from '@free-world/engine';
 import type { DocumentStore } from '@free-world/shared';
 import {
+  getActiveTerrainRecipeEntry,
   isEditableElementFocused,
   isInstanceLockedInLevel,
   isInstanceVisibleInLevel,
@@ -19,8 +20,10 @@ import type {
   StudioSelection,
   ViewportToolMode,
 } from '../state/studio-types';
+import { insertWaterBodyMidpoint } from '../state/water-mutations';
 import { raycastGroundAndProps, type StudioSpatialHelpers } from './spatial-helpers';
 import { readSplineHandleTag, type EditorSplineSystem } from './spline-handles';
+import { findClosestSegmentInsertion } from './water-preview-geometry';
 
 export function resolvePickedInstanceId(obj: Object3D | null): string | null {
   for (let curr: Object3D | null = obj; curr; curr = curr.parent) {
@@ -66,10 +69,51 @@ export function performViewportSingleClick(params: {
 
   raycaster.setFromCamera(ndc, camera);
 
+  if (tool === 'spline' && e.altKey && selection?.kind === 'waterBody') {
+    const groundHit = raycastGroundAndProps({
+      raycaster,
+      camera,
+      ndc,
+      gameplaySession,
+      sampleTerrainHeight,
+    });
+    const { recipe } = getActiveTerrainRecipeEntry(store);
+    const body = recipe?.waterBodies.find((b) => b.id === selection.waterBodyId);
+    if (groundHit && body) {
+      const pts = body.kind === 'River' ? body.nodes.map((n) => n.xzM) : body.pointsXzM;
+      const hitSeg = findClosestSegmentInsertion(
+        groundHit[0],
+        groundHit[2],
+        pts,
+        body.kind !== 'River',
+      );
+      if (hitSeg) {
+        const insertedIdx = insertWaterBodyMidpoint(
+          store,
+          body.id,
+          hitSeg.segmentIndex,
+          hitSeg.projectedXz,
+        );
+        if (insertedIdx >= 0) {
+          onSelect({
+            kind: 'waterBody',
+            waterBodyId: body.id,
+            pointIndex: insertedIdx,
+            handlePart: 'center',
+          });
+          onNotice?.(`已在「${body.name}」线段中点插入控制点`, 'success');
+        }
+      }
+    }
+    return;
+  }
+
   if (
     tool === 'spline' &&
     e.shiftKey &&
-    (selection?.kind === 'constraint' || selection?.kind === 'mountainChain')
+    (selection?.kind === 'constraint' ||
+      selection?.kind === 'mountainChain' ||
+      selection?.kind === 'waterBody')
   ) {
     const groundHit = raycastGroundAndProps({
       raycaster,
@@ -81,7 +125,7 @@ export function performViewportSingleClick(params: {
     if (groundHit) {
       const nextSel = splines.appendPoint(selection, groundHit[0], groundHit[2]);
       onSelect(nextSel);
-      onNotice?.('已在地形点击位置追加路径控制点', 'success');
+      onNotice?.('已在地形点击位置追加控制点', 'success');
     }
     return;
   }

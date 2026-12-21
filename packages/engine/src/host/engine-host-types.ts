@@ -1,5 +1,5 @@
 import { Matrix4, Quaternion, Vector3, type PerspectiveCamera, type Scene } from 'three/webgpu';
-import { DEFAULT_GAMEPLAY_CATALOG, type DocumentStore } from '@free-world/shared';
+import { DEFAULT_GAMEPLAY_CATALOG, type DocumentStore, type RiverNode } from '@free-world/shared';
 import type { EditorHandle, EditorMode } from '../core/editor-host';
 import type { LiveDebugSnapshot } from '../core/live-debug-bridge';
 import type {
@@ -96,6 +96,13 @@ export interface EngineHostCloudPort {
 
 export interface EngineHostTerrainPort {
   sampleHeightAt(x: number, z: number): number;
+  setWadingHeatmapEnabled?: ((enabled: boolean) => void) | undefined;
+  isWadingHeatmapEnabled?: (() => boolean) | undefined;
+}
+
+export interface EngineHostWaterPort {
+  setWadingHeatmapEnabled(enabled: boolean): void;
+  isWadingHeatmapEnabled(): boolean;
 }
 
 export interface EngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasElement> {
@@ -144,6 +151,9 @@ export interface EngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasElement
   getQualityTier(): QualityTier;
 
   sampleTerrainHeight(x: number, z: number): number;
+  setWadingHeatmapEnabled(enabled: boolean): void;
+  isWadingHeatmapEnabled(): boolean;
+  traceSpringRiverValley(startX: number, startZ: number): RiverNode[] | null;
   rebuildTerrainNow(): Promise<void>;
   getTerrainBuildState(): TerrainBuildState;
   subscribeTerrainBuildState(listener: (state: TerrainBuildState) => void): () => void;
@@ -176,6 +186,8 @@ export interface CreateEngineHostOptions<TViewport = HTMLElement, TCanvas = HTML
   atmosphere: EngineHostAtmospherePort;
   cloudSystem: EngineHostCloudPort;
   terrainSystem: EngineHostTerrainPort;
+  waterSystem?: EngineHostWaterPort | undefined;
+  traceSpringRiverValley?: ((startX: number, startZ: number) => RiverNode[] | null) | undefined;
   terrainRebuild: TerrainHotRebuildController;
   resizePipeline: (width: number, height: number, clampedDpr: number) => void;
   getMaxPixelRatio: () => number;

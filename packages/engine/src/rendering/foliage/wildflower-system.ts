@@ -11,6 +11,10 @@ import {
   type FoliageFieldTextureTuple,
   type WildflowerStemSlot,
 } from './foliage-direct-instancing';
+import {
+  DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
+  configureFoliageTextureAnisotropy,
+} from './foliage-specular-aa';
 import type { GrassTerrainInput } from './grass-compute';
 import {
   createWildflowerClusterMaterial,
@@ -139,7 +143,11 @@ function buildWildflowerScatterCompute(
 
     If(ringOk.and(inDom), () => {
       const xz = V2(wx, wz);
-      const wy = sampleBi(hTex, xz).r;
+      const heightWater = sampleBi(hTex, xz);
+      const wy = heightWater.r;
+      const aboveWaterM = wy.sub(heightWater.g);
+      const dryShoreOk = aboveWaterM.greaterThanEqual(0.08);
+      const shoreHeightTaper = mix(F(0.35), F(1.0), sst(F(0.08), F(0.65), aboveWaterM));
       const norm = nrm(sampleBi(nTex, xz).xyz);
       const [sem, veg, eco] = [sampleBi(sTex, xz), sampleBi(vTex, xz), sampleBi(eTex, xz)];
 
@@ -155,10 +163,10 @@ function buildWildflowerScatterCompute(
       const worldLockedColonyField = driftA.mul(0.58).add(driftB.mul(0.42));
       const colonyW = mix(F(0.16), F(0.94), sst(F(-0.2), F(0.32), worldLockedColonyField));
 
-      const staticProb = clp(
-        uDen.x.mul(slopeW).mul(grassW).mul(roadW).mul(canopyW).mul(colonyW),
-        0.0,
-        1.0,
+      const staticProb = sel(
+        dryShoreOk,
+        clp(uDen.x.mul(slopeW).mul(grassW).mul(roadW).mul(canopyW).mul(colonyW), 0.0, 1.0),
+        F(0.0),
       );
       const ux = U(I(gx).add(I(65536)));
       const uz = U(I(gz).add(I(65536)));
@@ -194,7 +202,7 @@ function buildWildflowerScatterCompute(
           .mul(continuousDistanceWidthBoost)
           .mul(colonyPeak)
           .mul(subSink);
-        const sY = F(2.65).add(sv.mul(0.88)).mul(colonyPeak).mul(subSink);
+        const sY = F(2.65).add(sv.mul(0.88)).mul(colonyPeak).mul(subSink).mul(shoreHeightTaper);
         const subGrassTuckDrop = F(1.0).sub(subSink).mul(0.26);
 
         const spA = sin(domainWarpX.mul(0.11).sub(domainWarpZ.mul(0.085)).add(1.1));
@@ -262,6 +270,8 @@ export class WildflowerSystem {
   private terrainMaxY = 250;
   private assetsReady = false;
   private terrainReady = false;
+  private terrainRevision = 0;
+  private lastScatterSignature = '';
   private disposed = false;
 
   constructor(options?: { avoidIndirect?: boolean | undefined }) {
@@ -311,6 +321,8 @@ export class WildflowerSystem {
     uPrevTime: THREE.UniformNode<'float', number>,
   ): void {
     if (this.disposed || this.assetsReady || nearGeos.length === 0 || midGeos.length === 0) return;
+    configureFoliageTextureAnisotropy(albedoTex, DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+    configureFoliageTextureAnisotropy(normRoughTex, DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
     const clusters: readonly [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry] = [
       buildWildflowerClusterGeometry(
         [
@@ -398,6 +410,8 @@ export class WildflowerSystem {
       this.texNodes[i].value = next[i];
     }
     this.terrainReady = true;
+    this.terrainRevision++;
+    this.lastScatterSignature = '';
   }
 
   update(
@@ -447,8 +461,23 @@ export class WildflowerSystem {
         planes: this.frustum.planes,
       });
     }
-    void renderer.compute(this.resetCompute);
-    void renderer.compute(this.scatterCompute);
+    const scatterSignature = [
+      this.terrainRevision,
+      fx.toFixed(4),
+      fy.toFixed(4),
+      fz.toFixed(4),
+      maxDist.toFixed(3),
+      this.uDensity.value.x.toFixed(4),
+      ...this.uPlanes.map(
+        (plane) =>
+          `${plane.value.x.toFixed(5)},${plane.value.y.toFixed(5)},${plane.value.z.toFixed(5)},${plane.value.w.toFixed(3)}`,
+      ),
+    ].join('|');
+    if (scatterSignature !== this.lastScatterSignature) {
+      this.lastScatterSignature = scatterSignature;
+      void renderer.compute(this.resetCompute);
+      void renderer.compute(this.scatterCompute);
+    }
   }
 
   getCandidateCount = (): number => (this.group.visible ? TOTAL_THREADS : 0);

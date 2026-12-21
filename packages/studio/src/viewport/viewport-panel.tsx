@@ -13,6 +13,8 @@ import {
   type TransformSpace,
   type ViewportHelperVisibility,
   type ViewportToolMode,
+  type WaterConfluenceSnapInfo,
+  type WaterCreationMode,
 } from '../state/studio-types';
 import { StudioViewportController } from './studio-viewport-controller';
 import { ViewGizmoOverlay } from './view-gizmo-overlay';
@@ -33,6 +35,9 @@ export interface ViewportPanelProps {
   onHelpersChange: (patch: Partial<ViewportHelperVisibility>) => void;
   selection: StudioSelection;
   onSelect: (selection: StudioSelection) => void;
+  waterCreationMode: WaterCreationMode;
+  onWaterCreationModeChange: (mode: WaterCreationMode) => void;
+  onTraceSpringRiver: (startX: number, startZ: number) => void;
   level: LevelDocument;
   combatGizmosOn: boolean;
   physicsGizmosOn: boolean;
@@ -72,6 +77,9 @@ export function ViewportPanel({
   onHelpersChange,
   selection,
   onSelect,
+  waterCreationMode,
+  onWaterCreationModeChange,
+  onTraceSpringRiver,
   level,
   combatGizmosOn,
   physicsGizmosOn,
@@ -87,6 +95,8 @@ export function ViewportPanel({
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const [isOrthographic, setIsOrthographic] = useState(false);
   const [flySpeedToast, setFlySpeedToast] = useState<number | null>(null);
+  const [waterDraftPointCount, setWaterDraftPointCount] = useState(0);
+  const [confluenceSnap, setConfluenceSnap] = useState<WaterConfluenceSnapInfo | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dropHoverCoords, setDropHoverCoords] = useState<readonly [number, number, number] | null>(
     null,
@@ -98,9 +108,19 @@ export function ViewportPanel({
     onToolChange,
     onSpaceChange,
     onSnapToggle,
+    onWaterCreationModeChange,
+    onTraceSpringRiver,
     onLog,
   });
-  callbacksRef.current = { onSelect, onToolChange, onSpaceChange, onSnapToggle, onLog };
+  callbacksRef.current = {
+    onSelect,
+    onToolChange,
+    onSpaceChange,
+    onSnapToggle,
+    onWaterCreationModeChange,
+    onTraceSpringRiver,
+    onLog,
+  };
 
   useEffect(() => {
     const mountEl = viewportMountRef.current;
@@ -135,6 +155,10 @@ export function ViewportPanel({
       onSnapToggle: () => callbacksRef.current.onSnapToggle(),
       onMarqueeChange: setMarquee,
       onProjectionChange: setIsOrthographic,
+      onWaterCreationModeChange: (m) => callbacksRef.current.onWaterCreationModeChange(m),
+      onWaterDraftCountChange: setWaterDraftPointCount,
+      onConfluenceSnapChange: setConfluenceSnap,
+      onTraceSpringRiver: (x, z) => callbacksRef.current.onTraceSpringRiver(x, z),
       onFlySpeedChange: (spd) => {
         setFlySpeedToast(spd);
         if (flySpeedTimerRef.current !== null) window.clearTimeout(flySpeedTimerRef.current);
@@ -162,6 +186,7 @@ export function ViewportPanel({
       gridVisible: helpers.grid,
       splinesVisible: helpers.splines,
       selection,
+      waterCreationMode,
     });
   }, [
     controllerRef,
@@ -174,6 +199,7 @@ export function ViewportPanel({
     space,
     tool,
     viewTab,
+    waterCreationMode,
   ]);
 
   const handleSwitchViewTab = (nextTab: StudioViewTab) => {
@@ -318,6 +344,11 @@ export function ViewportPanel({
           showSpawnCard={helpers.spawnPreview}
           level={level}
           selection={selection}
+          waterCreationMode={waterCreationMode}
+          waterDraftPointCount={waterDraftPointCount}
+          confluenceSnap={confluenceSnap}
+          onFinishWaterCreation={() => controllerRef.current?.finishWaterCreation()}
+          onCancelWaterCreation={() => controllerRef.current?.cancelWaterCreation()}
           onAlignAxis={(axis) => controllerRef.current?.alignAxis(axis)}
           onToggleProjection={() => void controllerRef.current?.toggleProjection()}
           onResetOverview={() => controllerRef.current?.resetOverview()}

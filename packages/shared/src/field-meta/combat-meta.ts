@@ -1,4 +1,4 @@
-import { grp, num, ref, sld, vec, type DomainSectionMeta, type FieldMeta } from './types';
+import { grp, num, ref, sel, sld, vec, type DomainSectionMeta, type FieldMeta } from './types';
 import {
   WEAPON_ENEMY_FIELD_META,
   WEAPON_SLOTS_CN,
@@ -75,6 +75,49 @@ const playerEntries: ReadonlyArray<readonly [string, FieldMeta]> = [
   [
     `${P}.locomotion.jumpCutMultiplier`,
     sld('松键截断起跳比例', G_LM, '提前松开空格键时保留的上升速度比例', 0, 1, 0.02),
+  ],
+  [`${P}.locomotion.water`, grp('涉水与深水游泳', G_LM, '浅滩涉水阻力、水流推力与深水游泳规则')],
+  [
+    `${P}.locomotion.water.deepWaterRule`,
+    sel('深水玩法规则', G_LM, '选择超过胸口深水时进入耐力游泳或直接冲回安全浅岸', [
+      { value: 'StaminaSwim', label: '耐力游泳 + 力竭冲回岸边' },
+      { value: 'FordOnlyReturn', label: '仅浅滩涉水（入深水即冲回岸边）' },
+    ]),
+  ],
+  [
+    `${P}.locomotion.water.wadeMinSpeedScale`,
+    sld('涉水最低移速比例', G_LM, '齐腰涉水时流体阻力作用下的最低地面移动比例', 0.1, 1, 0.02),
+  ],
+  [
+    `${P}.locomotion.water.currentDriftScale`,
+    sld('河道水流推力倍率', G_LM, '缩放河流顺流速度对涉水与游泳角色的漂移推力', 0, 3, 0.05),
+  ],
+  [
+    `${P}.locomotion.water.swimSpeedMps`,
+    sld('常规游泳速度', G_LM, '深水划水游动时的基础前进速度', 0.5, 12, 0.1, 'm/s'),
+  ],
+  [
+    `${P}.locomotion.water.swimSprintMultiplier`,
+    sld('冲刺游泳倍率', G_LM, '按住冲刺键游泳时的速度放大倍数', 1, 2.5, 0.02),
+  ],
+  [
+    `${P}.locomotion.water.swimStaminaDrainPerSec`,
+    sld('常规游泳每秒耗耐力', G_LM, '常规泳速持续游动时每秒扣除的体力值', 0, 60, 0.5),
+  ],
+  [
+    `${P}.locomotion.water.swimSprintStaminaDrainPerSec`,
+    sld('冲刺游泳每秒耗耐力', G_LM, '加速冲刺游泳时每秒扣除的体力值', 0, 100, 1),
+  ],
+  [
+    `${P}.locomotion.water.exhaustionHpPenaltyRatio`,
+    sld(
+      '力竭回岸扣血比例',
+      G_LM,
+      '深水力竭被冲回浅岸时扣除的最大生命值比例（保留至少 1 点）',
+      0,
+      0.9,
+      0.01,
+    ),
   ],
   [
     `${P}.locomotion.dodgeDistance`,

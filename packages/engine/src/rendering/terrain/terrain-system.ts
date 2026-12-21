@@ -58,6 +58,9 @@ export interface TerrainWorkerResponseLike {
   semantic513?: Float32Array | Uint8Array | undefined;
   macro513?: Float32Array | Uint8Array | undefined;
   vegMacro513?: Float32Array | Uint8Array | undefined;
+  waterField513?: Float32Array | undefined;
+  waterPreset513?: Uint8Array | undefined;
+  sediment513?: Uint8Array | undefined;
   heightMips?: Float32Array[] | undefined;
   domain?:
     | {
@@ -101,12 +104,18 @@ export class TerrainSystem {
   private samplesPerAxis = CDLOD_SAMPLES_PER_AXIS;
   private heights513: Float32Array;
   private normals513: Float32Array | Uint8Array | null = null;
+  private waterField513: Float32Array | null = null;
+  private waterPreset513: Uint8Array | null = null;
+  private sediment513: Uint8Array | null = null;
 
   private heightTexture: DataTexture | null = null;
   private normalTexture: DataTexture | null = null;
   private semanticTexture: DataTexture | null = null;
   private macroTexture: DataTexture | null = null;
   private vegMacroTexture: DataTexture | null = null;
+  private waterFieldTexture: DataTexture | null = null;
+  private waterPresetTexture: DataTexture | null = null;
+  private sedimentTexture: DataTexture | null = null;
   private lastSelection: CdlodSelectionResult | null = null;
   private csmFadeEnabled = true;
   private shadowCasterBounds: CdlodShadowCasterBounds | null = null;
@@ -383,6 +392,39 @@ export class TerrainSystem {
       }
     }
     this.uploadRgbaTexture('vegMacro', vegData, samples);
+
+    const waterFieldData =
+      response.waterField513 && response.waterField513.length >= sampleCount * 4
+        ? new Float32Array(response.waterField513)
+        : (() => {
+            const fallback = new Float32Array(sampleCount * 4);
+            for (let i = 0; i < sampleCount; i++) {
+              fallback[i * 4 + 2] = -10000;
+              fallback[i * 4 + 3] = 400;
+            }
+            return fallback;
+          })();
+    this.waterField513 = waterFieldData;
+    this.uploadWaterFieldTexture(waterFieldData, samples);
+
+    const waterPresetData =
+      response.waterPreset513 && response.waterPreset513.length >= sampleCount * 4
+        ? new Uint8Array(response.waterPreset513)
+        : (() => {
+            const fallback = new Uint8Array(sampleCount * 4);
+            for (let i = 0; i < sampleCount; i++) fallback[i * 4 + 3] = 255;
+            return fallback;
+          })();
+    this.waterPreset513 = waterPresetData;
+    this.uploadRgbaTexture('waterPreset', waterPresetData, samples);
+
+    const sedimentData =
+      response.sediment513 && response.sediment513.length >= sampleCount * 4
+        ? new Uint8Array(response.sediment513)
+        : new Uint8Array(sampleCount * 4);
+    this.sediment513 = sedimentData;
+    this.uploadRgbaTexture('sediment', sedimentData, samples);
+
     this.materialHandle.uniforms.farShadowParams.z = 1.0;
 
     const hierarchy = buildCdlodHierarchy(
@@ -416,6 +458,16 @@ export class TerrainSystem {
 
   getHeights513 = (): Float32Array => this.heights513;
   getNormals513 = (): Float32Array | Uint8Array | null => this.normals513;
+  getWaterField513 = (): Float32Array | null => this.waterField513;
+  getWaterPreset513 = (): Uint8Array | null => this.waterPreset513;
+  getSediment513 = (): Uint8Array | null => this.sediment513;
+  getHeightTexture = (): DataTexture | null => this.heightTexture;
+  getWaterFieldTexture = (): DataTexture | null => this.waterFieldTexture;
+  getWaterPresetTexture = (): DataTexture | null => this.waterPresetTexture;
+  getSedimentTexture = (): DataTexture | null => this.sedimentTexture;
+  setWadingHeatmapEnabled = (enabled: boolean): void =>
+    this.materialHandle.setWadingHeatmapEnabled(enabled);
+  isWadingHeatmapEnabled = (): boolean => this.materialHandle.isWadingHeatmapEnabled();
   setCloudShadowNode = (nodeOrFn: CloudShadowNodeInput): void =>
     this.materialHandle.setCloudShadowNode(nodeOrFn);
   sampleFarShadow = (worldPos: Node<'vec3'>): Node<'float'> =>
@@ -517,7 +569,34 @@ export class TerrainSystem {
     this.semanticTexture?.dispose();
     this.macroTexture?.dispose();
     this.vegMacroTexture?.dispose();
+    this.waterFieldTexture?.dispose();
+    this.waterPresetTexture?.dispose();
+    this.sedimentTexture?.dispose();
     this.materialHandle.dispose();
+  }
+
+  private uploadWaterFieldTexture(data: Float32Array, size: number): void {
+    if (
+      this.waterFieldTexture &&
+      this.waterFieldTexture.image.width === size &&
+      this.waterFieldTexture.image.height === size
+    ) {
+      this.waterFieldTexture.image.data = data;
+      this.waterFieldTexture.needsUpdate = true;
+      return;
+    }
+    this.waterFieldTexture?.dispose();
+    const tex = new DataTexture(data, size, size, RGBAFormat, FloatType);
+    tex.wrapS = ClampToEdgeWrapping;
+    tex.wrapT = ClampToEdgeWrapping;
+    tex.minFilter = NearestFilter;
+    tex.magFilter = NearestFilter;
+    tex.colorSpace = NoColorSpace;
+    tex.generateMipmaps = false;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    this.waterFieldTexture = tex;
+    this.materialHandle.setWaterFieldTexture(tex);
   }
 
   private uploadHeightTexture(data: Float32Array, size: number): void {
@@ -544,7 +623,7 @@ export class TerrainSystem {
   }
 
   private uploadRgbaTexture(
-    slot: 'normal' | 'semantic' | 'macro' | 'vegMacro',
+    slot: 'normal' | 'semantic' | 'macro' | 'vegMacro' | 'waterPreset' | 'sediment',
     data: Uint8Array,
     size: number,
   ): void {
@@ -555,7 +634,11 @@ export class TerrainSystem {
           ? this.semanticTexture
           : slot === 'macro'
             ? this.macroTexture
-            : this.vegMacroTexture;
+            : slot === 'vegMacro'
+              ? this.vegMacroTexture
+              : slot === 'waterPreset'
+                ? this.waterPresetTexture
+                : this.sedimentTexture;
     if (existing && existing.image.width === size && existing.image.height === size) {
       existing.image.data = data;
       existing.needsUpdate = true;
@@ -582,9 +665,14 @@ export class TerrainSystem {
     } else if (slot === 'macro') {
       this.macroTexture = tex;
       this.materialHandle.setMacroTexture(tex);
-    } else {
+    } else if (slot === 'vegMacro') {
       this.vegMacroTexture = tex;
       this.materialHandle.setVegMacroTexture(tex);
+    } else if (slot === 'waterPreset') {
+      this.waterPresetTexture = tex;
+    } else {
+      this.sedimentTexture = tex;
+      this.materialHandle.setSedimentTexture(tex);
     }
   }
 }

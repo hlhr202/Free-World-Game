@@ -2,12 +2,13 @@ import {
   AnimationMixer,
   Color,
   Euler,
+  Group,
   LoopOnce,
   LoopRepeat,
   MathUtils,
   type Mesh,
   PropertyBinding,
-  type Vector3,
+  Vector3,
   type AnimationAction,
   type AnimationClip,
   type Material,
@@ -129,19 +130,27 @@ export class KayKitRig {
   readonly clips: ReadonlyMap<string, AnimationClip>;
   readonly handSlotL: Object3D | null;
   readonly handSlotR: Object3D | null;
+  readonly backMountSlot: Object3D;
+  readonly headBone: Object3D | null;
 
   private readonly actions = new Map<string, AnimationAction>();
   private readonly emissiveRecords: MaterialEmissiveRecord[] = [];
   private readonly scratchEuler = new Euler();
+  private readonly scratchTipLocal = new Vector3(0, 0.85, 0);
   private currentClipName: string | null = null;
   private currentAction: AnimationAction | null = null;
   private clampTimeSec: number | null = null;
   private hitFlashActive = false;
+  private weaponSheathed = false;
+  private swimPitchRad = 0;
+  private swimBobOffsetYM = 0;
+  private swimHeadCounterPitchRad = 0;
 
   private mainHandMount: Object3D | null = null;
   private offHandMount: Object3D | null = null;
   private mountedArchetype: WeaponArchetype | null = null;
   private weaponBank: LoadedKayKitWeaponBank | null = null;
+  private lastGripPhase: WeaponGripPhase = 'idle';
 
   constructor(
     sourceScene: Object3D,
@@ -171,6 +180,18 @@ export class KayKitRig {
     this.mixer = new AnimationMixer(this.root);
     this.handSlotL = findBoneSocket(this.root, 'handslot.l');
     this.handSlotR = findBoneSocket(this.root, 'handslot.r');
+    this.headBone = findBoneSocket(this.root, 'head') ?? findBoneSocket(this.root, 'neck') ?? null;
+    const chestAnchor =
+      findBoneSocket(this.root, 'chest') ??
+      findBoneSocket(this.root, 'spine.002') ??
+      findBoneSocket(this.root, 'spine.001') ??
+      findBoneSocket(this.root, 'body') ??
+      this.root;
+    this.backMountSlot = new Group();
+    this.backMountSlot.name = 'BackWeaponSheatheMount';
+    this.backMountSlot.position.set(0, 0.14, -0.22);
+    this.backMountSlot.rotation.set(0, 0, MathUtils.degToRad(36));
+    chestAnchor.add(this.backMountSlot);
   }
 
   private cloneAndTrackMaterial(materialItem: Material): Material {
@@ -220,6 +241,10 @@ export class KayKitRig {
       !options.restart &&
       options.loop !== false
     ) {
+      if (options.speed !== undefined) {
+        const speedMag = Math.max(0.05, Math.abs(options.speed));
+        this.currentAction.timeScale = options.reverse ? -speedMag : speedMag;
+      }
       return true;
     }
 
@@ -307,10 +332,65 @@ export class KayKitRig {
       }
     }
 
+    this.attachMountedWeaponsToActiveSlots();
     this.updateGripPose('idle');
   }
 
+  setWeaponSheathed(sheathed: boolean): void {
+    if (this.weaponSheathed === sheathed) return;
+    this.weaponSheathed = sheathed;
+    this.attachMountedWeaponsToActiveSlots();
+    if (!sheathed) {
+      this.updateGripPose(this.lastGripPhase);
+    }
+  }
+
+  isWeaponSheathed(): boolean {
+    return this.weaponSheathed;
+  }
+
+  setActiveActionSpeed(speedScale: number): void {
+    if (!this.currentAction) return;
+    const clampedSpeed = Math.max(0.05, Math.abs(speedScale));
+    this.currentAction.timeScale = this.currentAction.timeScale < 0 ? -clampedSpeed : clampedSpeed;
+  }
+
+  setSwimPose(pitchRad: number, bobOffsetYM: number, headCounterPitchRad: number): void {
+    this.swimPitchRad = pitchRad;
+    this.swimBobOffsetYM = bobOffsetYM;
+    this.swimHeadCounterPitchRad = headCounterPitchRad;
+    this.root.rotation.x = pitchRad;
+    this.root.position.y = bobOffsetYM;
+  }
+
+  private attachMountedWeaponsToActiveSlots(): void {
+    if (this.mainHandMount) {
+      this.mainHandMount.parent?.remove(this.mainHandMount);
+      if (this.weaponSheathed) {
+        this.mainHandMount.position.set(0, 0, 0);
+        this.mainHandMount.rotation.set(0, 0, 0);
+        this.backMountSlot.add(this.mainHandMount);
+      } else if (this.handSlotR) {
+        this.mainHandMount.position.set(0, 0, 0);
+        this.handSlotR.add(this.mainHandMount);
+      }
+    }
+    if (this.offHandMount) {
+      this.offHandMount.parent?.remove(this.offHandMount);
+      if (this.weaponSheathed) {
+        this.offHandMount.position.set(-0.08, -0.04, -0.04);
+        this.offHandMount.rotation.set(0, 0, MathUtils.degToRad(-24));
+        this.backMountSlot.add(this.offHandMount);
+      } else if (this.handSlotL) {
+        this.offHandMount.position.set(0, 0, 0);
+        this.handSlotL.add(this.offHandMount);
+      }
+    }
+  }
+
   updateGripPose(phase: WeaponGripPhase): void {
+    this.lastGripPhase = phase;
+    if (this.weaponSheathed) return;
     const grip = this.mountedArchetype?.grip;
     if (!grip) return;
     const eulerDeg =
@@ -329,6 +409,16 @@ export class KayKitRig {
     if (!active) return false;
     active.updateWorldMatrix(true, false);
     active.getWorldPosition(out);
+    return true;
+  }
+
+  getWeaponTipWorldPosition(out: Vector3): boolean {
+    if (this.weaponSheathed) return false;
+    const active = this.mainHandMount ?? this.offHandMount;
+    if (!active) return false;
+    active.updateWorldMatrix(true, false);
+    this.scratchTipLocal.set(0, 0.85, 0);
+    out.copy(this.scratchTipLocal).applyMatrix4(active.matrixWorld);
     return true;
   }
 
@@ -359,6 +449,12 @@ export class KayKitRig {
         this.currentAction.time = this.clampTimeSec;
         this.currentAction.paused = true;
       }
+    }
+
+    this.root.rotation.x = this.swimPitchRad;
+    this.root.position.y = this.swimBobOffsetYM;
+    if (this.headBone && Math.abs(this.swimHeadCounterPitchRad) > 1e-5) {
+      this.headBone.rotation.x += this.swimHeadCounterPitchRad;
     }
   }
 

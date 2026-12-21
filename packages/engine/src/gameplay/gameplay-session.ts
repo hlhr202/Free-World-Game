@@ -1,4 +1,4 @@
-import { DEFAULT_GAMEPLAY_CATALOG, type LevelDocument } from '@free-world/shared';
+import { DEFAULT_GAMEPLAY_CATALOG, type LevelDocument, type OceanConfig } from '@free-world/shared';
 import type { GltfAssetLoader } from '../core/asset-registry';
 import type { InputManager, MouseButtonEventLike } from '../core/input';
 import { PhysicsWorld, type CharacterControllerHandle } from '../physics/physics-world';
@@ -21,7 +21,14 @@ import {
   type GameplayTickMetrics,
   type TerrainReadyPayload,
 } from './gameplay-session-views';
-import { PlayerController } from './player/player-controller';
+import { PlayerController, type PlayerWaterDiagnostics } from './player/player-controller';
+import {
+  createWaterSampleResult,
+  WaterQueryService,
+  type WaterQueryFieldData,
+  type WaterRippleImpulse,
+} from './water/water-query';
+import { WaterSplashSystem } from './water/water-splash-system';
 import type { PhysicsQueryAdapter } from './weapons/weapon-types';
 import { WorldPropsSystem } from './world-props';
 
@@ -31,7 +38,10 @@ export type {
   GameplaySessionDomOptions,
   GameplaySessionOptions,
   GameplayTickMetrics,
+  PlayerWaterDiagnostics,
   TerrainReadyPayload,
+  WaterQueryFieldData,
+  WaterRippleImpulse,
 };
 
 export const MIN_ACTIVE_SIM_DT_SECONDS = 1e-4;
@@ -45,14 +55,18 @@ export class GameplaySession<
   readonly enemySystem: EnemySystem;
   readonly encounterSystem: EncounterSystem;
   readonly worldProps: WorldPropsSystem;
+  readonly waterQuery: WaterQueryService;
+  readonly waterSplash: WaterSplashSystem;
   readonly hud: GameHud<TElement>;
   readonly debugGizmos: DebugGizmos<TElement>;
   readonly readyPromise: Promise<void>;
 
   private readonly opts: GameplaySessionOptions<TElement, TCanvas>;
+  private readonly cameraWaterSample = createWaterSampleResult();
   private physics: PhysicsWorld | null = null;
   private physicsAdapter: PhysicsQueryAdapter | null = null;
   private playerCharHandle: CharacterControllerHandle | null = null;
+  private latestOceanConfig: OceanConfig | null = null;
   private treeTable: Float32Array | null = null;
   private treeCount = 0;
   private terrainSampler: ((x: number, z: number) => number) | null = null;
@@ -70,8 +84,26 @@ export class GameplaySession<
     const profile = gp.profiles[gp.activeProfile] ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default;
     const levelDoc = state.getEffectiveState('level');
     const prefabs = state.getEffectiveState('prefabs');
+    const terrainCatalog = state.getEffectiveState('terrainRecipe');
+    const activeRecipe = terrainCatalog.recipes[terrainCatalog.activeRecipe];
+    const vegCatalog = state.getEffectiveState('vegetation');
+    const activeVegProfile = vegCatalog.profiles[vegCatalog.activeProfile];
 
     this.cameraRig = new CameraRig(profile.camera);
+    this.waterQuery = new WaterQueryService();
+    this.waterSplash = new WaterSplashSystem();
+    if (activeRecipe) {
+      this.latestOceanConfig = activeRecipe.ocean;
+      this.waterQuery.setOceanConfig(activeRecipe.ocean);
+    }
+    if (activeVegProfile) {
+      const windRad = (activeVegProfile.wind.directionDegrees * Math.PI) / 180;
+      this.waterQuery.setWindState({
+        dirX: Math.cos(windRad),
+        dirZ: Math.sin(windRad),
+        speedMps: Math.max(0.5, activeVegProfile.wind.strength * 6.0),
+      });
+    }
     this.player = new PlayerController({
       profile,
       capsuleCenterOffsetY: PLAYER_CAPSULE.offsetY,
@@ -79,6 +111,8 @@ export class GameplaySession<
     });
     this.enemySystem = new EnemySystem();
     this.enemySystem.setArchetypes(profile.enemyArchetypes);
+    this.enemySystem.setWaterQuery(this.waterQuery);
+    this.enemySystem.setWaterSplashSystem(this.waterSplash);
     this.encounterSystem = new EncounterSystem(levelDoc);
     this.worldProps = new WorldPropsSystem({ prefabs, assets: options.assets });
     this.hud = new GameHud<TElement>({
@@ -101,6 +135,7 @@ export class GameplaySession<
       this.player.projectiles.group,
       this.worldProps.group,
       this.enemySystem.group,
+      this.waterSplash.group,
       this.debugGizmos.group,
     );
     options.canvas.addEventListener('mousedown', this.onCanvasMouseDown);
@@ -117,6 +152,12 @@ export class GameplaySession<
         this.physics = pw;
         this.physicsAdapter = createPhysicsQueryAdapter(pw);
         this.debugGizmos.setPhysicsProvider(pw);
+        if (this.latestOceanConfig) {
+          this.physics.syncWorldBoundaryAirWall({
+            enabled: this.latestOceanConfig.enabled,
+            airWallHalfExtentM: this.latestOceanConfig.airWallHalfExtentM,
+          });
+        }
         if (this.pendingTerrain) {
           this.initializeTerrainAndWorld(this.pendingTerrain);
           this.pendingTerrain = null;
@@ -164,6 +205,26 @@ export class GameplaySession<
       payload.extentX,
       payload.extentZ,
     );
+    if (payload.waterField513) {
+      this.waterQuery.setFieldData({
+        waterField513: payload.waterField513,
+        heights513: payload.heights513,
+        samplesX: payload.samplesX,
+        samplesZ: payload.samplesZ,
+        originX: payload.originX ?? -payload.extentX * 0.5,
+        originZ: payload.originZ ?? -payload.extentZ * 0.5,
+        extentX: payload.extentX,
+        extentZ: payload.extentZ,
+      });
+    }
+    const terrainCatalog = state.getEffectiveState('terrainRecipe');
+    const resolvedOcean =
+      payload.ocean ??
+      terrainCatalog.recipes[terrainCatalog.activeRecipe]?.ocean ??
+      this.latestOceanConfig;
+    if (resolvedOcean) {
+      this.syncOceanConfig(resolvedOcean);
+    }
     this.worldProps.setPhysicsBridge(this.physics);
     this.worldProps.setTerrainSampler(payload.sampleHeightAt);
     this.worldProps.syncFromLevel(levelDoc, prefabs);
@@ -208,7 +269,46 @@ export class GameplaySession<
       physics: this.physics,
       camera: this.editMode ? undefined : this.opts.camera,
       excludeColliderHandle: this.playerCharHandle.colliderHandle,
+      waterSurfaceSampler: this.createCameraWaterSurfaceSampler(0),
     });
+  }
+
+  syncWaterField(data: WaterQueryFieldData): void {
+    if (this.disposed) return;
+    this.waterQuery.setFieldData(data);
+  }
+
+  syncOceanConfig(ocean: OceanConfig): void {
+    if (this.disposed) return;
+    this.latestOceanConfig = ocean;
+    this.waterQuery.setOceanConfig(ocean);
+    this.physics?.syncWorldBoundaryAirWall({
+      enabled: ocean.enabled,
+      airWallHalfExtentM: ocean.airWallHalfExtentM,
+    });
+  }
+
+  syncWaterWind(dirX: number, dirZ: number, speedMps: number): void {
+    if (this.disposed) return;
+    this.waterQuery.setWindState({ dirX, dirZ, speedMps });
+  }
+
+  drainWaterRippleImpulses(): WaterRippleImpulse[] {
+    return this.waterQuery.drainRippleImpulses();
+  }
+
+  getPlayerWaterDiagnostics(): PlayerWaterDiagnostics {
+    return this.player.getWaterDiagnostics();
+  }
+
+  private createCameraWaterSurfaceSampler(
+    elapsedSec: number,
+  ): ((x: number, z: number) => number | null) | undefined {
+    if (!this.waterQuery.hasFieldData()) return undefined;
+    return (x: number, z: number): number | null => {
+      const sample = this.waterQuery.sampleWaterAt(x, z, elapsedSec, this.cameraWaterSample);
+      return sample.hasWater ? sample.surfaceY : null;
+    };
   }
 
   setEditMode = (editMode: boolean): void => void (this.editMode = editMode);
@@ -258,6 +358,8 @@ export class GameplaySession<
   resetCombatEncounter(options?: { showToast?: boolean; syncCamera?: boolean }): void {
     if (this.disposed) return;
     const levelDoc = this.opts.store.getState().getEffectiveState('level');
+    this.waterSplash.clear();
+    this.waterQuery.clearRippleImpulses();
     this.resetPlayerAtSpawn(levelDoc);
     this.enemySystem.spawnFromLevel(levelDoc);
     this.encounterSystem.setTriggerVolumesFromLevel(levelDoc);
@@ -343,6 +445,9 @@ export class GameplaySession<
       cameraRig: this.cameraRig,
       enemiesBefore,
       terrainSampler: this.terrainSampler,
+      waterQuery: this.waterQuery,
+      waterSplash: this.waterSplash,
+      onShoreReturnToast: (message) => this.hud.showToast(message),
     });
     const posAfter = this.player.getPosition();
 
@@ -355,8 +460,10 @@ export class GameplaySession<
         physics: this.physics ?? undefined,
         camera: this.opts.camera,
         excludeColliderHandle: this.playerCharHandle?.colliderHandle,
+        waterSurfaceSampler: this.createCameraWaterSurfaceSampler(elapsed),
       });
     }
+    this.waterSplash.update(stepDt, this.opts.camera.position);
 
     const enemiesAfter = this.enemySystem.getEnemySnapshots();
     const allDefeated =
@@ -410,11 +517,13 @@ export class GameplaySession<
       this.player.projectiles.group,
       this.worldProps.group,
       this.enemySystem.group,
+      this.waterSplash.group,
       this.debugGizmos.group,
     );
     for (const d of [
       this.debugGizmos,
       this.hud,
+      this.waterSplash,
       this.encounterSystem,
       this.enemySystem,
       this.worldProps,

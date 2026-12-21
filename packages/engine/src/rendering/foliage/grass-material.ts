@@ -7,6 +7,11 @@ import {
   type NodeBuilder,
 } from 'three/webgpu';
 import * as tsl from 'three/tsl';
+import {
+  applyNormalVarianceRoughnessAa,
+  computeFilteredFoliageSheenIntensity,
+  computeScreenSpaceNormalVariance,
+} from './foliage-specular-aa';
 import type { GrassTemplateBank } from './meadow-tuft-geo';
 
 export type CloudShadowNodeInput =
@@ -81,6 +86,31 @@ function builderNeedsPreviousData(builder: NodeBuilder): boolean {
 
 const LOD0_TO_LOD1_FADE_RANGE_M = [15.0, 21.0] as const;
 const LOD1_TO_LOD2_FADE_RANGE_M = [43.0, 54.0] as const;
+const GRASS_ROOT_BASE_ROUGHNESS = 0.72;
+const GRASS_TIP_BASE_ROUGHNESS = 0.48;
+const GRASS_MIN_ROUGHNESS = 0.46;
+const GRASS_MAX_ROUGHNESS = 0.96;
+const GRASS_VARIANCE_ROUGHNESS_GAIN = 0.72;
+const GRASS_VARIANCE_ROUGHNESS_MAX_BOOST = 0.52;
+const GRASS_DISTANCE_ROUGHNESS_MAX_BOOST = 0.24;
+const GRASS_SHEEN_FRONT_EXPONENT = 20.0;
+const GRASS_SHEEN_FRONT_EXP_VARIANCE_DAMPING = 10.0;
+const GRASS_SHEEN_FRONT_GAIN = 0.34;
+const GRASS_SHEEN_FRONT_GAIN_VARIANCE_DAMPING = 3.8;
+const GRASS_SHEEN_FRONT_DISTANCE_FADE_M = [10.0, 48.0] as const;
+const GRASS_SHEEN_FRONT_DISTANCE_MIN_GAIN = 0.18;
+const GRASS_SHEEN_RIM_FRESNEL_EXPONENT = 2.2;
+const GRASS_SHEEN_RIM_FRESNEL_MIN_EXPONENT = 1.6;
+const GRASS_SHEEN_RIM_ALIGN_EXPONENT = 3.0;
+const GRASS_SHEEN_RIM_GAIN = 0.68;
+const GRASS_SHEEN_RIM_GAIN_VARIANCE_DAMPING = 3.2;
+const GRASS_SHEEN_RIM_DISTANCE_FADE_M = [12.0, 56.0] as const;
+const GRASS_SHEEN_RIM_DISTANCE_MIN_GAIN = 0.25;
+const GRASS_SUBPIXEL_FOOTPRINT_FADE_RANGE = [0.18, 0.72] as const;
+const GRASS_SUBPIXEL_NORMAL_MAX_GAIN = 0.88;
+const GRASS_SUBPIXEL_CANOPY_BLEND_CAP = 0.9;
+const GRASS_ROOT_AO_CLOSE_FLOOR = 0.24;
+const GRASS_ROOT_AO_SUBPIXEL_FLOOR = 0.56;
 
 const {
   Fn,
@@ -116,6 +146,8 @@ class GrassLeafStandardMaterial extends MeshStandardNodeMaterial {
   readonly transmissionStrength: number;
   previousPositionNode: N3 | null = null;
   bladeHeightNode: NF | null = null;
+  normalVarianceNode: NF | null = null;
+  cameraDistanceNode: NF | null = null;
 
   constructor(transmissionStrength: number) {
     super({
@@ -139,6 +171,8 @@ class GrassLeafStandardMaterial extends MeshStandardNodeMaterial {
     const origDirect = model.direct.bind(model);
     const transStrength = this.transmissionStrength;
     const hNode = this.bladeHeightNode ?? float(0.65);
+    const normalVariance = this.normalVarianceNode ?? float(0.0);
+    const cameraDistanceMeters = this.cameraDistanceNode ?? float(0.0);
     model.direct = (input, b) => {
       origDirect(input, b);
       const lightDirection = input.lightDirection as N3;
@@ -165,17 +199,32 @@ class GrassLeafStandardMaterial extends MeshStandardNodeMaterial {
       const tLum = dot(rawTrans, vec3(0.2126, 0.7152, 0.0722));
       directDiffuse.addAssign(rawTrans.div(float(1.0).add(tLum.mul(0.38))));
 
-      const halfVec = lightDirection.add(viewDir).normalize();
-      const frontSpec = pow(max(0.0, tsl.normalView.dot(halfVec)), 20.0)
-        .mul(max(0.0, nDotL))
-        .mul(0.34);
-      const rimGrazing = pow(float(1.0).sub(tsl.normalView.dot(viewDir).abs().saturate()), 2.2)
-        .mul(pow(viewAlign, 3.0))
-        .mul(0.68);
+      const filteredSheenIntensity = computeFilteredFoliageSheenIntensity({
+        normalView: tsl.normalView,
+        lightDirection,
+        viewDirection: viewDir,
+        nDotL,
+        viewAlign,
+        normalVariance,
+        cameraDistanceMeters,
+        frontExponent: GRASS_SHEEN_FRONT_EXPONENT,
+        frontExponentVarianceDamping: GRASS_SHEEN_FRONT_EXP_VARIANCE_DAMPING,
+        frontGain: GRASS_SHEEN_FRONT_GAIN,
+        frontGainVarianceDamping: GRASS_SHEEN_FRONT_GAIN_VARIANCE_DAMPING,
+        frontDistanceFadeRangeMeters: GRASS_SHEEN_FRONT_DISTANCE_FADE_M,
+        frontDistanceMinGain: GRASS_SHEEN_FRONT_DISTANCE_MIN_GAIN,
+        rimFresnelExponent: GRASS_SHEEN_RIM_FRESNEL_EXPONENT,
+        rimFresnelMinExponent: GRASS_SHEEN_RIM_FRESNEL_MIN_EXPONENT,
+        rimAlignExponent: GRASS_SHEEN_RIM_ALIGN_EXPONENT,
+        rimGain: GRASS_SHEEN_RIM_GAIN,
+        rimGainVarianceDamping: GRASS_SHEEN_RIM_GAIN_VARIANCE_DAMPING,
+        rimDistanceFadeRangeMeters: GRASS_SHEEN_RIM_DISTANCE_FADE_M,
+        rimDistanceMinGain: GRASS_SHEEN_RIM_DISTANCE_MIN_GAIN,
+      });
       const tipHighlight = smoothstep(0.28, 1.0, hNode);
       const rawSpec = lightColor
         .mul(vec3(1.28, 0.92, 0.32))
-        .mul(frontSpec.add(rimGrazing))
+        .mul(filteredSheenIntensity)
         .mul(tipHighlight);
       const sLum = dot(rawSpec, vec3(0.2126, 0.7152, 0.0722));
       directSpecular.addAssign(rawSpec.div(float(1.0).add(sLum.mul(0.34))));
@@ -257,6 +306,7 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
   const vUv = varying(vec2(0.5, 0.5), 'vGrassUv');
   const vWorldNormal = varying(vec3(0, 1, 0), 'vGrassWorldNormal');
   const vFarSmooth = varying(float(0.0), 'vGrassFarSmooth');
+  const vCamDist = varying(float(0.0), 'vGrassCamDist');
 
   const computeGrassVertex = (timeNode: NF, writeVaryings: boolean): N3 => {
     const instBase = instanceIndex.mul(4);
@@ -365,7 +415,8 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
       vUv.assign(vec2(tpl0.w, tpl4.w));
       vWorldNormal.assign(rotN);
       const camDist = tsl.length(tuftRoot.sub(tsl.cameraPosition));
-      vFarSmooth.assign(smoothstep(16.0, 66.0, camDist).mul(0.72));
+      vCamDist.assign(camDist);
+      vFarSmooth.assign(smoothstep(12.0, 58.0, camDist).mul(0.82));
     }
 
     return restWorld.add(disp);
@@ -399,6 +450,18 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
     return vec4(rgb, 1.0);
   });
 
+  const evalSubpixelCanopyBlend = Fn((): NF => {
+    const lateralFootprint = fwidth(vUv.x);
+    const subpixelFootprintWeight = smoothstep(
+      GRASS_SUBPIXEL_FOOTPRINT_FADE_RANGE[0],
+      GRASS_SUBPIXEL_FOOTPRINT_FADE_RANGE[1],
+      lateralFootprint,
+    ).mul(GRASS_SUBPIXEL_NORMAL_MAX_GAIN);
+    return clamp(max(vFarSmooth, subpixelFootprintWeight), 0.0, GRASS_SUBPIXEL_CANOPY_BLEND_CAP);
+  });
+
+  const subpixelCanopyBlend = evalSubpixelCanopyBlend();
+
   const evalShadingViewNormal = Fn((): N3 => {
     const horizontalBackfaceSafeNormal = vec3(
       vWorldNormal.x.mul(faceDirection),
@@ -406,10 +469,15 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
       vWorldNormal.z.mul(faceDirection),
     );
     const canopyConvergedNormal = tsl.normalize(
-      mix(tsl.normalize(horizontalBackfaceSafeNormal), vec3(0.0, 1.0, 0.0), vFarSmooth),
+      mix(tsl.normalize(horizontalBackfaceSafeNormal), vec3(0.0, 1.0, 0.0), subpixelCanopyBlend),
     );
     return transformNormalToView(canopyConvergedNormal).normalize();
   });
+
+  const shadingViewNormal = evalShadingViewNormal();
+  const normalVariance = computeScreenSpaceNormalVariance(shadingViewNormal).add(
+    subpixelCanopyBlend.mul(0.32),
+  );
 
   const evalRoughness = Fn((): NF => {
     const lateral = vUv.x;
@@ -420,25 +488,43 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
     const vein = float(1.0).sub(abs(fract(phase).mul(2.0).sub(1.0)));
     const rib = float(1.0).sub(smoothstep(0.015, max(0.055, footprint), abs(lateral.sub(0.5))));
     const fibre = vein.sub(0.5).mul(0.1).add(rib.mul(0.07)).mul(fibreVis);
-    const tipSmooth = mix(float(0.64), float(0.36), smoothstep(0.25, 0.95, bladeHeight));
-    const baseR = clamp(tipSmooth.sub(fibre.mul(0.16)), 0.34, 0.92);
-    const viewN = evalShadingViewNormal();
-    const nDx = tsl.dFdx(viewN);
-    const nDy = tsl.dFdy(viewN);
-    const nVar = tsl.min(float(0.28), dot(nDx, nDx).add(dot(nDy, nDy))).mul(0.8);
-    return sqrt(clamp(baseR.mul(baseR).add(nVar), 0.24, 0.96));
+    const tipSmooth = mix(
+      float(GRASS_ROOT_BASE_ROUGHNESS),
+      float(GRASS_TIP_BASE_ROUGHNESS),
+      smoothstep(0.25, 0.95, bladeHeight),
+    );
+    const baseR = clamp(tipSmooth.sub(fibre.mul(0.12)), GRASS_MIN_ROUGHNESS, 0.94);
+    const distantRoughnessBoost = smoothstep(10.0, 55.0, vCamDist).mul(
+      GRASS_DISTANCE_ROUGHNESS_MAX_BOOST,
+    );
+    return applyNormalVarianceRoughnessAa({
+      baseRoughness: baseR,
+      normalVariance,
+      varianceGain: GRASS_VARIANCE_ROUGHNESS_GAIN,
+      maxVarianceBoost: GRASS_VARIANCE_ROUGHNESS_MAX_BOOST,
+      minRoughness: GRASS_MIN_ROUGHNESS,
+      maxRoughness: GRASS_MAX_ROUGHNESS,
+      distanceBoost: distantRoughnessBoost,
+    });
   });
 
   const evalRootAo = Fn((): NF => {
     const bladeHeight = clamp(vUv.y, 0.0, 1.0);
-    return mix(0.24, 1.0, smoothstep(0.0, 0.54, bladeHeight));
+    const stabilizedRootAoFloor = mix(
+      float(GRASS_ROOT_AO_CLOSE_FLOOR),
+      float(GRASS_ROOT_AO_SUBPIXEL_FLOOR),
+      subpixelCanopyBlend,
+    );
+    return mix(stabilizedRootAoFloor, float(1.0), smoothstep(0.0, 0.54, bladeHeight));
   });
 
   const material = new GrassLeafStandardMaterial(transmissionStrength);
   material.bladeHeightNode = clamp(vUv.y, 0.0, 1.0);
+  material.normalVarianceNode = normalVariance;
+  material.cameraDistanceNode = vCamDist;
   material.positionNode = evalGrassPos(uParams.x, true)();
   material.previousPositionNode = evalGrassPos(uMotion.x, false)();
-  material.normalNode = evalShadingViewNormal();
+  material.normalNode = shadingViewNormal;
   material.colorNode = evalFragmentColor();
   material.roughnessNode = evalRoughness();
   material.aoNode = evalRootAo();

@@ -8,7 +8,7 @@
 
 物理封装位于 [physics-world.ts](../packages/engine/src/physics/physics-world.ts)：
 
-- **地形与静态场景碰撞**：基于地形高度数组构建 `ColliderDesc.heightfield`；关卡实例（遗迹、石柱、断墙及 `ExternalScene` 外部 glTF 模型）由 [world-props.ts](../packages/engine/src/gameplay/world-props.ts) 按节点 ID 增量同步变换矩阵与静态碰撞体。
+- **地形、远海空气墙与静态场景碰撞**：基于地形高度数组构建 `ColliderDesc.heightfield`，并按海洋配置同步生成四面远海边界空气墙（详见 [water/gameplay-and-studio.md](./water/gameplay-and-studio.md)）；关卡实例（遗迹、石柱、断墙及 `ExternalScene` 外部 glTF 模型）由 [world-props.ts](../packages/engine/src/gameplay/world-props.ts) 按节点 ID 增量同步变换矩阵与静态碰撞体。
 - **近场树干碰撞池**：以玩家为中心，在进入半径 `20 m` / 退出半径 `28 m` 范围内动态复用最多 `64` 个圆柱体树干碰撞器，与森林渲染共享同一份树木实例坐标表。
 - **角色运动求解**：玩家与敌人统一采用胶囊体（半径 `0.35 m`、总高 `1.8 m`）配合 `KinematicCharacterController`（最大爬坡角 `50°`、自动跨台阶与斜坡贴地吸附）。连段突进、翻滚位移与受击击退全部汇总至角色控制器步进求解，防止穿墙越界。
 
@@ -32,6 +32,7 @@
    - `Airborne`：起跳初速度 `8.5 m/s`、重力 `-20.0 m/s²`；上升阶段松开跳跃键按比例截断上升速度以实现可变跳跃高度。
    - `Dodging`：消耗耐力向输入方向翻滚 `3.5 m`（时长 `0.25 s`，附带无敌帧并可强制取消当前近战后摇）。
    - `Dashing`：双持匕首蓄力突进等技能位移态。
+   - `Swimming`：深水浮力踩水、水面划水游动与力竭/深水回岸状态，同源水文采样与四阶段涉水规则见 [water/gameplay-and-studio.md](./water/gameplay-and-studio.md)。
    - `HitStagger` / `Dead`：受击硬直、红闪反馈与死亡终态锁死。
 2. **骨骼动画绑定**：加载 `Knight.glb` 并将 `KayKit_Character_Animations_1.1` 中的移动、近战、远程动画剪辑按骨骼名重定向至同一 `AnimationMixer`，精确控制攻击前摇裁剪、挥砍播放速率与跳劈空中定格帧。
 

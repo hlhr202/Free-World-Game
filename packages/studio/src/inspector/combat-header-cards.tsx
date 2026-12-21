@@ -5,7 +5,7 @@ import type { DocumentStore } from '@free-world/shared';
 import { Badge, Button, Switch, studioToast } from '@free-world/ui';
 import type { StudioLogEntry } from './types';
 
-export type CombatSectionId = 'locomotion' | 'dodge' | 'camera' | 'weapons' | 'enemies';
+export type CombatSectionId = 'locomotion' | 'water' | 'dodge' | 'camera' | 'weapons' | 'enemies';
 
 export function buildCombatSectionPaths(
   profileKey: string,
@@ -20,6 +20,7 @@ export function buildCombatSectionPaths(
       [...p, 'locomotion', 'gravity'],
       [...p, 'locomotion', 'jumpCutMultiplier'],
     ],
+    water: [[...p, 'locomotion', 'water']],
     dodge: [
       [...p, 'locomotion', 'dodgeDistance'],
       [...p, 'locomotion', 'dodgeDuration'],

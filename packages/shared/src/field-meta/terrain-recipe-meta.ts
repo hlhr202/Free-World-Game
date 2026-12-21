@@ -1,4 +1,16 @@
-import { grp, num, ref, sel, sld, txt, vec, type DomainSectionMeta, type FieldMeta } from './types';
+import {
+  col,
+  grp,
+  num,
+  ref,
+  sel,
+  sld,
+  sw,
+  txt,
+  vec,
+  type DomainSectionMeta,
+  type FieldMeta,
+} from './types';
 
 export const TERRAIN_RECIPE_SECTIONS_CN: readonly DomainSectionMeta[] = [
   {
@@ -17,12 +29,25 @@ export const TERRAIN_RECIPE_SECTIONS_CN: readonly DomainSectionMeta[] = [
     title: '道路与场地平整',
     description: '道路路径点、平整平台半径、坡度过渡与目标海拔',
   },
+  {
+    id: 'water',
+    title: '水文与海洋湖河',
+    description: '环岛海洋海平面、空气墙边界与湖泊、河流、沙洲岛水体轮廓',
+  },
 ];
 
 const T_LF = '基础地貌与随机种子';
 const T_MT = '山脉走向';
 const T_ER = '热力与流水侵蚀';
 const T_RD = '道路与场地平整';
+const T_WT = '水文与海洋湖河';
+
+const WATER_OPTICAL_PRESET_OPTIONS = [
+  { value: 'AlpineClear', label: '高山清泉' },
+  { value: 'MountainStream', label: '林间溪流' },
+  { value: 'SiltyRiver', label: '冲积浑河' },
+  { value: 'DeepOcean', label: '深邃外海' },
+] as const;
 
 const entries: ReadonlyArray<readonly [string, FieldMeta]> = [
   ['activeProfile', txt('当前地形规格', T_LF, '正在生效的地形网格规格名称')],
@@ -215,6 +240,156 @@ const entries: ReadonlyArray<readonly [string, FieldMeta]> = [
   [
     'recipes.*.budgets.maxErosionIterations',
     num('最大侵蚀轮数上限', T_ER, '后台重生成允许的最大侵蚀计算轮数', 0, 256, 1, '轮'),
+  ],
+  ['recipes.*.ocean', grp('环岛无尽海洋', T_WT, '控制地图外围海洋启用、海平面高度与海岸形态')],
+  [
+    'recipes.*.ocean.enabled',
+    sw('启用环岛海洋', T_WT, '关闭后切换为纯内陆地图，隐藏外海裙边与海岸沙滩'),
+  ],
+  [
+    'recipes.*.ocean.seaLevelM',
+    sld('海平面高度', T_WT, '决定环岛海岸线进退与近海淹没深度的绝对高程', -120, 120, 0.5, 'm'),
+  ],
+  [
+    'recipes.*.ocean.airWallHalfExtentM',
+    sld('远海空气墙半宽', T_WT, '限制角色、敌人与投射物不越出高度场边界的半宽', 160, 792, 4, 'm'),
+  ],
+  [
+    'recipes.*.ocean.coastalBeachWidthM',
+    sld('海岸沙滩带宽', T_WT, '缓坡海岸形成细沙浅滩的横向宽度', 0, 80, 1, 'm'),
+  ],
+  [
+    'recipes.*.ocean.waveAmplitudeScale',
+    sld('外海波浪振幅倍率', T_WT, '缩放开阔海域频谱涌浪与碎浪高度', 0, 3, 0.05),
+  ],
+  [
+    'recipes.*.ocean.opticalPreset',
+    sel('海洋水质预设', T_WT, '选择外海默认水体消光与散射色彩方案', WATER_OPTICAL_PRESET_OPTIONS),
+  ],
+  [
+    'recipes.*.ocean.opticalOverride.extinctionRgbPerM',
+    vec('水体消光系数', T_WT, '红绿蓝三波长每米水下光衰减率', 'vec3', 0.01, undefined, 0, 5, 3),
+  ],
+  [
+    'recipes.*.ocean.opticalOverride.scatterAlbedoLinear',
+    col('水体散射底色', T_WT, '水体悬浮微粒的线性散射颜色'),
+  ],
+  [
+    'recipes.*.ocean.opticalOverride.foamIntensityScale',
+    sld('泡沫强度倍率', T_WT, '缩放拍岸浪、急流白水与浪尖泡沫强度', 0, 3, 0.05),
+  ],
+  [
+    'recipes.*.ocean.opticalOverride.causticsIntensityScale',
+    sld('水底焦散强度倍率', T_WT, '缩放阳光穿透水面投射在水底的波纹光影强度', 0, 3, 0.05),
+  ],
+  [
+    'recipes.*.waterBodies',
+    grp('内陆湖泊河流与沙洲', T_WT, '地图内陆所有湖泊、河流与水中沙洲列表'),
+  ],
+  ['recipes.*.waterBodies.*.id', txt('水体标识', T_WT, '单个水体条目的唯一程序编号')],
+  ['recipes.*.waterBodies.*.name', txt('水体名称', T_WT, '在工作台列表与视口标注显示的中文名称')],
+  [
+    'recipes.*.waterBodies.*.enabled',
+    sw('启用该水体', T_WT, '临时隐藏或停用当前水体而不丢失控制点'),
+  ],
+  [
+    'recipes.*.waterBodies.*.pointsXzM',
+    grp('闭合轮廓控制点', T_WT, '围成湖泊或沙洲闭合岸线的世界 X/Z 控制点'),
+  ],
+  [
+    'recipes.*.waterBodies.*.elevationMode',
+    sel('水位计算方式', T_WT, '按周边地形低分位自动贴合洼地或手动指定绝对水位', [
+      { value: 'AutoBasinFit', label: '自动贴合洼地' },
+      { value: 'Manual', label: '手动指定水位' },
+    ]),
+  ],
+  [
+    'recipes.*.waterBodies.*.surfaceElevationM',
+    sld('湖面绝对高度', T_WT, '手动模式下湖泊水面的世界海拔高程', -120, 200, 0.2, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.maxDepthM',
+    sld('湖盆最大水深', T_WT, '湖泊中心相对水面的最大下切深度', 0.2, 40, 0.2, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.shelfWidthM',
+    sld('浅滩岸架宽度', T_WT, '从湖岸向湖心平缓过渡到深水区的宽度', 0, 80, 0.5, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.shelfProfile',
+    sel('湖岸剖面类型', T_WT, '选择缓坡沙滩、陡岸冰斗湖或阶梯浅滩剖面', [
+      { value: 'SandyBeach', label: '缓坡沙滩' },
+      { value: 'AlpineTarn', label: '陡岸冰斗湖' },
+      { value: 'TerracedFord', label: '阶梯浅滩' },
+    ]),
+  ],
+  [
+    'recipes.*.waterBodies.*.embankmentSlopeRatio',
+    sld('湖岸削坡坡比', T_WT, '高于水面的天然山坡衔接湖岸时的下切坡宽比', 0.4, 6, 0.1),
+  ],
+  [
+    'recipes.*.waterBodies.*.nodes',
+    grp('河道节点序列', T_WT, '按上游源头到下游河口排列的河道中心线节点'),
+  ],
+  [
+    'recipes.*.waterBodies.*.nodes.*.xzM',
+    vec('节点地面坐标', T_WT, '河道中心线节点的世界 X/Z 坐标', 'vec2', 1, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.nodes.*.halfWidthM',
+    sld('河道半宽', T_WT, '该节点处从河中心到单侧水岸的宽度', 0.5, 60, 0.2, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.nodes.*.depthM',
+    sld('主槽水深', T_WT, '该节点处河道中心线相对水面的深度', 0.1, 15, 0.05, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.nodes.*.elevationOffsetM',
+    sld('节点水位微调', T_WT, '相对自然下切水面的局部高程偏移', -20, 20, 0.1, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.minHydraulicSlope',
+    sld('最小顺流水力坡降', T_WT, '保证河面沿流向单调下降的最小纵坡', 0, 0.05, 0.0005),
+  ],
+  [
+    'recipes.*.waterBodies.*.incisionDepthM',
+    sld('河床基础下切量', T_WT, '水面低于原地形表面的默认切入深度', 0, 12, 0.05, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.bankBlendM',
+    sld('河岸边坡过渡宽', T_WT, '河道外缘衔接两侧山坡的缓坡宽度', 0.5, 50, 0.5, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.flowSpeedScale',
+    sld('水流速度倍率', T_WT, '整体缩放河道曼宁估算流速、水面流动与涉水推力', 0, 4, 0.05),
+  ],
+  [
+    'recipes.*.waterBodies.*.crestAboveWaterM',
+    sld('沙洲高出水面高度', T_WT, '沙洲岛顶峰高出周围水面的隆起高度', 0.1, 25, 0.1, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.shoreFalloffM',
+    sld('沙洲入水缓坡宽', T_WT, '沙洲岛边缘平滑落入水底的过渡宽度', 0.5, 40, 0.5, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.opticalPreset',
+    sel('水质预设', T_WT, '选择该水体的默认光学消光与散射方案', WATER_OPTICAL_PRESET_OPTIONS),
+  ],
+  [
+    'recipes.*.waterBodies.*.opticalOverride.extinctionRgbPerM',
+    vec('自定义消光系数', T_WT, '红绿蓝三波长每米水下光衰减率', 'vec3', 0.01, undefined, 0, 5, 3),
+  ],
+  [
+    'recipes.*.waterBodies.*.opticalOverride.scatterAlbedoLinear',
+    col('自定义散射底色', T_WT, '水体悬浮微粒的线性散射颜色'),
+  ],
+  [
+    'recipes.*.waterBodies.*.opticalOverride.foamIntensityScale',
+    sld('自定义泡沫倍率', T_WT, '覆盖默认预设的泡沫强度倍率', 0, 3, 0.05),
+  ],
+  [
+    'recipes.*.waterBodies.*.opticalOverride.causticsIntensityScale',
+    sld('自定义焦散倍率', T_WT, '覆盖默认预设的水底焦散强度倍率', 0, 3, 0.05),
   ],
 ];
 

@@ -21,6 +21,7 @@ import type {
   TransformSpace,
   ViewportHelperVisibility,
   ViewportToolMode,
+  WaterCreationMode,
 } from '../state/studio-types';
 import type { StudioViewportController } from '../viewport/studio-viewport-controller';
 import { ViewportPanel } from '../viewport/viewport-panel';
@@ -40,6 +41,10 @@ export interface WorkbenchDockLayoutProps {
   onViewTabChange: (tab: StudioViewTab) => void;
   tool: ViewportToolMode;
   onToolChange: (tool: ViewportToolMode) => void;
+  waterCreationMode: WaterCreationMode;
+  onWaterCreationModeChange: (mode: WaterCreationMode) => void;
+  onCreateWaterInFront: (kind: 'Lake' | 'Island') => void;
+  onTraceSpringRiver: (startX: number, startZ: number) => void;
   space: TransformSpace;
   onSpaceChange: (space: TransformSpace) => void;
   snap: SnapSettings;
@@ -116,6 +121,9 @@ export function WorkbenchDockLayout(props: WorkbenchDockLayoutProps) {
                 onHelpersChange={props.onHelpersChange}
                 selection={props.selection}
                 onSelect={(sel) => props.onSelectWithTab(sel)}
+                waterCreationMode={props.waterCreationMode}
+                onWaterCreationModeChange={props.onWaterCreationModeChange}
+                onTraceSpringRiver={props.onTraceSpringRiver}
                 level={props.level}
                 combatGizmosOn={props.combatGizmosOn}
                 physicsGizmosOn={props.physicsGizmosOn}
@@ -190,8 +198,11 @@ export function WorkbenchDockLayout(props: WorkbenchDockLayoutProps) {
               selection={props.selection}
               onSelect={(sel) => props.onSelectWithTab(sel)}
               onSnapInstancesToGround={props.onSnapInstances}
-              onFocusSelection={() => viewportCtrlRef.current?.focusSelection()}
+              onFocusSelection={(ov) => viewportCtrlRef.current?.focusSelection(ov)}
               onActivateSplineTool={() => props.onToolChange('spline')}
+              waterCreationMode={props.waterCreationMode}
+              onStartWaterCreation={props.onWaterCreationModeChange}
+              onCreateWaterInFront={props.onCreateWaterInFront}
               onLog={props.onAppendLog}
             />
           </div>

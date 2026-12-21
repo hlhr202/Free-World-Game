@@ -15,6 +15,7 @@ export const CAMERA_SPRING_ARM_RADIUS = 0.25;
 export const CAMERA_MIN_DISTANCE = 0.45;
 export const CAMERA_PULLBACK_SKIN = 0.1;
 export const CAMERA_ORBIT_SWEEP_PIVOT_HEIGHT = 1.0;
+export const CAMERA_WATER_SURFACE_CLEARANCE_M = 0.28;
 
 export interface CameraImpulseState {
   direction: Vec3Obj;
@@ -40,6 +41,7 @@ export interface CameraRigMathInput {
   config: CameraConfig;
   impulse?: CameraImpulseState | null | undefined;
   springArmCast?: SpringArmCastFn | undefined;
+  waterSurfaceSampler?: ((x: number, z: number) => number | null) | undefined;
 }
 
 export interface CameraRigEvalResult {
@@ -60,6 +62,7 @@ export interface CameraRigUpdateParams {
   physics?: PhysicsWorld | undefined;
   camera?: PerspectiveCamera | undefined;
   excludeColliderHandle?: number | undefined;
+  waterSurfaceSampler?: ((x: number, z: number) => number | null) | undefined;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -234,9 +237,19 @@ export function evaluateCameraRigMath(input: CameraRigMathInput): CameraRigEvalR
     z: resolvedPos.z + shakeOffset.z,
   };
 
-  const fx = lookTarget.x - resolvedPos.x;
-  const fy = lookTarget.y - resolvedPos.y;
-  const fz = lookTarget.z - resolvedPos.z;
+  if (input.waterSurfaceSampler) {
+    const waterSurfaceY = input.waterSurfaceSampler(position.x, position.z);
+    if (waterSurfaceY !== null && Number.isFinite(waterSurfaceY)) {
+      const minWaterFloorY = waterSurfaceY + CAMERA_WATER_SURFACE_CLEARANCE_M;
+      if (position.y < minWaterFloorY) {
+        position.y = minWaterFloorY;
+      }
+    }
+  }
+
+  const fx = lookTarget.x - position.x;
+  const fy = lookTarget.y - position.y;
+  const fz = lookTarget.z - position.z;
   const fLen = Math.hypot(fx, fy, fz);
   const forward: Vec3Obj =
     fLen > 1e-6 ? { x: fx / fLen, y: fy / fLen, z: fz / fLen } : aimLookDirection(yaw, pitch);
@@ -354,6 +367,7 @@ export class CameraRig {
       config: this.config,
       impulse: this.impulse,
       springArmCast,
+      waterSurfaceSampler: params.waterSurfaceSampler,
     });
 
     if (params.physics) {
@@ -366,6 +380,16 @@ export class CameraRig {
       if (floorHit) {
         const minY = floorHit.point.y + CAMERA_SPRING_ARM_RADIUS;
         if (result.position.y < minY) result.position.y = minY;
+      }
+    }
+
+    if (params.waterSurfaceSampler) {
+      const waterSurfaceY = params.waterSurfaceSampler(result.position.x, result.position.z);
+      if (waterSurfaceY !== null && Number.isFinite(waterSurfaceY)) {
+        const minWaterFloorY = waterSurfaceY + CAMERA_WATER_SURFACE_CLEARANCE_M;
+        if (result.position.y < minWaterFloorY) {
+          result.position.y = minWaterFloorY;
+        }
       }
     }
 

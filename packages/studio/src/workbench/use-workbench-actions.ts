@@ -19,11 +19,18 @@ import {
   duplicateInstances,
   snapInstancesToGround,
 } from '../state/level-mutations';
+import {
+  createIslandWaterBody,
+  createLakeInFrontOfPoint,
+  createRiverWaterBody,
+  duplicateWaterBody,
+} from '../state/water-mutations';
 import type {
   StudioInspectorTab,
   StudioLogEntry,
   StudioSelection,
   ViewportToolMode,
+  WaterCreationMode,
 } from '../state/studio-types';
 import type { StudioViewportController } from '../viewport/studio-viewport-controller';
 
@@ -37,6 +44,7 @@ export interface UseWorkbenchActionsParams {
   inspectorTab: StudioInspectorTab;
   setInspectorTab: (tab: StudioInspectorTab) => void;
   setTool: (tool: ViewportToolMode) => void;
+  setWaterCreationMode: (mode: WaterCreationMode) => void;
   setCommandOpen: (updater: boolean | ((prev: boolean) => boolean)) => void;
   onRequestClose: () => void;
   viewportCtrlRef: MutableRefObject<StudioViewportController | null>;
@@ -54,6 +62,7 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
     inspectorTab,
     setInspectorTab,
     setTool,
+    setWaterCreationMode,
     setCommandOpen,
     onRequestClose,
     viewportCtrlRef,
@@ -80,7 +89,8 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
         next.kind === 'instances' ||
         next.kind === 'group' ||
         next.kind === 'constraint' ||
-        next.kind === 'mountainChain'
+        next.kind === 'mountainChain' ||
+        next.kind === 'waterBody'
       ) {
         setInspectorTab('node');
       } else if (next.kind === 'world') {
@@ -183,6 +193,15 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
         selectWithTab({ kind: 'group', groupId: newGid }, 'node');
         appendLog('已复制分组及其子节点', 'success');
       }
+    } else if (selection?.kind === 'waterBody') {
+      const clonedId = duplicateWaterBody(host.store, selection.waterBodyId);
+      if (clonedId) {
+        selectWithTab(
+          { kind: 'waterBody', waterBodyId: clonedId, pointIndex: 0, handlePart: 'center' },
+          'node',
+        );
+        appendLog('已原位复制水体', 'success');
+      }
     }
   }, [appendLog, host.store, selectWithTab, selection]);
 
@@ -200,11 +219,15 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
       deleteGroupAndReparentOrRemove(host.store, selection.groupId, false);
       setSelection(null);
       appendLog('已删除分组（子节点已保留至上级）', 'info');
-    } else if (selection.kind === 'constraint' || selection.kind === 'mountainChain') {
+    } else if (
+      selection.kind === 'constraint' ||
+      selection.kind === 'mountainChain' ||
+      selection.kind === 'waterBody'
+    ) {
       const res = viewportCtrlRef.current?.splines.deleteActivePoint(selection);
       if (res?.removed) {
         setSelection(res.nextSelection);
-        appendLog('已删除路径控制点', 'info');
+        appendLog(selection.kind === 'waterBody' ? '已删除水体控制点' : '已删除路径控制点', 'info');
       } else if (res?.reason) {
         studioToast.warning(res.reason);
       }
@@ -286,6 +309,101 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
       }
     },
     [appendLog, host.store, sampleTerrainHeight],
+  );
+
+  const handleCreateWaterInFront = useCallback(
+    (kind: 'Lake' | 'Island') => {
+      const target = viewportCtrlRef.current?.cameraCtrl.orbitTarget;
+      const centerXz: [number, number] = target ? [target.x, target.z] : [-40, 20];
+      const createdId =
+        kind === 'Lake'
+          ? createLakeInFrontOfPoint(host.store, centerXz, sampleTerrainHeight)
+          : createIslandWaterBody(host.store, centerXz);
+      if (createdId) {
+        setWaterCreationMode(null);
+        setTool('spline');
+        const nextSel: StudioSelection = {
+          kind: 'waterBody',
+          waterBodyId: createdId,
+          pointIndex: 0,
+          handlePart: 'center',
+        };
+        selectWithTab(nextSel, 'node');
+        window.setTimeout(() => viewportCtrlRef.current?.focusSelection(nextSel), 16);
+        const label = kind === 'Lake' ? '湖泊' : '水中沙洲岛';
+        studioToast.success(`已新增${label}，可在三维视口直接拖拽轮廓与水位手柄`);
+        appendLog(`已新增${label} (${createdId})`, 'success');
+      }
+    },
+    [
+      appendLog,
+      host.store,
+      sampleTerrainHeight,
+      selectWithTab,
+      setTool,
+      setWaterCreationMode,
+      viewportCtrlRef,
+    ],
+  );
+
+  const handleTraceSpringRiver = useCallback(
+    (startX: number, startZ: number) => {
+      const tracedNodes = host.engineHost?.traceSpringRiverValley(startX, startZ) ?? null;
+
+      let createdId: string | null = null;
+      if (tracedNodes && tracedNodes.length >= 2) {
+        createdId = createRiverWaterBody(host.store, [], {
+          name: '泉眼顺谷河',
+          nodes: tracedNodes,
+        });
+      } else {
+        const fallbackPts: Array<[number, number]> = [[startX, startZ]];
+        let cx = startX;
+        let cz = startZ;
+        let vx = 0;
+        let vz = 0;
+        for (let step = 0; step < 36; step += 1) {
+          const stepH = 6.0;
+          const gx =
+            (sampleTerrainHeight(cx + stepH, cz) - sampleTerrainHeight(cx - stepH, cz)) /
+            (2 * stepH);
+          const gz =
+            (sampleTerrainHeight(cx, cz + stepH) - sampleTerrainHeight(cx, cz - stepH)) /
+            (2 * stepH);
+          const gLen = Math.hypot(gx, gz);
+          if (gLen < 1e-4) break;
+          vx = vx * 0.55 - (gx / gLen) * 0.45;
+          vz = vz * 0.55 - (gz / gLen) * 0.45;
+          const vLen = Math.hypot(vx, vz) || 1;
+          cx += (vx / vLen) * 14;
+          cz += (vz / vLen) * 14;
+          if (Math.abs(cx) > 770 || Math.abs(cz) > 770) break;
+          if (step % 5 === 4) fallbackPts.push([cx, cz]);
+        }
+        if (fallbackPts.length < 2) {
+          fallbackPts.push([startX + 35, startZ - 35]);
+        }
+        createdId = createRiverWaterBody(host.store, fallbackPts, {
+          name: '泉眼顺谷河',
+          halfWidthM: 5.5,
+          depthM: 1.0,
+        });
+      }
+
+      if (createdId) {
+        setTool('spline');
+        const nextSel: StudioSelection = {
+          kind: 'waterBody',
+          waterBodyId: createdId,
+          pointIndex: 0,
+          handlePart: 'center',
+        };
+        selectWithTab(nextSel, 'node');
+        studioToast.success('已沿山谷自动生成泉眼河流，可继续拖动节点精修');
+        appendLog(`已从 (${startX.toFixed(1)}, ${startZ.toFixed(1)}) 顺谷自动建河`, 'success');
+      }
+    },
+    [appendLog, host.engineHost, host.store, sampleTerrainHeight, selectWithTab, setTool],
   );
 
   const handleCreateEmptyGroup = useCallback(() => {
@@ -370,6 +488,8 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
     handlePlacePrefabInFront,
     handlePlaceExternalModelInFront,
     handleCreateConstraint,
+    handleCreateWaterInFront,
+    handleTraceSpringRiver,
     handleSnapInstances,
     handleCreateEmptyGroup,
   };

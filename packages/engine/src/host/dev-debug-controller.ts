@@ -12,7 +12,7 @@ import {
   type LiveDebugSnapshot,
 } from '../core/live-debug-bridge';
 import { buildLiveDebugSnapshot, type DeferredScreenshotCapturer } from '../core/runtime-sync';
-import type { GameplayDiagnosticsSnapshot } from '../gameplay/gameplay-session';
+import type { GameplayDiagnosticsSnapshot, GameplaySession } from '../gameplay/gameplay-session';
 import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
 import type { CelestialLightingState } from '../rendering/atmosphere/time-of-day';
 import type { CloudSystem } from '../rendering/clouds/cloud-system';
@@ -23,6 +23,7 @@ import type { PostProcessingSystem } from '../rendering/post-processing';
 import type { QualityTier, ResolvedQualityPolicy } from '../rendering/quality';
 import type { CdlodSelectionResult } from '../rendering/terrain/cdlod-quadtree';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
+import type { WaterSystem } from '../rendering/water/water-system';
 import type { EngineHostController } from './engine-host';
 
 export function updateWorldRenderSystems(params: {
@@ -33,8 +34,10 @@ export function updateWorldRenderSystems(params: {
   elapsed: number;
   viewportHeight: number;
   foliageFocus: [number, number, number] | null;
+  playerPosition?: readonly [number, number, number] | undefined;
   atmosphere: AtmosphereSystem;
   terrainSystem: TerrainSystem;
+  waterSystem: WaterSystem;
   cloudSystem: CloudSystem;
   grassSystem: GrassSystem;
   forestSystem: ForestSystem;
@@ -55,6 +58,15 @@ export function updateWorldRenderSystems(params: {
     params.policy,
     params.dt,
     params.elapsed,
+  );
+  params.waterSystem.update(
+    params.renderer,
+    params.camera,
+    params.atmosphere,
+    params.policy,
+    params.dt,
+    params.elapsed,
+    params.playerPosition,
   );
   params.grassSystem.update(
     params.renderer,
@@ -167,6 +179,7 @@ export function publishFrameRuntimeSnapshots(params: {
   grassDiag: GrassSystemDiagnostics;
   forestSystem: ForestSystem;
   sparseFoliageSystem: SparseFoliageSystem;
+  waterSystem: WaterSystem;
   gameplaySnap: GameplayDiagnosticsSnapshot;
   fps: number;
   frameMs: number;
@@ -176,6 +189,7 @@ export function publishFrameRuntimeSnapshots(params: {
   const weather = params.cloudSystem.getWeatherState();
   const forestDiag = params.forestSystem.getDiagnostics();
   const sparseDiag = params.sparseFoliageSystem.getDiagnostics();
+  const waterDiag = params.waterSystem.getDiagnostics();
   const baseSnapshot: M2RuntimeSnapshot = {
     qualityTier: params.qualityTier,
     terrainReady: params.terrainReady,
@@ -190,6 +204,21 @@ export function publishFrameRuntimeSnapshots(params: {
     sunElevationDeg: params.celestial.sunElevationDeg,
     horizonVisibility: params.atmosphere.getHorizonOcclusion().visibility,
   };
+  const liveSnapshot = buildLiveDebugSnapshot({
+    ...baseSnapshot,
+    cloudPreset: weather.targetName,
+    cloudCoverage: weather.target.coverage,
+    cloudsReady: params.cloudSystem.isTexturesReady(),
+    grass: params.grassDiag,
+    forest: forestDiag,
+    sparse: sparseDiag,
+    gameplay: params.gameplaySnap,
+    waterDiag,
+    fps: params.fps,
+    frameMs: params.frameMs,
+    editorOpen: params.editorOpen,
+    playMode: params.playMode,
+  });
   const sceneSnapshot: SceneRuntimeSnapshot = {
     ...baseSnapshot,
     cloudPreset: weather.targetName,
@@ -199,16 +228,11 @@ export function publishFrameRuntimeSnapshots(params: {
     forest: forestDiag,
     sparse: sparseDiag,
     gameplay: params.gameplaySnap,
+    water: liveSnapshot.water,
   };
   window.__M2_STATE__ = baseSnapshot;
   window.__SCENE_STATE__ = sceneSnapshot;
-  return buildLiveDebugSnapshot({
-    ...sceneSnapshot,
-    fps: params.fps,
-    frameMs: params.frameMs,
-    editorOpen: params.editorOpen,
-    playMode: params.playMode,
-  });
+  return liveSnapshot;
 }
 
 export interface DebugCameraOverridePose {
@@ -221,6 +245,7 @@ export interface DevDebugControllerOptions {
   screenshotCapturer: DeferredScreenshotCapturer;
   getLatestSnapshot: () => LiveDebugSnapshot | null;
   engineHost: EngineHostController;
+  gameplaySession?: GameplaySession | undefined;
   atmosphere: AtmosphereSystem;
   cloudSystem: CloudSystem;
   sparseFoliageSystem: SparseFoliageSystem;
@@ -282,6 +307,28 @@ export function installDevDebugController(
               ? { position: p.position, target: p.target }
               : null;
           return { debugCameraPose };
+        },
+        setWadingHeatmap: (payload) => {
+          const enabled =
+            typeof payload === 'boolean'
+              ? payload
+              : Boolean((payload as { enabled?: unknown } | null)?.enabled);
+          opts.engineHost.setWadingHeatmapEnabled(enabled);
+          return { wadingHeatmapEnabled: opts.engineHost.isWadingHeatmapEnabled() };
+        },
+        teleportPlayer: (payload) => {
+          const p = payload as { x?: unknown; y?: unknown; z?: unknown } | null;
+          const x = typeof p?.x === 'number' && Number.isFinite(p.x) ? p.x : null;
+          const z = typeof p?.z === 'number' && Number.isFinite(p.z) ? p.z : null;
+          if (x === null || z === null || !opts.gameplaySession) {
+            throw new Error('teleportPlayer requires finite x and z coordinates');
+          }
+          const y =
+            typeof p?.y === 'number' && Number.isFinite(p.y)
+              ? p.y
+              : opts.engineHost.sampleTerrainHeight(x, z) + 0.25;
+          opts.gameplaySession.player.setPosition({ x, y, z });
+          return { position: [x, y, z] };
         },
       },
     });

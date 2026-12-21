@@ -45,3 +45,24 @@ done
 "$toktx_bin" "${common[@]}" --layers 3 --assign_oetf linear \
   -- "$terrain_dir/terrain_normal_roughness_array.ktx2" \
   "${normal_roughness_inputs[@]}"
+
+if [[ -f "$terrain_dir/coastal_sand_color.jpg" && -f "$terrain_dir/river_pebble_color.jpg" && -f "$terrain_dir/silt_mud_color.jpg" ]]; then
+  sediment_normal_roughness_inputs=()
+  for layer in coastal_sand river_pebble silt_mud; do
+    packed="$array_tmp/${layer}_normal_roughness.png"
+    "$magick_bin" "$terrain_dir/${layer}_normal_gl.jpg" \
+      "$terrain_dir/${layer}_roughness.jpg" \
+      -compose CopyOpacity -composite "$packed"
+    sediment_normal_roughness_inputs+=("$packed")
+  done
+
+  "$toktx_bin" "${common[@]}" --layers 3 --assign_oetf srgb \
+    -- "$terrain_dir/terrain_sediment_albedo_array.ktx2" \
+    "$terrain_dir/coastal_sand_color.jpg" \
+    "$terrain_dir/river_pebble_color.jpg" \
+    "$terrain_dir/silt_mud_color.jpg"
+
+  "$toktx_bin" "${common[@]}" --layers 3 --assign_oetf linear \
+    -- "$terrain_dir/terrain_sediment_normal_roughness_array.ktx2" \
+    "${sediment_normal_roughness_inputs[@]}"
+fi
