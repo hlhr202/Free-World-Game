@@ -1,0 +1,300 @@
+import { Palette, Trees } from 'lucide-react';
+import type { DocumentStore, MacroSurfaceChannel } from '@free-world/shared';
+import {
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  ColorPopover,
+  Separator,
+} from '@free-world/ui';
+import {
+  SliderScrubberField,
+  SwitchRow,
+  hexToLinearTuple,
+  linearTupleToHex,
+  useDocumentState,
+} from './inspector-utils';
+
+const SURFACE_LAYERS: ReadonlyArray<{
+  key: 'grass' | 'dirt' | 'rock' | 'damp';
+  label: string;
+}> = [
+  { key: 'grass', label: '草地层' },
+  { key: 'dirt', label: '土路层' },
+  { key: 'rock', label: '岩石层' },
+  { key: 'damp', label: '潮湿层' },
+];
+
+export function TerrainMaterialPanel({ store }: { store: DocumentStore }) {
+  const state = useDocumentState(store);
+  const matCat = state.getEffectiveState('terrainMaterial');
+  const mat = matCat.materials[matCat.activeMaterial] ?? Object.values(matCat.materials)[0];
+
+  const vegCat = state.getEffectiveState('vegetation');
+  const veg = vegCat.profiles[vegCat.activeProfile] ?? Object.values(vegCat.profiles)[0];
+  const denseLayer = veg?.dense.layers[0];
+  const treeLayer = veg?.tree.layers[0];
+
+  const beginTx = (label: string) => {
+    if (!store.getState().activeTransaction) store.getState().beginTransaction(label);
+  };
+  const endTx = () => {
+    if (store.getState().activeTransaction) store.getState().commitTransaction();
+  };
+
+  const updateSurfaceLayer = (
+    layerKey: 'grass' | 'dirt' | 'rock' | 'damp',
+    mutator: (ch: MacroSurfaceChannel) => void,
+    label: string,
+  ) => {
+    store.getState().updateDraft(
+      'terrainMaterial',
+      (draft) => {
+        const targetMat =
+          draft.materials[draft.activeMaterial] ?? Object.values(draft.materials)[0];
+        if (targetMat) mutator(targetMat.macroSurface[layerKey]);
+      },
+      label,
+    );
+  };
+
+  return (
+    <AccordionItem value="material-foliage">
+      <AccordionTrigger>
+        <span className="flex items-center gap-1.5">
+          <Palette className="size-3.5 text-emerald-400" />
+          <span>地表材质与草木密度</span>
+        </span>
+      </AccordionTrigger>
+      <AccordionContent contentClassName="flex flex-col gap-3">
+        {mat && (
+          <>
+            <SliderScrubberField
+              label="每米贴图平铺缩放"
+              value={mat.physicalTextureScalePerM}
+              min={0.01}
+              max={0.5}
+              step={0.005}
+              precision={3}
+              onChange={(v) =>
+                store.getState().updateDraft(
+                  'terrainMaterial',
+                  (draft) => {
+                    const m =
+                      draft.materials[draft.activeMaterial] ?? Object.values(draft.materials)[0];
+                    if (m) m.physicalTextureScalePerM = v;
+                  },
+                  '调整地表贴图缩放',
+                )
+              }
+              onTransactionStart={() => beginTx('调整地表贴图缩放')}
+              onTransactionEnd={endTx}
+            />
+
+            <div className="grid grid-cols-1 gap-2">
+              {SURFACE_LAYERS.map(({ key, label }) => {
+                const ch = mat.macroSurface[key];
+                return (
+                  <div
+                    key={key}
+                    className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-neutral-900/45 p-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground">{label}</span>
+                      <ColorPopover
+                        label={`${label}基础颜色`}
+                        className="w-32"
+                        value={linearTupleToHex(ch.colorLinear)}
+                        onChange={(hex) =>
+                          updateSurfaceLayer(
+                            key,
+                            (c) => void (c.colorLinear = hexToLinearTuple(hex)),
+                            `修改${label}颜色`,
+                          )
+                        }
+                        onTransactionStart={() => beginTx(`修改${label}颜色`)}
+                        onTransactionEnd={endTx}
+                      />
+                    </div>
+                    <SliderScrubberField
+                      label="粗糙度"
+                      value={ch.roughness}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(v) =>
+                        updateSurfaceLayer(key, (c) => void (c.roughness = v), `调整${label}粗糙度`)
+                      }
+                      onTransactionStart={() => beginTx(`调整${label}粗糙度`)}
+                      onTransactionEnd={endTx}
+                    />
+                    <SliderScrubberField
+                      label="水膜清漆强度"
+                      value={ch.clearcoat}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(v) =>
+                        updateSurfaceLayer(key, (c) => void (c.clearcoat = v), `调整${label}清漆`)
+                      }
+                      onTransactionStart={() => beginTx(`调整${label}清漆`)}
+                      onTransactionEnd={endTx}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {veg && (
+          <>
+            <Separator />
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+              <Trees className="size-3.5 text-emerald-400" />
+              <span>近景草海、风场与森林上限</span>
+            </div>
+
+            <SwitchRow
+              label="启用高密度草海"
+              checked={veg.dense.enabled}
+              onCheckedChange={(checked) =>
+                store.getState().updateDraft(
+                  'vegetation',
+                  (draft) => {
+                    const p =
+                      draft.profiles[draft.activeProfile] ?? Object.values(draft.profiles)[0];
+                    if (p) p.dense.enabled = checked;
+                  },
+                  '切换草海开关',
+                )
+              }
+            />
+
+            {denseLayer && (
+              <>
+                <SliderScrubberField
+                  label="近景草丛密度"
+                  value={denseLayer.value.densityPerSquareMeter}
+                  min={0}
+                  max={30}
+                  step={0.5}
+                  unit="/m²"
+                  onChange={(v) =>
+                    store.getState().updateDraft(
+                      'vegetation',
+                      (draft) => {
+                        const p =
+                          draft.profiles[draft.activeProfile] ?? Object.values(draft.profiles)[0];
+                        if (p?.dense.layers[0]) p.dense.layers[0].value.densityPerSquareMeter = v;
+                      },
+                      '调整近景草丛密度',
+                    )
+                  }
+                  onTransactionStart={() => beginTx('调整近景草丛密度')}
+                  onTransactionEnd={endTx}
+                />
+                <SliderScrubberField
+                  label="草叶最大高度"
+                  value={denseLayer.value.blade.heightMaxM}
+                  min={0.1}
+                  max={3}
+                  step={0.02}
+                  unit="m"
+                  onChange={(v) =>
+                    store.getState().updateDraft(
+                      'vegetation',
+                      (draft) => {
+                        const p =
+                          draft.profiles[draft.activeProfile] ?? Object.values(draft.profiles)[0];
+                        const blade = p?.dense.layers[0]?.value.blade;
+                        if (blade) {
+                          blade.heightMaxM = v;
+                          if (blade.heightMinM > v) blade.heightMinM = Math.max(0.05, v * 0.6);
+                        }
+                      },
+                      '调整草叶高度',
+                    )
+                  }
+                  onTransactionStart={() => beginTx('调整草叶高度')}
+                  onTransactionEnd={endTx}
+                />
+              </>
+            )}
+
+            <SliderScrubberField
+              label="常驻风力强度"
+              value={veg.wind.strength}
+              min={0}
+              max={2.5}
+              step={0.02}
+              onChange={(v) =>
+                store.getState().updateDraft(
+                  'vegetation',
+                  (draft) => {
+                    const p =
+                      draft.profiles[draft.activeProfile] ?? Object.values(draft.profiles)[0];
+                    if (p) p.wind.strength = v;
+                  },
+                  '调整风力强度',
+                )
+              }
+              onTransactionStart={() => beginTx('调整风力强度')}
+              onTransactionEnd={endTx}
+            />
+
+            <SliderScrubberField
+              label="阵风浪涌强度"
+              value={veg.wind.gustStrength}
+              min={0}
+              max={2}
+              step={0.02}
+              onChange={(v) =>
+                store.getState().updateDraft(
+                  'vegetation',
+                  (draft) => {
+                    const p =
+                      draft.profiles[draft.activeProfile] ?? Object.values(draft.profiles)[0];
+                    if (p) p.wind.gustStrength = v;
+                  },
+                  '调整阵风强度',
+                )
+              }
+              onTransactionStart={() => beginTx('调整阵风强度')}
+              onTransactionEnd={endTx}
+            />
+
+            {treeLayer && (
+              <SliderScrubberField
+                label="森林常驻树木上限"
+                value={treeLayer.value.residentBudget}
+                min={256}
+                max={16384}
+                step={128}
+                precision={0}
+                onChange={(v) =>
+                  store.getState().updateDraft(
+                    'vegetation',
+                    (draft) => {
+                      const p =
+                        draft.profiles[draft.activeProfile] ?? Object.values(draft.profiles)[0];
+                      const tl = p?.tree.layers[0];
+                      if (tl) {
+                        const budget = Math.max(128, Math.round(v));
+                        tl.value.residentBudget = budget;
+                        tl.value.transitionResidentBudget = budget;
+                      }
+                    },
+                    '调整森林常驻树木上限',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整森林常驻树木上限')}
+                onTransactionEnd={endTx}
+              />
+            )}
+          </>
+        )}
+      </AccordionContent>
+    </AccordionItem>
+  );
+}

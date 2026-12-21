@@ -13,8 +13,14 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable", "WebWorker"],
     "types": ["vite-plus/client", "node"],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./packages/ui/src/*"],
+      "@free-world/studio": ["./packages/studio/src/editor-shell.tsx"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "vite-plugins/**/*.ts"]
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "vite.config.ts",
+    "vite-plugins/**/*.ts"
+  ]
 }

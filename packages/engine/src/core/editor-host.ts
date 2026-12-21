@@ -1,0 +1,77 @@
+import type { DocumentStore } from '@free-world/shared';
+import type { PerspectiveCamera, Scene } from 'three/webgpu';
+import type { GameplayDiagnosticsSnapshot, GameplaySession } from '../gameplay/gameplay-session';
+import type { EngineHost } from '../host/engine-host';
+import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
+import type { CloudSystem } from '../rendering/clouds/cloud-system';
+import type { ForestSystem, ForestSystemDiagnostics } from '../rendering/foliage/forest-system';
+import type { GrassSystem, GrassSystemDiagnostics } from '../rendering/foliage/grass-compute';
+import type {
+  SparseFoliageDiagnostics,
+  SparseFoliageSystem,
+} from '../rendering/foliage/sparse-foliage';
+import type { QualityTier } from '../rendering/quality';
+import type { TerrainSystem } from '../rendering/terrain/terrain-system';
+
+export interface M2RuntimeSnapshot {
+  qualityTier: QualityTier;
+  terrainReady: boolean;
+  terrainBuildTimeMs: number | null;
+  activePatches: number;
+  coverageHoles: number;
+  maxNeighborDelta: number;
+  treeCount: number;
+  sparseCount: number;
+  normalizedTime: number;
+  activeAnchor: string | null;
+  sunElevationDeg: number;
+  horizonVisibility: number;
+}
+
+export interface SceneRuntimeSnapshot extends M2RuntimeSnapshot {
+  cloudPreset: string;
+  cloudCoverage: number;
+  cloudsReady: boolean;
+  grass: GrassSystemDiagnostics;
+  forest: ForestSystemDiagnostics;
+  sparse: SparseFoliageDiagnostics;
+  gameplay: GameplayDiagnosticsSnapshot;
+}
+
+declare global {
+  interface Window {
+    __M2_STATE__?: M2RuntimeSnapshot;
+    __SCENE_STATE__?: SceneRuntimeSnapshot;
+    __DEBUG_CTRL__?: Record<string, unknown>;
+  }
+}
+
+export type EditorMode = 'edit' | 'play';
+
+export interface EditorMountContext {
+  store: DocumentStore;
+  engineHost: EngineHost;
+  container?: HTMLElement;
+  canvas?: HTMLCanvasElement;
+  scene?: Scene;
+  camera?: PerspectiveCamera;
+  gameplaySession?: GameplaySession;
+  atmosphere?: AtmosphereSystem;
+  cloudSystem?: CloudSystem;
+  terrainSystem?: TerrainSystem;
+  grassSystem?: GrassSystem;
+  forestSystem?: ForestSystem;
+  sparseFoliageSystem?: SparseFoliageSystem;
+  qualityTier?: QualityTier;
+  onQualityTierChange?: (tier: QualityTier) => void;
+  onRequestClose?: () => void;
+}
+
+export interface EditorHandle {
+  destroy: () => void;
+  unmount: () => void;
+  setMode: (mode: EditorMode) => void;
+  getMode: () => EditorMode;
+  isOpen: () => boolean;
+  toggle: () => void;
+}

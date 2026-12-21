@@ -1,0 +1,3 @@
+packages: ['packages/*']
+minimumReleaseAgeExclude:
+  - react-resizable-panels@4.27.6

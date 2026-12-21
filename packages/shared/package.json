@@ -1,0 +1,17 @@
+{
+  "name": "@free-world/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schemas": "./src/schemas/index.ts",
+    "./data": "./src/data/index.ts",
+    "./store": "./src/store/document-store.ts"
+  },
+  "dependencies": {
+    "immer": "^11.0.1",
+    "zod": "^4.3.6",
+    "zustand": "^5.0.11"
+  }
+}

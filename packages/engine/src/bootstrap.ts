@@ -1,0 +1,412 @@
+import { PerspectiveCamera, Scene } from 'three/webgpu';
+import { documentStore } from '@free-world/shared';
+import { AssetRegistry } from './core/asset-registry';
+import type { EditorMountContext } from './core/editor-host';
+import { InputManager } from './core/input';
+import type { LiveDebugSnapshot } from './core/live-debug-bridge';
+import {
+  createDeferredScreenshotCapturer,
+  hydrateAuthoredDomains,
+  renderWebGPUFailureOverlay,
+  subscribeRuntimeSync,
+} from './core/runtime-sync';
+import { createTerrainHotRebuildController } from './core/terrain-hot-rebuild';
+import { clearTickHooks, resetWorld, runTickHooks } from './core/world';
+import {
+  createStudioLazyMountController,
+  disposeAllDisposables,
+  installDevDebugController,
+  publishFrameRuntimeSnapshots,
+  updateWorldRenderSystems,
+} from './host/dev-debug-controller';
+import { createEngineHost } from './host/engine-host';
+import {
+  assembleWorldSystems,
+  computeFrameSimulationTiming,
+  stepSingleGameplayFrame,
+} from './host/world-systems-assembly';
+import * as Q from './rendering/quality';
+import type { QualityTier } from './rendering/quality';
+import { WebGPURenderPipeline } from './rendering/render-pipeline';
+import { BootLoadingScreen, orchestrateWorldBoot } from './ui/loading-screen';
+
+const TOD_ANCHOR_CYCLE = ['day', 'golden_hour', 'night'] as const;
+const CLOUD_PRESET_CYCLE = ['fair', 'overcast', 'clear', 'best'] as const;
+
+export interface BootstrapOptions {
+  autoOpenStudio?: boolean;
+}
+
+export async function bootstrap(options?: BootstrapOptions): Promise<void> {
+  const appEl = document.getElementById('app');
+  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+  if (!appEl || !canvas) throw new Error('Missing #app or #game-canvas container in index.html');
+  const bootLoader = new BootLoadingScreen();
+  if (import.meta.env.DEV) await hydrateAuthoredDomains(documentStore);
+
+  const overrides = Q.parseQualityOverrides(window.location.search);
+  const resolveQualityPolicy = (t: QualityTier) =>
+    Q.applyQualityOverrides(Q.resolveQualityPolicy(t), overrides);
+  let qualityTier: QualityTier = overrides.tier ?? 'balanced';
+  let policy = resolveQualityPolicy(qualityTier);
+
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(
+    55,
+    Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+    0.2,
+    6000,
+  );
+  camera.position.set(0, 6.5, -22);
+  camera.lookAt(0, 1.5, -14);
+
+  let pipeline: WebGPURenderPipeline;
+  try {
+    const [w, h] = [window.innerWidth, window.innerHeight];
+    pipeline = await WebGPURenderPipeline.create({
+      canvas,
+      scene,
+      camera,
+      quality: policy,
+      width: w,
+      height: h,
+    });
+  } catch (err) {
+    bootLoader.abortForFatalError();
+    renderWebGPUFailureOverlay(appEl, err);
+    return void console.error('[WebGPU Gate]', err);
+  }
+
+  const assets = new AssetRegistry(pipeline.renderer, '/basis/');
+  const input = new InputManager(canvas);
+  const {
+    terrainRecipe,
+    terrainMaterial,
+    vegetationProfile,
+    atmosphere,
+    cloudSystem,
+    terrainSystem,
+    grassSystem,
+    forestSystem,
+    sparseFoliageSystem,
+    postProcessing,
+    gameplaySession,
+    gpuAdvisory,
+    touchControls,
+  } = assembleWorldSystems({
+    appEl,
+    canvas,
+    scene,
+    camera,
+    pipeline,
+    assets,
+    input,
+    policy,
+    store: documentStore,
+  });
+
+  let terrainReady = false;
+  let terrainBuildTimeMs: number | null = null;
+  let treeCount = 0;
+  let sparseCount = 0;
+  let latestDebugSnapshot: LiveDebugSnapshot | null = null;
+  let simElapsed = 0;
+
+  const applyTerrainStats = (res: {
+    buildTimeMs: number;
+    treeCount: number;
+    sparseCount: number;
+  }) => {
+    terrainReady = true;
+    terrainBuildTimeMs = res.buildTimeMs;
+    treeCount = res.treeCount;
+    sparseCount = res.sparseCount;
+  };
+
+  const terrainRebuild = createTerrainHotRebuildController({
+    store: documentStore,
+    terrainSystem,
+    grassSystem,
+    forestSystem,
+    sparseFoliageSystem,
+    atmosphere,
+    gameplaySession,
+    onTerrainApplied: applyTerrainStats,
+  });
+
+  const applyQualityTier = (nextTier: QualityTier): void => {
+    qualityTier = nextTier;
+    policy = resolveQualityPolicy(nextTier);
+    pipeline.setQualityPolicy(policy);
+  };
+
+  const engineHost = createEngineHost({
+    store: documentStore,
+    defaultContainer: appEl,
+    canvas,
+    scene,
+    camera,
+    input,
+    gameplaySession,
+    atmosphere,
+    cloudSystem,
+    terrainSystem,
+    terrainRebuild,
+    resizePipeline: (w, h, dpr) => pipeline.resize(w, h, dpr),
+    getMaxPixelRatio: () => policy.post.maxPixelRatio,
+    getQualityTier: () => qualityTier,
+    setQualityTier: applyQualityTier,
+    getDiagnosticsSnapshot: () => latestDebugSnapshot,
+    onStepSingleFrame: (fixedDt) => {
+      simElapsed += fixedDt;
+      stepSingleGameplayFrame({
+        fixedDt,
+        simElapsed,
+        engineHost,
+        gameplaySession,
+        grassSystem,
+        terrainSystem,
+        pipeline,
+        input,
+        treeCount,
+        qualityTier,
+      });
+    },
+  });
+
+  const unsubscribeSync = subscribeRuntimeSync(documentStore, {
+    atmosphere,
+    cloudSystem,
+    terrainSystem,
+    grassSystem,
+    forestSystem,
+    sparseFoliageSystem,
+    gameplaySession,
+    terrainRebuild,
+    isEditMode: () => engineHost.isStudioOpen() && engineHost.getMode() === 'edit',
+  });
+
+  const bootstrapAbort = new AbortController();
+  const disposeBoot = orchestrateWorldBoot({
+    bootLoader,
+    assets,
+    terrainRecipe,
+    vegetationProfile,
+    terrainMaterial,
+    terrainSystem,
+    cloudSystem,
+    grassSystem,
+    forestSystem,
+    sparseFoliageSystem,
+    atmosphere,
+    gameplaySession,
+    signal: bootstrapAbort.signal,
+    onTerrainApplied: (res) => {
+      applyTerrainStats(res);
+      terrainRebuild.recordInitialBuildTime(res.buildTimeMs);
+    },
+  });
+
+  let todCycleIndex = 0;
+  let cloudCycleIndex = 0;
+
+  const studioMount = createStudioLazyMountController(
+    (): EditorMountContext => ({
+      store: documentStore,
+      engineHost,
+      container: appEl,
+      canvas,
+      scene,
+      camera,
+      gameplaySession,
+      atmosphere,
+      cloudSystem,
+      terrainSystem,
+      grassSystem,
+      forestSystem,
+      sparseFoliageSystem,
+      qualityTier,
+      onQualityTierChange: (t) => engineHost.setQualityTier(t),
+      onRequestClose: () => engineHost.setStudioOpen(false),
+    }),
+    engineHost,
+  );
+  const { setEditorOpen } = studioMount;
+
+  const wantStudio =
+    options?.autoOpenStudio || new URLSearchParams(window.location.search).get('studio') === '1';
+  if (wantStudio) void setEditorOpen(true);
+
+  const screenshotCapturer = createDeferredScreenshotCapturer();
+  const devDebug = installDevDebugController({
+    canvas,
+    screenshotCapturer,
+    getLatestSnapshot: () => latestDebugSnapshot,
+    engineHost,
+    atmosphere,
+    cloudSystem,
+    sparseFoliageSystem,
+    setEditorOpen,
+  });
+
+  let rafId = 0;
+  let lastTimeMs = performance.now();
+  let elapsed = 0;
+  let smoothedFps = 60;
+  let smoothedFrameMs = 16.67;
+  let disposed = false;
+
+  const frame = (nowMs: number): void => {
+    if (disposed) return;
+    engineHost.pollEditorHandle();
+    const editorOpen = engineHost.isStudioOpen();
+    const playMode = !editorOpen || engineHost.getMode() === 'play';
+    const { rawDt, dt, simDt, simulationPaused } = computeFrameSimulationTiming({
+      nowMs,
+      lastTimeMs,
+      playMode,
+      timeScale: engineHost.getTimeScale(),
+    });
+    lastTimeMs = nowMs;
+    elapsed += dt;
+    if (rawDt > 0) {
+      const ms = rawDt * 1000;
+      smoothedFrameMs = smoothedFrameMs * 0.9 + ms * 0.1;
+      smoothedFps = smoothedFps * 0.9 + (1 / rawDt) * 0.1;
+    }
+
+    if (input.wasPressed('F9')) engineHost.setQualityTier(Q.cycleQualityTier(qualityTier));
+    if (playMode && input.wasPressed('KeyN')) {
+      todCycleIndex = (todCycleIndex + 1) % TOD_ANCHOR_CYCLE.length;
+      atmosphere.transitionToAnchor(TOD_ANCHOR_CYCLE[todCycleIndex] ?? 'day', 1.5);
+    }
+    if (playMode && input.wasPressed('KeyM')) {
+      cloudCycleIndex = (cloudCycleIndex + 1) % CLOUD_PRESET_CYCLE.length;
+      cloudSystem.setProfile(CLOUD_PRESET_CYCLE[cloudCycleIndex] ?? 'fair', 1.5);
+    }
+    if (input.wasPressed('F3')) void setEditorOpen();
+
+    const debugCameraPose = devDebug.getDebugCameraPose();
+    const applyCamPose = () => {
+      if (!debugCameraPose) return;
+      camera.position.set(...debugCameraPose.position);
+      camera.lookAt(...debugCameraPose.target);
+      camera.updateMatrixWorld();
+    };
+    applyCamPose();
+
+    const vp = engineHost.getViewportSize();
+    const selection = terrainSystem.update(camera, policy, vp.height);
+    const grassDiag = grassSystem.getDiagnostics();
+    const rendererInfo = pipeline.renderer.info.render;
+
+    simElapsed += simDt;
+
+    const gameplaySnap = gameplaySession.update(simDt, simElapsed, input, {
+      drawCalls: rendererInfo.calls,
+      triangles: rendererInfo.triangles,
+      activePatches: selection.patches.length,
+      grassCount: grassDiag.enabled ? grassDiag.candidateThreads : 0,
+      treeCount,
+      qualityTier,
+      skipCameraRig: Boolean(debugCameraPose) || engineHost.isEditCameraActive(),
+      viewportWidth: vp.width,
+      viewportHeight: vp.height,
+      simulationPaused,
+      frameDt: dt,
+    });
+    applyCamPose();
+
+    touchControls.update(gameplaySnap.player, qualityTier, playMode);
+    const [px, py, pz] = gameplaySnap.playerPosition;
+    const camToPlayerSq =
+      (camera.position.x - px) ** 2 + (camera.position.y - py) ** 2 + (camera.position.z - pz) ** 2;
+    const foliageFocus =
+      playMode && !debugCameraPose && camToPlayerSq <= 28 * 28 ? gameplaySnap.playerPosition : null;
+
+    const celestial = updateWorldRenderSystems({
+      renderer: pipeline.renderer,
+      camera,
+      policy,
+      dt,
+      elapsed,
+      viewportHeight: vp.height,
+      foliageFocus,
+      atmosphere,
+      terrainSystem,
+      cloudSystem,
+      grassSystem,
+      forestSystem,
+      sparseFoliageSystem,
+      postProcessing,
+    });
+
+    latestDebugSnapshot = publishFrameRuntimeSnapshots({
+      qualityTier,
+      terrainReady,
+      terrainBuildTimeMs,
+      selection,
+      treeCount,
+      sparseCount,
+      celestial,
+      atmosphere,
+      cloudSystem,
+      grassDiag,
+      forestSystem,
+      sparseFoliageSystem,
+      gameplaySnap,
+      fps: smoothedFps,
+      frameMs: smoothedFrameMs,
+      editorOpen,
+      playMode,
+    });
+
+    runTickHooks('update', dt, elapsed);
+    runTickHooks('late', dt, elapsed);
+    pipeline.render(dt, elapsed);
+    bootLoader.notifyFrameRendered();
+    gpuAdvisory.update(Math.min(1, rawDt), smoothedFps, qualityTier, bootLoader.isCompleted());
+    screenshotCapturer.flush(canvas);
+    input.endFrame();
+
+    rafId = window.requestAnimationFrame(frame);
+  };
+
+  rafId = window.requestAnimationFrame(frame);
+
+  const cleanup = (): void => {
+    if (disposed) return;
+    disposed = true;
+    window.cancelAnimationFrame(rafId);
+    window.removeEventListener('pagehide', cleanup);
+    bootstrapAbort.abort();
+    disposeBoot();
+    unsubscribeSync();
+    studioMount.destroyEditor();
+    clearTickHooks();
+    disposeAllDisposables([
+      devDebug,
+      screenshotCapturer,
+      terrainRebuild,
+      engineHost,
+      gameplaySession,
+      touchControls,
+      gpuAdvisory,
+    ]);
+    resetWorld();
+    disposeAllDisposables([
+      postProcessing,
+      sparseFoliageSystem,
+      forestSystem,
+      grassSystem,
+      cloudSystem,
+      terrainSystem,
+      atmosphere,
+      input,
+      assets,
+      pipeline,
+    ]);
+  };
+
+  window.addEventListener('pagehide', cleanup);
+}

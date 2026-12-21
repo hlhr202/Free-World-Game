@@ -1,0 +1,25 @@
+{
+  "name": "@free-world/studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/editor-shell.tsx",
+    "./studio-entry": "./src/studio-entry.ts"
+  },
+  "dependencies": {
+    "@free-world/engine": "workspace:*",
+    "@free-world/shared": "workspace:*",
+    "@free-world/ui": "workspace:*",
+    "lucide-react": "^1.94.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "three": "0.187.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.14",
+    "@types/three": "^0.187.0"
+  }
+}

@@ -15,7 +15,11 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(import.meta.dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './packages/ui/src'),
+      '@free-world/studio': path.resolve(
+        import.meta.dirname,
+        './packages/studio/src/editor-shell.tsx',
+      ),
     },
   },
   optimizeDeps: {
@@ -35,9 +39,15 @@ export default defineConfig({
   build: {
     target: 'esnext',
     sourcemap: false,
+    rollupOptions: {
+      input: {
+        index: path.resolve(import.meta.dirname, 'index.html'),
+        studio: path.resolve(import.meta.dirname, 'studio.html'),
+      },
+    },
   },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['packages/**/*.test.ts'],
     server: {
       deps: {
         inline: ['@takram/three-atmosphere', '@takram/three-geospatial'],
@@ -45,10 +55,10 @@ export default defineConfig({
     },
   },
   lint: {
-    ignorePatterns: ['dist/**', 'node_modules/**', 'tools/**'],
+    ignorePatterns: ['dist/**', 'node_modules/**', 'packages/*/node_modules/**', 'tools/**'],
   },
   fmt: {
-    ignorePatterns: ['dist/**', 'node_modules/**', 'tools/**'],
+    ignorePatterns: ['dist/**', 'node_modules/**', 'packages/*/node_modules/**', 'tools/**'],
     semi: true,
     singleQuote: true,
   },

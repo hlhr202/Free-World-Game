@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite-plus';
+import {
+  handleAssetCatalogEndpoint,
+  type AssetCatalogCategory,
+  type AssetCatalogResponse,
+  type DiscoveredModelAsset,
+} from './asset-catalog-endpoint.ts';
 import {
   createDebugState,
   handleAuthoringEndpoint,
@@ -10,6 +17,9 @@ import {
   resolveSafeSubpath,
 } from './debug-endpoints.ts';
 import { transformTakramWebgpuCompat } from './takram-compat-plugin.ts';
+
+export type { AssetCatalogCategory, AssetCatalogResponse, DiscoveredModelAsset };
+export { handleAssetCatalogEndpoint };
 
 const MIME_TYPES: Record<string, string> = {
   '.ktx2': 'image/ktx2',
@@ -215,7 +225,7 @@ export function collectAllowedRuntimeAssets(
     walk(decoDir);
   }
 
-  const basisRoot = path.join(webRoot, 'node_modules/three/examples/jsm/libs/basis');
+  const basisRoot = resolveBasisRoot(webRoot);
   entries.push(
     { src: path.join(basisRoot, 'basis_transcoder.js'), destRel: 'basis/basis_transcoder.js' },
     { src: path.join(basisRoot, 'basis_transcoder.wasm'), destRel: 'basis/basis_transcoder.wasm' },
@@ -223,12 +233,43 @@ export function collectAllowedRuntimeAssets(
   return entries;
 }
 
+export function resolveBasisRoot(projectRoot: string): string {
+  const anchors = [
+    path.join(projectRoot, 'packages/engine/package.json'),
+    path.join(projectRoot, 'package.json'),
+  ];
+  for (const anchor of anchors) {
+    if (!fs.existsSync(anchor)) continue;
+    const req = createRequire(anchor);
+    try {
+      return path.dirname(req.resolve('three/examples/jsm/libs/basis/basis_transcoder.js'));
+    } catch {
+      // Fall through to package.json / main entry lookup
+    }
+    try {
+      return path.join(path.dirname(req.resolve('three/package.json')), 'examples/jsm/libs/basis');
+    } catch {
+      // three's exports field does not expose ./package.json; fall back to main entry
+    }
+    try {
+      return path.resolve(path.dirname(req.resolve('three')), '..', 'examples/jsm/libs/basis');
+    } catch {
+      // Try next anchor
+    }
+  }
+  const engineDirect = path.join(
+    projectRoot,
+    'packages/engine/node_modules/three/examples/jsm/libs/basis',
+  );
+  if (fs.existsSync(engineDirect)) return engineDirect;
+  return path.join(projectRoot, 'node_modules/three/examples/jsm/libs/basis');
+}
+
 export function freeWorldAssetsAndDebugPlugin(): Plugin {
   const projectRoot = path.resolve(import.meta.dirname, '..');
   const assetsRoot = path.join(projectRoot, 'assets');
   const modelsRoot = path.join(projectRoot, 'models');
-  const basisRoot = path.join(projectRoot, 'node_modules/three/examples/jsm/libs/basis');
-  const authoredDir = path.join(projectRoot, 'src/data/authored');
+  const authoredDir = path.join(projectRoot, 'packages/shared/src/data/authored');
 
   const debugState = createDebugState('dev');
   let outDir = path.join(projectRoot, 'dist');
@@ -246,11 +287,21 @@ export function freeWorldAssetsAndDebugPlugin(): Plugin {
     configureServer(server: ViteDevServer) {
       server.middlewares.use((req, res, next) => {
         void (async () => {
-          if (await handleAuthoringEndpoint(req, res, projectRoot, authoredDir, debugState)) return;
+          if (
+            await handleAuthoringEndpoint(
+              req,
+              res,
+              projectRoot,
+              authoredDir,
+              debugState,
+              modelsRoot,
+            )
+          )
+            return;
           if (await handleDebugEndpoint(req, res, debugState)) return;
           if (await serveStaticRoot(req, res, '/assets/', assetsRoot)) return;
           if (await serveStaticRoot(req, res, '/models/', modelsRoot)) return;
-          if (await serveStaticRoot(req, res, '/basis/', basisRoot)) return;
+          if (await serveStaticRoot(req, res, '/basis/', resolveBasisRoot(projectRoot))) return;
           next();
         })().catch(next);
       });
@@ -286,6 +337,15 @@ export function freeWorldAssetsAndDebugPlugin(): Plugin {
         '  Cache-Control: public, max-age=86400',
         '',
         '/assets/index-*.js',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/studio-*.js',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/bootstrap-*.js',
+        '  Cache-Control: public, max-age=31536000, immutable',
+        '',
+        '/assets/bootstrap-*.css',
         '  Cache-Control: public, max-age=31536000, immutable',
         '',
         '/assets/index-*.css',

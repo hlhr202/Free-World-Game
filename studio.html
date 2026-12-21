@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <link rel="icon" href="data:," />
+    <title>高地荒原 Studio</title>
+    <link rel="stylesheet" href="/packages/ui/src/styles/globals.css" />
+  </head>
+  <body class="dark bg-background text-foreground">
+    <div
+      id="boot-loader"
+      role="status"
+      aria-live="polite"
+      data-phase="booting"
+      class="fixed inset-0 z-[9000] flex flex-col items-center justify-center bg-background p-6 text-foreground opacity-100 transition-opacity duration-400 ease-out"
+    >
+      <div
+        data-slot="card"
+        class="w-full max-w-[380px] rounded-xl border border-border bg-card p-6 text-card-foreground shadow-2xl"
+      >
+        <div class="mb-3 flex items-baseline justify-between gap-4">
+          <h1 class="text-base font-semibold tracking-tight text-foreground">高地荒原 Studio</h1>
+          <span
+            id="boot-pct"
+            class="font-mono text-xs font-medium text-muted-foreground tabular-nums"
+          >
+            6%
+          </span>
+        </div>
+
+        <div
+          data-slot="progress"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          class="relative mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+        >
+          <div
+            id="boot-bar-fill"
+            style="width: 6%"
+            class="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
+          ></div>
+        </div>
+
+        <div id="boot-stage-text" class="text-xs text-muted-foreground">
+          正在加载 Studio 工作台...
+        </div>
+      </div>
+    </div>
+
+    <div id="app" class="relative h-dvh w-dvw overflow-hidden">
+      <canvas id="game-canvas" class="block h-full w-full outline-none"></canvas>
+    </div>
+    <script type="module" src="/packages/studio/src/studio-entry.ts"></script>
+  </body>
+</html>

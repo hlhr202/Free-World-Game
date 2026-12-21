@@ -3,12 +3,12 @@
   "name": "free-world-game",
   "compatibility_date": "2026-12-20",
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
   },
   "routes": [
     {
       "pattern": "world.melodisia.org",
-      "custom_domain": true
-    }
-  ]
+      "custom_domain": true,
+    },
+  ],
 }

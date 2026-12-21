@@ -1,0 +1,21 @@
+{
+  "name": "@free-world/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./main": "./src/main.ts"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@free-world/shared": "workspace:*",
+    "@takram/three-atmosphere": "0.19.1",
+    "class-variance-authority": "^0.7.1",
+    "koota": "^0.6.3",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0"
+  }
+}

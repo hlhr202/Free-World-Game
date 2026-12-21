@@ -61,7 +61,7 @@ export default defineConfig({
   outputDir: path.join(os.tmpdir(), 'test-bevy-playwright-results'),
   reporter: [['list']],
   webServer: {
-    command: './node_modules/.bin/vp dev --port 5173 --strictPort',
+    command: 'pnpm dev --port 5173 --strictPort',
     url: 'http://localhost:5173/__debug/health',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

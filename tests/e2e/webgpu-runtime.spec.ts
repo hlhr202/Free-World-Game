@@ -1,101 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-
-interface SceneStateView {
-  qualityTier: string;
-  terrainReady: boolean;
-  terrainBuildTimeMs: number | null;
-  activePatches: number;
-  coverageHoles: number;
-  maxNeighborDelta: number;
-  treeCount: number;
-  sparseCount: number;
-  normalizedTime: number;
-  activeAnchor: string | null;
-  cloudPreset: string;
-  cloudCoverage: number;
-  cloudsReady: boolean;
-  grass: {
-    enabled: boolean;
-    candidateThreads: number;
-    directInstancing?: boolean;
-  };
-  forest: {
-    treeCount: number;
-    directInstancing?: boolean;
-  };
-  gameplay: {
-    physicsReady: boolean;
-    encounterPhase: string;
-    activeTreeColliders: number;
-    playerPosition: [number, number, number];
-    player: {
-      hp: number;
-      maxHp: number;
-      weapon: {
-        slot: number;
-        isRanged: boolean;
-        ammo: number;
-        magazine: number;
-        reloading: boolean;
-      };
-    };
-  };
-}
-
-declare global {
-  interface Window {
-    __SCENE_STATE__?: SceneStateView;
-    __GPU_DRAW_STATS__?: {
-      drawIndexedIndirectCalls: number;
-      instancedDrawIndexedCalls: number;
-    };
-  }
-}
-
-const WEBGPU_ERROR_PATTERN =
-  /webgpu.*validation|validation error|wgsl|tint|unhandled|webgl fallback|invalid generated code|return statement used in an inline/i;
-
-function attachErrorCollectors(page: Page): { consoleErrors: string[]; pageErrors: string[] } {
-  const consoleErrors: string[] = [];
-  const pageErrors: string[] = [];
-  page.on('console', (msg) => {
-    const text = msg.text();
-    if (msg.type() === 'error' || WEBGPU_ERROR_PATTERN.test(text)) {
-      consoleErrors.push(`[${msg.type()}] ${text}`);
-    }
-  });
-  page.on('pageerror', (err) => {
-    pageErrors.push(err.message);
-  });
-  return { consoleErrors, pageErrors };
-}
-
-async function waitForRuntimeReady(page: Page): Promise<SceneStateView> {
-  await page.waitForFunction(
-    () => {
-      const s = window.__SCENE_STATE__;
-      return Boolean(
-        s &&
-        s.terrainReady &&
-        s.cloudsReady &&
-        s.gameplay?.physicsReady &&
-        s.activePatches > 0 &&
-        s.treeCount > 0,
-      );
-    },
-    { timeout: 60_000 },
-  );
-  return page.evaluate(() => window.__SCENE_STATE__!);
-}
-
-async function saveOptionalScreenshot(page: Page, filename: string): Promise<void> {
-  const dir = process.env.E2E_SCREENSHOT_DIR;
-  if (!dir) return;
-  fs.mkdirSync(dir, { recursive: true });
-  await page.screenshot({ path: path.join(dir, filename) });
-}
+import { expect, test } from '@playwright/test';
+import {
+  attachErrorCollectors,
+  BANNED_JARGON_PATTERN,
+  saveOptionalScreenshot,
+  waitForRuntimeReady,
+} from './e2e-helpers';
 
 test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
   test('a/b) boots WebGPU without errors and lazy-loads F3 Studio Editor only on demand', async ({
@@ -132,12 +43,14 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     const readyState = await waitForRuntimeReady(page);
     expect(readyState.coverageHoles).toBe(0);
     expect(readyState.maxNeighborDelta).toBeLessThanOrEqual(1);
+    await expect(page.locator('#boot-loader')).toBeHidden({ timeout: 30_000 });
 
-    await expect(page.locator('[data-testid="player-hud"]')).toBeVisible();
+    const playerHud = page.locator('[data-testid="player-hud"]');
+    await expect(playerHud).toBeVisible();
     await expect(page.locator('[data-testid="hud-hotbar"]')).toBeVisible();
 
     const leakedEditorChunks = preF3Urls.filter((u) =>
-      /editor-shell|doc-tree|schema-form|viewport-controls|\/react(\.js|@|\?)|react-dom/i.test(u),
+      /editor-shell|packages\/studio|base-ui|\/react(-dom)?(\.js|@|\?|\+)/i.test(u),
     );
     expect(leakedEditorChunks).toEqual([]);
     await expect(page.locator('[data-testid="studio-editor-root"]')).toHaveCount(0);
@@ -149,31 +62,66 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
 
     const editorRoot = page.locator('[data-testid="studio-editor-root"]');
     await expect(editorRoot).toBeVisible();
+    expect(postF3Urls.some((u) => /editor-shell|packages\/studio/i.test(u))).toBe(true);
+    expect(await editorRoot.innerText()).not.toMatch(BANNED_JARGON_PATTERN);
 
-    expect(postF3Urls.some((u) => /editor-shell/i.test(u))).toBe(true);
+    // Canvas is docked inside Studio viewport and game HUD is hidden in Edit mode
+    await expect(
+      page.locator('[data-testid="studio-viewport-mount"] > #game-canvas'),
+    ).toBeVisible();
+    await expect(playerHud).toBeHidden();
 
-    await expect(editorRoot.getByRole('button', { name: /Save All/ })).toBeVisible();
-    await expect(editorRoot.getByRole('button', { name: /Undo \(0\)/ })).toBeVisible();
-    await expect(editorRoot.getByRole('button', { name: /Redo \(0\)/ })).toBeVisible();
-    await expect(editorRoot.getByRole('button', { name: /Play \(F5\)/ })).toBeVisible();
-    await expect(editorRoot.getByText('Terrain Recipe & Material')).toBeVisible();
-    await expect(editorRoot.getByText('Dense Grass & Forest Canopy')).toBeVisible();
+    // Chinese BaseCN Menubar
+    const menubar = editorRoot.locator('[data-testid="studio-menubar"]');
+    await expect(menubar).toBeVisible();
+    for (const menuLabel of ['文件', '编辑', '创建', '视图', '布局']) {
+      await expect(menubar.getByRole('menuitem', { name: menuLabel, exact: true })).toBeVisible();
+    }
 
-    const inspector = page.locator('[data-testid="editor-inspector"]');
+    // Chinese Toolbar
+    const toolbar = editorRoot.locator('[data-testid="studio-toolbar"]');
+    await expect(toolbar).toBeVisible();
+    await expect(toolbar.getByText('编辑模式', { exact: true })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: /^保存/ })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: '撤销', exact: true })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: '重做', exact: true })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: /试玩 \(F5\)/ })).toBeVisible();
+
+    // Hierarchy, Inspector, and Bottom Dock
+    const hierarchy = editorRoot.locator('[data-testid="studio-hierarchy"]');
+    await expect(hierarchy).toBeVisible();
+    await expect(hierarchy.getByText('层级', { exact: true })).toBeVisible();
+
+    const inspector = editorRoot.locator('[data-testid="editor-inspector"]');
     await expect(inspector).toBeVisible();
-    for (const tabLabel of ['Object', 'Material', 'World', 'LookDev', 'Session', 'Diagnostics']) {
-      await expect(inspector.getByRole('button', { name: tabLabel, exact: true })).toBeVisible();
+    await expect(inspector.getByRole('heading', { name: '属性检查器', exact: true })).toBeVisible();
+    for (const tabLabel of ['节点', '地形环境', '战斗手感']) {
+      await expect(inspector.getByRole('tab', { name: tabLabel, exact: true })).toBeVisible();
+    }
+
+    const bottomDock = editorRoot.locator('[data-testid="studio-bottom-dock"]');
+    await expect(bottomDock).toBeVisible();
+    for (const dockTab of [/^资源/, /^控制台/, /^性能监控$/]) {
+      await expect(bottomDock.getByRole('tab', { name: dockTab })).toBeVisible();
     }
 
     await saveOptionalScreenshot(page, '02-studio-editor-open.png');
 
+    // F5 toggles Play mode (showing HUD) and F5 returns to Edit mode (hiding HUD)
     await page.keyboard.press('F5');
-    await expect(editorRoot.getByText('STUDIO · PLAY')).toBeVisible();
-    await page.keyboard.press('F5');
-    await expect(editorRoot.getByText('STUDIO · EDIT')).toBeVisible();
+    await expect(toolbar.getByText('试玩中', { exact: true })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: /停止试玩 \(F5\)/ })).toBeVisible();
+    await expect(playerHud).toBeVisible();
 
+    await page.keyboard.press('F5');
+    await expect(toolbar.getByText('编辑模式', { exact: true })).toBeVisible();
+    await expect(playerHud).toBeHidden();
+
+    // F3 closes Studio and restores #game-canvas to #app
     await page.keyboard.press('F3');
     await expect(editorRoot).toHaveCount(0);
+    await expect(page.locator('#app > #game-canvas')).toBeVisible();
+    await expect(playerHud).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -253,7 +201,7 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await page.goto('/');
     await waitForRuntimeReady(page);
 
-    for (let slot = 1; slot <= 7; slot++) {
+    for (const slot of [2, 3, 4, 5, 6, 7, 1]) {
       await page.keyboard.press(`Digit${slot}`);
       await page.waitForFunction(
         (expected) => window.__SCENE_STATE__?.gameplay.player.weapon.slot === expected,

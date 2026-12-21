@@ -1,22 +1,22 @@
-import fsp from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import path from 'node:path';
+import { AUTHORED_DOMAINS, handleAuthoringEndpoint } from './authoring-endpoints.ts';
+import {
+  DEFAULT_COMMANDS_WAIT_MS,
+  DEFAULT_WAIT_MS,
+  parseWaitTimeoutMs,
+  readJsonOr400,
+  readRawBody,
+  resolveSafeSubpath,
+  sendError,
+  sendJson,
+  sendRawJson,
+  waitWithTimeout,
+} from './http-helpers.ts';
 
-export const AUTHORED_DOMAINS = new Set([
-  'level',
-  'environment',
-  'vegetation',
-  'gameplay',
-  'terrain_recipe',
-  'terrain_material',
-  'prefabs',
-]);
+export { AUTHORED_DOMAINS, handleAuthoringEndpoint, resolveSafeSubpath, sendJson, sendRawJson };
 
 const MAX_COMMAND_QUEUE = 128;
 const MAX_COMMAND_RESULTS = 256;
-const DEFAULT_WAIT_MS = 5000;
-const DEFAULT_COMMANDS_WAIT_MS = 15000;
-const MAX_WAIT_MS = 30000;
 
 export interface DebugCommand {
   id: number;
@@ -66,106 +66,6 @@ export function createDebugState(mode = 'dev'): DebugState {
   };
 }
 
-export function resolveSafeSubpath(rootDir: string, urlSubpath: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(urlSubpath);
-  } catch {
-    return null;
-  }
-  const clean = decoded.replace(/^\/+/, '');
-  if (clean.includes('\0') || clean.includes('\\')) return null;
-  const rootResolved = path.resolve(rootDir);
-  const candidate = path.resolve(rootResolved, clean);
-  return candidate === rootResolved || candidate.startsWith(rootResolved + path.sep)
-    ? candidate
-    : null;
-}
-
-export function sendRawJson(res: ServerResponse, raw: string, method = 'GET', status = 200): void {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-cache',
-    'Content-Length': String(Buffer.byteLength(raw, 'utf8')),
-  });
-  res.end(method === 'HEAD' ? undefined : raw);
-}
-
-export const sendJson = (res: ServerResponse, status: number, body: unknown): void =>
-  sendRawJson(res, JSON.stringify(body), 'GET', status);
-
-const sendError = (res: ServerResponse, status: number, error: string): void =>
-  sendJson(res, status, { ok: false, error });
-
-async function readRawBody(req: IncomingMessage, maxBytes = 16 * 1024 * 1024): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if ((total += buf.length) > maxBytes)
-      throw new Error('Request payload exceeds maximum allowed size');
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks);
-}
-
-async function readJsonOr400(
-  req: IncomingMessage,
-  res: ServerResponse,
-  maxBytes = 16 * 1024 * 1024,
-): Promise<unknown | null> {
-  try {
-    const raw = (await readRawBody(req, maxBytes)).toString('utf8');
-    return raw.length > 0 ? JSON.parse(raw) : {};
-  } catch (err) {
-    sendError(res, 400, String(err));
-    return null;
-  }
-}
-
-const parseWaitTimeoutMs = (params: URLSearchParams, fallbackMs: number): number => {
-  const n = Number(params.get('timeoutMs'));
-  return Number.isFinite(n) && n > 0
-    ? Math.min(MAX_WAIT_MS, Math.max(50, Math.round(n)))
-    : fallbackMs;
-};
-
-function validateDomain(res: ServerResponse, domain: unknown): domain is string {
-  if (typeof domain !== 'string' || domain.length === 0 || /[/\\\0]|\.\./.test(domain)) {
-    sendError(res, 403, 'Invalid or unsafe domain path');
-    return false;
-  }
-  if (!AUTHORED_DOMAINS.has(domain)) {
-    sendError(res, 400, `Invalid domain; expected one of: ${[...AUTHORED_DOMAINS].join(', ')}`);
-    return false;
-  }
-  return true;
-}
-
-function waitWithTimeout<T>(
-  req: IncomingMessage,
-  timeoutMs: number,
-  fallback: T,
-  subscribe: (resolve: (val: T) => void) => () => void,
-): Promise<T> {
-  return new Promise((resolve) => {
-    let settled = false;
-    let unsub = () => {};
-    const finish = (val: T): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unsub();
-      req.off('close', onClose);
-      resolve(val);
-    };
-    const onClose = (): void => finish(fallback);
-    const timer = setTimeout(() => finish(fallback), timeoutMs);
-    unsub = subscribe(finish);
-    req.on('close', onClose);
-  });
-}
-
 function waitForCommandResult(
   req: IncomingMessage,
   state: DebugState,
@@ -198,86 +98,6 @@ function recordCommandResult(state: DebugState, result: DebugCommandResult): voi
     state.resultWaiters.delete(result.id);
     for (const w of waiters) w(result);
   }
-}
-
-async function handleAuthoringSave(
-  req: IncomingMessage,
-  res: ServerResponse,
-  webRoot: string,
-  authoredDir: string,
-  state: DebugState,
-): Promise<void> {
-  if (req.method !== 'POST') return sendError(res, 405, 'Method Not Allowed');
-  const body = await readJsonOr400(req, res);
-  if (body === null) return;
-  if (!body || typeof body !== 'object') return sendError(res, 400, 'Body must be a JSON object');
-  const { domain, data } = body as { domain?: unknown; data?: unknown };
-  if (!validateDomain(res, domain)) return;
-  if (data === undefined) return sendError(res, 400, 'Missing data field');
-
-  const targetPath = resolveSafeSubpath(authoredDir, `${domain}.json`);
-  if (!targetPath) return sendError(res, 403, 'Forbidden target path');
-
-  await fsp.mkdir(authoredDir, { recursive: true });
-  const tmpPath = `${targetPath}.${process.pid}.${state.tmpCounter++}.tmp`;
-  try {
-    await fsp.writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-    await fsp.rename(tmpPath, targetPath);
-  } catch (err) {
-    await fsp.rm(tmpPath, { force: true }).catch(() => {});
-    throw err;
-  }
-  sendJson(res, 200, {
-    ok: true,
-    domain,
-    path: path.relative(webRoot, targetPath).split(path.sep).join('/'),
-  });
-}
-
-async function handleAuthoringLoad(
-  req: IncomingMessage,
-  res: ServerResponse,
-  rawDomainSeg: string,
-  authoredDir: string,
-): Promise<void> {
-  if (req.method !== 'GET' && req.method !== 'HEAD')
-    return sendError(res, 405, 'Method Not Allowed');
-  let domain: string;
-  try {
-    domain = decodeURIComponent(rawDomainSeg);
-  } catch {
-    return sendError(res, 403, 'Malformed domain segment');
-  }
-  if (!validateDomain(res, domain)) return;
-  const targetPath = resolveSafeSubpath(authoredDir, `${domain}.json`);
-  if (!targetPath) return sendError(res, 403, 'Forbidden target path');
-  try {
-    const stat = await fsp.stat(targetPath);
-    if (!stat.isFile()) return sendError(res, 404, `No authored override for domain '${domain}'`);
-    sendRawJson(res, await fsp.readFile(targetPath, 'utf8'), req.method);
-  } catch {
-    sendError(res, 404, `No authored override for domain '${domain}'`);
-  }
-}
-
-async function handleAuthoringManifest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  authoredDir: string,
-): Promise<void> {
-  if (req.method !== 'GET' && req.method !== 'HEAD')
-    return sendError(res, 405, 'Method Not Allowed');
-  const domains: Record<string, unknown> = {};
-  for (const domain of AUTHORED_DOMAINS) {
-    const targetPath = resolveSafeSubpath(authoredDir, `${domain}.json`);
-    if (!targetPath) continue;
-    try {
-      domains[domain] = JSON.parse(await fsp.readFile(targetPath, 'utf8'));
-    } catch {
-      // Skip absent or malformed authored JSON
-    }
-  }
-  sendRawJson(res, JSON.stringify({ ok: true, domains }), req.method);
 }
 
 async function handleScreenshotEndpoint(
@@ -330,24 +150,6 @@ async function handleScreenshotEndpoint(
   state.lastScreenshotPng = decoded;
   state.lastScreenshotMeta = { width, height, capturedAt: Date.now() };
   sendJson(res, 200, { ok: true, bytes: decoded.length, ...state.lastScreenshotMeta });
-}
-
-export async function handleAuthoringEndpoint(
-  req: IncomingMessage,
-  res: ServerResponse,
-  webRoot: string,
-  authoredDir: string,
-  state: DebugState,
-): Promise<boolean> {
-  const [pathname = '/'] = (req.url ?? '/').split('?');
-  if (pathname === '/__authoring/save')
-    await handleAuthoringSave(req, res, webRoot, authoredDir, state);
-  else if (pathname === '/__authoring/manifest')
-    await handleAuthoringManifest(req, res, authoredDir);
-  else if (pathname.startsWith('/__authoring/load/')) {
-    await handleAuthoringLoad(req, res, pathname.slice(18), authoredDir);
-  } else return false;
-  return true;
 }
 
 export async function handleDebugEndpoint(
@@ -484,14 +286,16 @@ export async function handleDebugEndpoint(
             parseWaitTimeoutMs(params, DEFAULT_WAIT_MS),
           )
         : null);
-    if (!found)
+    if (!found) {
       sendJson(res, 404, {
         ok: false,
         found: false,
         pending: state.commandQueue.some((c) => c.id === commandId),
         id: commandId,
       });
-    else sendJson(res, 200, { ok: true, found: true, result: found });
+    } else {
+      sendJson(res, 200, { ok: true, found: true, result: found });
+    }
     return true;
   }
   return false;

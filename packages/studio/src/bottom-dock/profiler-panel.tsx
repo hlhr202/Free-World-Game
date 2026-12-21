@@ -1,0 +1,287 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Activity, Cpu, Gauge, Mountain, Shield, Sparkles, Sprout, Trees } from 'lucide-react';
+import type { EngineHost, LiveDebugSnapshot, QualityTier } from '@free-world/engine';
+import { Badge, Button, Progress, ScrollArea } from '@free-world/ui';
+
+export interface ProfilerPanelProps {
+  engineHost?: EngineHost;
+}
+
+const QUALITY_LABELS_CN: Record<QualityTier, string> = {
+  low: '低档流畅',
+  balanced: '均衡标准',
+  high: '高档精细',
+};
+
+const ENCOUNTER_PHASE_CN: Record<string, string> = {
+  idle: '探索待机',
+  engaged: '战斗交锋中',
+  active: '战斗进行中',
+  cleared: '区域敌人已肃清',
+  completed: '目标已完成',
+  defeated: '玩家倒地',
+};
+
+function readNum(bag: Record<string, unknown> | undefined, key: string, fallback = 0): number {
+  const v = bag?.[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+function readBool(bag: Record<string, unknown> | undefined, key: string): boolean {
+  return Boolean(bag?.[key]);
+}
+
+function MetricCard({
+  icon,
+  title,
+  badge,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  badge?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col justify-between gap-2 rounded-lg border border-border/75 bg-neutral-900/60 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          {icon}
+          <span className="truncate">{title}</span>
+        </div>
+        {badge}
+      </div>
+      <div className="flex flex-col gap-1 text-[11px] text-muted-foreground">{children}</div>
+    </div>
+  );
+}
+
+export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
+  const [snap, setSnap] = useState<LiveDebugSnapshot | null>(
+    () => engineHost?.getDiagnosticsSnapshot() ?? null,
+  );
+
+  useEffect(() => {
+    setSnap(engineHost?.getDiagnosticsSnapshot() ?? null);
+    if (!engineHost) return;
+    const timer = setInterval(() => {
+      setSnap(engineHost.getDiagnosticsSnapshot());
+    }, 250);
+    return () => clearInterval(timer);
+  }, [engineHost]);
+
+  if (!snap) {
+    return (
+      <div className="flex h-full items-center justify-center bg-neutral-950/90 p-6 text-xs text-muted-foreground">
+        正在等待 WebGPU 渲染管线实时性能采样数据...
+      </div>
+    );
+  }
+
+  const frameBudgetPct = Math.min(100, Math.round((snap.frameMs / 16.67) * 100));
+  const rawPos = snap.player.position;
+  const playerPos: [number, number, number] =
+    Array.isArray(rawPos) &&
+    typeof rawPos[0] === 'number' &&
+    typeof rawPos[1] === 'number' &&
+    typeof rawPos[2] === 'number'
+      ? [rawPos[0], rawPos[1], rawPos[2]]
+      : [0, 0, 0];
+  const aliveEnemies = snap.enemies.filter((e) => readNum(e, 'hp', 1) > 0).length;
+  const phaseCn = ENCOUNTER_PHASE_CN[snap.encounter.phase] ?? snap.encounter.phase;
+
+  return (
+    <ScrollArea className="h-full w-full bg-neutral-950/90">
+      <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {/* 1. 帧率与耗时 */}
+        <MetricCard
+          icon={<Gauge className="size-3.5 text-emerald-400" />}
+          title="帧率与耗时"
+          badge={
+            <Badge
+              variant={snap.fps >= 50 ? 'success' : snap.fps >= 30 ? 'warning' : 'destructive'}
+            >
+              {snap.fps.toFixed(1)} FPS
+            </Badge>
+          }
+        >
+          <div className="flex items-center justify-between">
+            <span>单帧耗时</span>
+            <span className="font-mono text-foreground">{snap.frameMs.toFixed(2)} ms</span>
+          </div>
+          <Progress value={frameBudgetPct} />
+          <span className="text-[10px]">60 FPS 预算占比 {frameBudgetPct}% (基准 16.67 ms)</span>
+        </MetricCard>
+
+        {/* 2. 画质档位 */}
+        <MetricCard
+          icon={<Sparkles className="size-3.5 text-amber-300" />}
+          title="画质档位"
+          badge={<Badge variant="secondary">{QUALITY_LABELS_CN[snap.quality]}</Badge>}
+        >
+          <div className="grid grid-cols-3 gap-1 pb-0.5">
+            {(['low', 'balanced', 'high'] as const).map((tier) => (
+              <Button
+                key={tier}
+                size="xs"
+                variant={snap.quality === tier ? 'active' : 'outline'}
+                className="h-5 px-1 text-[10px]"
+                onClick={() => engineHost?.setQualityTier(tier)}
+              >
+                {tier === 'low' ? '低' : tier === 'balanced' ? '均衡' : '高'}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between">
+            <span>太阳仰角 / 云层</span>
+            <span className="font-mono text-foreground">
+              {snap.tod.sunElevationDeg.toFixed(1)}° · {(snap.clouds.coverage * 100).toFixed(0)}%
+            </span>
+          </div>
+        </MetricCard>
+
+        {/* 3. 地形块与无缝状态 */}
+        <MetricCard
+          icon={<Mountain className="size-3.5 text-sky-400" />}
+          title="地形块与无缝状态"
+          badge={
+            <Badge variant={snap.cdlod.coverageHoles === 0 ? 'success' : 'destructive'}>
+              {snap.cdlod.terrainReady ? '无缝就绪' : '构建中'}
+            </Badge>
+          }
+        >
+          <div className="flex items-center justify-between">
+            <span>活跃四叉树地形块</span>
+            <span className="font-mono text-foreground">{snap.cdlod.activePatches}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>裂缝漏洞 / 邻块级差</span>
+            <span className="font-mono text-foreground">
+              {snap.cdlod.coverageHoles} / Δ{snap.cdlod.maxNeighborDelta}
+            </span>
+          </div>
+          {snap.cdlod.buildTimeMs != null && (
+            <div className="flex items-center justify-between">
+              <span>最近地形生成耗时</span>
+              <span className="font-mono text-foreground">
+                {Math.round(snap.cdlod.buildTimeMs)} ms
+              </span>
+            </div>
+          )}
+        </MetricCard>
+
+        {/* 4. GPU 草海实例 */}
+        <MetricCard
+          icon={<Sprout className="size-3.5 text-emerald-400" />}
+          title="GPU 草海实例"
+          badge={
+            <Badge variant={readBool(snap.grass, 'enabled') ? 'success' : 'outline'}>
+              {readBool(snap.grass, 'enabled') ? '开启' : '关闭'}
+            </Badge>
+          }
+        >
+          <div className="flex items-center justify-between">
+            <span>GPU 剔除线程数</span>
+            <span className="font-mono text-foreground">
+              {readNum(snap.grass, 'candidateThreads').toLocaleString()}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>近 / 中 / 远池容量</span>
+            <span className="font-mono text-foreground">
+              {readNum(snap.grass, 'nearCapacity')} / {readNum(snap.grass, 'midCapacity')} /{' '}
+              {readNum(snap.grass, 'farCapacity')}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>最远可见距离</span>
+            <span className="font-mono text-foreground">
+              {readNum(snap.grass, 'cullDistanceM')} m
+            </span>
+          </div>
+        </MetricCard>
+
+        {/* 5. 四级 LOD 森林树木 */}
+        <MetricCard
+          icon={<Trees className="size-3.5 text-green-400" />}
+          title="四级 LOD 森林树木"
+          badge={
+            <Badge variant={readBool(snap.trees, 'loaded') ? 'success' : 'outline'}>
+              {readBool(snap.trees, 'loaded') ? '已载入' : '未载入'}
+            </Badge>
+          }
+        >
+          <div className="flex items-center justify-between">
+            <span>驻留树木总株数</span>
+            <span className="font-mono text-foreground">
+              {readNum(snap.trees, 'treeCount').toLocaleString()}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>树种变体 / 绘制批次</span>
+            <span className="font-mono text-foreground">
+              {readNum(snap.trees, 'variantCount')} 种 / {readNum(snap.trees, 'totalDraws')} 批
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>投影误差阈值</span>
+            <span className="font-mono text-foreground">
+              {readNum(snap.trees, 'projectedErrorTargetPx')} px
+            </span>
+          </div>
+        </MetricCard>
+
+        {/* 6. 物理与树干碰撞池 */}
+        <MetricCard
+          icon={<Cpu className="size-3.5 text-cyan-400" />}
+          title="物理与树干碰撞池"
+          badge={
+            <Badge variant={snap.encounter.physicsReady ? 'success' : 'warning'}>
+              {snap.encounter.physicsReady ? '物理就绪' : '初始化'}
+            </Badge>
+          }
+        >
+          <div className="flex items-center justify-between">
+            <span>近场活跃树干碰撞体</span>
+            <span className="font-mono text-foreground">
+              {snap.encounter.activeTreeColliders ?? 0}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>飞行中箭矢与法球</span>
+            <span className="font-mono text-foreground">
+              {snap.encounter.activeProjectiles ?? 0}
+            </span>
+          </div>
+        </MetricCard>
+
+        {/* 7. 玩家坐标与遭遇战状态 */}
+        <MetricCard
+          icon={<Shield className="size-3.5 text-rose-400" />}
+          title="玩家坐标与遭遇战状态"
+          badge={<Badge variant="secondary">{phaseCn}</Badge>}
+        >
+          <div className="flex items-center justify-between">
+            <span>玩家世界坐标</span>
+            <span className="font-mono text-foreground">
+              ({playerPos[0].toFixed(1)}, {playerPos[1].toFixed(1)}, {playerPos[2].toFixed(1)})
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>场内敌人存活 / 总数</span>
+            <span className="font-mono text-foreground">
+              {aliveEnemies} / {snap.enemies.length}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>当前运行状态</span>
+            <span className="inline-flex items-center gap-1 text-foreground">
+              <Activity className="size-3 text-emerald-400" />
+              {snap.editorMode.playMode ? '实机试玩模式' : '场景编辑模式'}
+            </span>
+          </div>
+        </MetricCard>
+      </div>
+    </ScrollArea>
+  );
+}
