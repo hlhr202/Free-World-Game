@@ -1,11 +1,22 @@
 import * as THREE from 'three/webgpu';
 import * as tsl from 'three/tsl';
+import { shouldAvoidIndirectDraws } from '../gpu-diagnostics';
 import type { ResolvedQualityPolicy } from '../quality';
-import { makeNearestTex as makeFieldTex, type GrassTerrainInput } from './grass-compute';
+import {
+  buildFoliageFieldTextures,
+  buildWildflowerClusterGeometry,
+  createPlaceholderFoliageTextures,
+  toInstancedGeometry,
+  updateDirectRingBatches,
+  type WildflowerStemSlot,
+} from './foliage-direct-instancing';
+import type { GrassTerrainInput } from './grass-compute';
 import {
   createWildflowerClusterMaterial,
   type SparseFoliageNodeMaterial,
 } from './sparse-foliage-material';
+
+export { buildWildflowerClusterGeometry, type WildflowerStemSlot };
 
 const WORKGROUP_SIZE = 64;
 const BASE_SPACING_M = 0.52;
@@ -27,110 +38,6 @@ type TexVec4 = ReturnType<typeof tsl.texture<'vec4'>>;
 type StorageU32 = ReturnType<typeof tsl.storage<'uint'>>;
 type StorageV4 = ReturnType<typeof tsl.storage<'vec4'>>;
 type UniformV4 = THREE.UniformNode<'vec4', THREE.Vector4>;
-
-export interface WildflowerStemSlot {
-  geo: THREE.BufferGeometry;
-  slot: 0 | 1 | 2 | 3;
-}
-
-export function buildWildflowerClusterGeometry(
-  stems: readonly WildflowerStemSlot[],
-  spreadRadiusM: number,
-): THREE.BufferGeometry {
-  const posList: number[] = [];
-  const nrmList: number[] = [];
-  const uvList: number[] = [];
-  const metaList: number[] = [];
-  const idxList: number[] = [];
-  let vertOffset = 0;
-
-  for (let k = 0; k < stems.length; k++) {
-    const { geo: src, slot } = stems[k]!;
-    const posAttr = src.getAttribute('position');
-    const nrmAttr = src.getAttribute('normal');
-    const uvAttr = src.getAttribute('uv');
-    const gwAttr = src.getAttribute('_ground_wind');
-    if (!posAttr || !uvAttr) continue;
-
-    let [bx, by, bz, bCnt] = [0, 0, 0, 0];
-    for (let i = 0; i < posAttr.count; i++) {
-      const y = posAttr.getY(i);
-      if (y > 0.16) {
-        bx += posAttr.getX(i);
-        by += y;
-        bz += posAttr.getZ(i);
-        bCnt++;
-      }
-    }
-    if (bCnt > 0) [bx, by, bz] = [bx / bCnt, by / bCnt, bz / bCnt];
-    else [bx, by, bz] = [-0.01, 0.21, 0.07];
-
-    // Fixed 4-quadrant slot angles/yaws/heights keep stems 100% isomorphic across LOD 0, 1, and 2
-    const angle = (slot / 4) * Math.PI * 2 + 0.42;
-    const [dirX, dirZ] = [Math.cos(angle), Math.sin(angle)];
-    const [offX, offZ] = [dirX * spreadRadiusM, dirZ * spreadRadiusM];
-    const yaw = slot * 2.18 + 0.35;
-    const [cy, sy] = [Math.cos(yaw), Math.sin(yaw)];
-    const hScale = [1.06, 0.93, 1.01, 0.97][slot]!;
-    const isSecondary = slot === 1 || slot === 3;
-
-    for (let i = 0; i < posAttr.count; i++) {
-      let [px, py, pz] = [posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)];
-      const t = Math.min(1, Math.max(0, (py - 0.125) / 0.045));
-      const blossomW = t * t * (3 - 2 * t);
-      // Flare upper blossom petals 1.84x around blossom head centroid while keeping lower stems slender
-      px = px + (px - bx) * 0.84 * blossomW;
-      py = (py + (py - by) * 0.26 * blossomW) * hScale;
-      pz = pz + (pz - bz) * 0.84 * blossomW;
-
-      const lean = Math.max(0, py) * 0.22;
-      const rx = px * cy + pz * sy + offX + dirX * lean;
-      const rz = pz * cy - px * sy + offZ + dirZ * lean;
-      posList.push(rx, py, rz);
-
-      const [nx, ny, nz] = nrmAttr
-        ? [nrmAttr.getX(i), nrmAttr.getY(i), nrmAttr.getZ(i)]
-        : [0, 1, 0];
-      const rnx = nx * cy + nz * sy;
-      const rnz = nz * cy - nx * sy;
-      const nLen = Math.hypot(rnx, ny, rnz) || 1;
-      nrmList.push(rnx / nLen, ny / nLen, rnz / nLen);
-      uvList.push(uvAttr.getX(i), uvAttr.getY(i));
-
-      const gwX = gwAttr ? gwAttr.getX(i) : 0.7;
-      const gwZ = gwAttr ? gwAttr.getZ(i) : 0.0;
-      const hNorm = Math.min(1, Math.max(0, posAttr.getY(i) / 0.248));
-      const bend = Math.min(1, Math.max(0, gwX)) * Math.min(1, hNorm * 1.45);
-      metaList.push(
-        bend,
-        slot * 1.7 + gwZ * Math.PI * 2,
-        slot * 0.22 + (isSecondary ? 2.0 : 0.0),
-        hNorm,
-      );
-    }
-
-    const index = src.getIndex();
-    if (index) {
-      for (let i = 0; i < index.count; i++) idxList.push(vertOffset + index.getX(i));
-    } else {
-      for (let i = 0; i < posAttr.count; i++) idxList.push(vertOffset + i);
-    }
-    vertOffset += posAttr.count;
-  }
-
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(posList, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrmList, 3));
-  out.setAttribute('uv', new THREE.Float32BufferAttribute(uvList, 2));
-  out.setAttribute('aFlowerMeta', new THREE.Float32BufferAttribute(metaList, 4));
-  out.setIndex(
-    vertOffset > 65535
-      ? new THREE.Uint32BufferAttribute(idxList, 1)
-      : new THREE.Uint16BufferAttribute(idxList, 1),
-  );
-  out.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000);
-  return out;
-}
 
 function buildWildflowerScatterCompute(
   texNodes: readonly TexVec4[],
@@ -289,10 +196,12 @@ function buildWildflowerScatterCompute(
 
 export class WildflowerSystem {
   readonly group = new THREE.Group();
+  readonly avoidIndirect: boolean;
   private readonly instanceBuffers = RING_CAPS.map(
     (cap) => new THREE.StorageBufferAttribute(new Float32Array(cap * 8), 4),
   );
-  private readonly indirectAttr = new THREE.IndirectStorageBufferAttribute(new Uint32Array(15), 1);
+  private readonly countStorage: THREE.StorageBufferAttribute;
+  private readonly instancedGeos: THREE.InstancedBufferGeometry[] = [];
   private readonly textures: THREE.DataTexture[];
   private readonly texNodes: TexVec4[];
   private readonly uDomain = tsl.uniform(new THREE.Vector4(-800, -800, 1600, 1600));
@@ -311,23 +220,22 @@ export class WildflowerSystem {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: SparseFoliageNodeMaterial[] = [];
   private readonly meshes: THREE.Mesh[] = [];
+  private terrainMinY = -50;
+  private terrainMaxY = 250;
   private assetsReady = false;
   private terrainReady = false;
   private disposed = false;
 
-  constructor() {
+  constructor(options?: { avoidIndirect?: boolean }) {
     this.group.name = 'WildflowerColonySystem';
     this.group.visible = false;
-    const u8Fmt = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
-    this.textures = [
-      makeFieldTex(new Float32Array([0]), 1, 1, THREE.RedFormat, THREE.FloatType),
-      makeFieldTex(new Float32Array([0, 1, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType),
-      makeFieldTex(new Uint8Array([255, 0, 0, 0]), 1, 1, ...u8Fmt),
-      makeFieldTex(new Uint8Array([0, 200, 0, 0]), 1, 1, ...u8Fmt),
-      makeFieldTex(new Uint8Array([128, 128, 0, 255]), 1, 1, ...u8Fmt),
-    ];
+    this.avoidIndirect = options?.avoidIndirect ?? shouldAvoidIndirectDraws();
+    this.countStorage = this.avoidIndirect
+      ? new THREE.StorageBufferAttribute(new Uint32Array(15), 1)
+      : new THREE.IndirectStorageBufferAttribute(new Uint32Array(15), 1);
+    this.textures = createPlaceholderFoliageTextures(200);
     this.texNodes = this.textures.map((t) => tsl.texture<'vec4'>(t));
-    const indAtom = tsl.storage<'uint'>(this.indirectAttr, 'uint', 15).toAtomic();
+    const indAtom = tsl.storage<'uint'>(this.countStorage, 'uint', 15).toAtomic();
     const instBufs = this.instanceBuffers.map((b) => tsl.storage<'vec4'>(b, 'vec4', b.count));
     this.resetCompute = tsl
       .Fn(() => {
@@ -371,11 +279,21 @@ export class WildflowerSystem {
       ),
       buildWildflowerClusterGeometry([s(g(midGeos, 0), 0), s(g(midGeos, 3), 2)], 0.115),
     ];
-    const indArr = this.indirectAttr.array as Uint32Array;
+    const indArr = this.countStorage.array as Uint32Array;
     for (let i = 0; i < 3; i++) {
-      const geo = clusters[i]!;
-      indArr[i * 5] = geo.getIndex()?.count ?? 0;
-      geo.setIndirect(this.indirectAttr, i * 20);
+      const baseGeo = clusters[i]!;
+      this.geometries.push(baseGeo);
+      indArr[i * 5] = baseGeo.getIndex()?.count ?? 0;
+      let geo: THREE.BufferGeometry;
+      if (this.avoidIndirect) {
+        const instGeo = toInstancedGeometry(baseGeo);
+        this.instancedGeos.push(instGeo);
+        this.geometries.push(instGeo);
+        geo = instGeo;
+      } else {
+        baseGeo.setIndirect(this.countStorage as THREE.IndirectStorageBufferAttribute, i * 20);
+        geo = baseGeo;
+      }
       const mat = createWildflowerClusterMaterial(
         albedoTex,
         normRoughTex,
@@ -385,18 +303,18 @@ export class WildflowerSystem {
         uTime,
         uPrevTime,
         this.uFocusTrack,
+        this.avoidIndirect ? { storage: this.countStorage, index: i * 5 + 1 } : undefined,
       );
       const mesh = new THREE.Mesh(geo, mat);
       mesh.name = `wildflower_colony_lod_${i}`;
       mesh.frustumCulled = false;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
-      this.geometries.push(geo);
       this.materials.push(mat);
       this.meshes.push(mesh);
       this.group.add(mesh);
     }
-    this.indirectAttr.needsUpdate = true;
+    this.countStorage.needsUpdate = true;
     this.assetsReady = true;
   }
 
@@ -412,27 +330,9 @@ export class WildflowerSystem {
     } = data.domain;
     this.uDomain.value.set(ox, oz, ex, ez);
     this.uGrid.value.set(sx, sz, sx - 1, 0);
-    const n = sx * sz;
-    const [norm4, eco4] = [new Float32Array(n * 4), new Uint8Array(n * 4)];
-    for (let i = 0; i < n; i++) {
-      const k = i * 3;
-      norm4.set(
-        [data.normals513[k] ?? 0, data.normals513[k + 1] ?? 1, data.normals513[k + 2] ?? 0, 1],
-        i * 4,
-      );
-      eco4.set(
-        [data.moisture513[i] ?? 128, data.exposure513[i] ?? 128, data.gameplayMask513[i] ?? 0, 255],
-        i * 4,
-      );
-    }
-    const u8 = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
-    const next = [
-      makeFieldTex(new Float32Array(data.heights513), sx, sz, THREE.RedFormat, THREE.FloatType),
-      makeFieldTex(norm4, sx, sz, THREE.RGBAFormat, THREE.FloatType),
-      makeFieldTex(new Uint8Array(data.semantic513), sx, sz, ...u8),
-      makeFieldTex(new Uint8Array(data.vegMacro513), sx, sz, ...u8),
-      makeFieldTex(eco4, sx, sz, ...u8),
-    ];
+    const { textures: next, minY, maxY } = buildFoliageFieldTextures(data);
+    this.terrainMinY = minY;
+    this.terrainMaxY = maxY;
     for (let i = 0; i < this.textures.length; i++) {
       this.textures[i]!.dispose();
       this.textures[i] = next[i]!;
@@ -467,6 +367,24 @@ export class WildflowerSystem {
     for (let i = 0; i < 6; i++) {
       const pl = this.frustum.planes[i]!;
       this.uPlanes[i]!.value.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
+    }
+    if (this.avoidIndirect) {
+      updateDirectRingBatches({
+        instancedGeos: this.instancedGeos,
+        meshes: this.meshes,
+        rings: [
+          [0, Math.min(19.0, maxDist), BASE_SPACING_M, 1.6, RING_CAPS[0]],
+          [19.0, Math.min(44.0, maxDist), BASE_SPACING_M * 2, 1.6, RING_CAPS[1]],
+          [44.0, maxDist, BASE_SPACING_M * 4, 1.6, RING_CAPS[2]],
+        ],
+        focusX: fx,
+        focusZ: fz,
+        yMin: this.terrainMinY + 0.65,
+        yMax: this.terrainMaxY + 0.65,
+        domain: this.uDomain.value,
+        domainPad: 5.0,
+        planes: this.frustum.planes,
+      });
     }
     renderer.compute(this.resetCompute);
     renderer.compute(this.scatterCompute);

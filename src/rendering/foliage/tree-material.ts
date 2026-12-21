@@ -27,15 +27,16 @@ export interface ForestUniformBag {
   /** x: unused, y: active cascade count. */
   shadowCtl?: UniformV4;
   treeBuf: StorageV4;
-  lodBuf: StorageV4;
+  lodBuf?: StorageV4;
   slotBuf: StorageV2;
-  indAtom: StorageU32;
+  indAtom?: StorageU32;
 }
 
 export class TreeStandardNodeMaterial extends THREE.MeshStandardNodeMaterial {
   previousPositionNode: N3 | null = null;
   transmissionStrength = 0;
   shellNode: THREE.Node<'float'> | null = null;
+  bucketBaseUniform: THREE.UniformNode<'uint', number> | null = null;
 
   override setupPosition(builder: THREE.NodeBuilder): THREE.Node {
     const pos = super.setupPosition(builder);
@@ -141,6 +142,7 @@ export function buildTreeMaterial(
   // Bucket base is a uniform (not a baked constant) so every material of a role emits identical WGSL and
   // shares one shader module/pipeline - avoids ~100 distinct DXC compiles at load on Windows/D3D12.
   const bBase = tsl.uniform(bIdx * residentCap, 'uint');
+  mat.bucketBaseUniform = bBase;
 
   const calcWindX = (tNode: UniformF, seed: THREE.Node<'float'>, lp: N3, wa: N4) => {
     const wp = frc(seed.mul(0.00317)).mul(Math.PI * 2);

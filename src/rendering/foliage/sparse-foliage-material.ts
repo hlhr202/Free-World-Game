@@ -92,6 +92,7 @@ export function buildSparsePrototypeVariants(
 
 const {
   Fn,
+  If,
   attribute,
   clamp,
   cos,
@@ -111,6 +112,7 @@ const {
   storage,
   texture,
   transformNormalByViewMatrix,
+  uint,
   uv,
   varying,
   vec2,
@@ -269,11 +271,16 @@ export function createWildflowerClusterMaterial(
   uTime: UniformNode<'float', number>,
   uPrevTime: UniformNode<'float', number>,
   uFocusTrack?: UniformNode<'vec4', Vector4>,
+  directCount?: { storage: StorageBufferAttribute; index: number },
 ): SparseFoliageNodeMaterial {
   albedoTex.wrapS = albedoTex.wrapT = RepeatWrapping;
   normRoughTex.wrapS = normRoughTex.wrapT = RepeatWrapping;
   const mat = new SparseFoliageNodeMaterial({ side: DoubleSide, metalness: 0.0 });
-  const instBuf = storage<'vec4'>(instanceAttr, 'vec4', instanceAttr.count);
+  const instBuf = storage<'vec4'>(instanceAttr, 'vec4', instanceAttr.count).toReadOnly();
+  const countBuf = directCount
+    ? storage<'uint'>(directCount.storage, 'uint', directCount.storage.count).toReadOnly()
+    : null;
+  const countIdx = directCount?.index ?? 0;
 
   const vUv = varying(vec2(0, 0), `vWfUv_${ringTag}`);
   const vPal = varying(float(0), `vWfPal_${ringTag}`);
@@ -330,8 +337,18 @@ export function createWildflowerClusterMaterial(
     );
   };
 
-  mat.positionNode = Fn(() => evalWorldPos(uTime, positionLocal, true))();
-  mat.previousWorldPositionNode = Fn(() => evalWorldPos(uPrevTime, positionGeometry, false))();
+  const evalGuardedPos = (timeNode: Node<'float'>, srcPos: Node<'vec3'>, writeVaryings: boolean) =>
+    Fn((): Node<'vec3'> => {
+      if (!countBuf) return evalWorldPos(timeNode, srcPos, writeVaryings);
+      const outPos = vec3(0.0, -10000.0, 0.0).toVar();
+      If(instanceIndex.lessThan(countBuf.element(uint(countIdx))), () => {
+        outPos.assign(evalWorldPos(timeNode, srcPos, writeVaryings));
+      });
+      return outPos;
+    })();
+
+  mat.positionNode = evalGuardedPos(uTime, positionLocal, true);
+  mat.previousWorldPositionNode = evalGuardedPos(uPrevTime, positionGeometry, false);
 
   const alb = texture(albedoTex, vUv);
   const nr = texture(normRoughTex, vUv);

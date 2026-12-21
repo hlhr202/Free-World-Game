@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vite-plus/test';
 import * as THREE from 'three/webgpu';
+import { estimateRingMaxInstances } from './foliage-direct-instancing';
+import { ForestCpuCuller } from './forest-cpu-cull';
 import {
   ForestSystem,
   TREE_LOD_COUNT,
+  TREE_LOD_ERRORS_M,
   TREE_RESIDENT_CAP,
   TREE_VARIANT_COUNT,
   selectTreeLodCpu,
 } from './forest-system';
+import { GrassSystem } from './grass-compute';
 import { buildGrassTemplateBank } from './meadow-tuft-geo';
 import { createGrassMaterial, createGrassSharedUniformState } from './grass-material';
 import { SparseFoliageSystem } from './sparse-foliage';
 import { createStaticRockMaterial } from './sparse-foliage-material';
 import { buildTreeMaterial, TreeStandardNodeMaterial } from './tree-material';
+import { WildflowerSystem } from './wildflower-system';
 
 describe('ForestSystem & foliage temporal motion-vector contracts', () => {
   it('selects stable LODs across hysteresis band without boundary oscillation', () => {
@@ -121,5 +126,180 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     rockMat.dispose();
     tex.dispose();
     sparse.dispose();
+  });
+
+  it('disables geo.indirect across GrassSystem, WildflowerSystem, and ForestSystem when avoidIndirect is true', () => {
+    const grass = new GrassSystem({ avoidIndirect: true });
+    expect(grass.avoidIndirect).toBe(true);
+    expect(grass.getDiagnostics().directInstancing).toBe(true);
+    for (const child of grass.group.children) {
+      const mesh = child as THREE.Mesh;
+      expect(mesh.geometry.indirect).toBeNull();
+      expect((mesh.geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry).toBe(true);
+      expect((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount).toBe(0);
+    }
+
+    const wildflowers = new WildflowerSystem({ avoidIndirect: true });
+    const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    const stemGeo = new THREE.BufferGeometry();
+    stemGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0, 0, 0.1, 0.2, 0, 0, 0.2, 0.1], 3),
+    );
+    stemGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 1, 0, 1], 2));
+    stemGeo.setIndex([0, 1, 2]);
+    const uWind = { value: new THREE.Vector4(1, 0, 0.4, 1) } as unknown as THREE.UniformNode<
+      'vec4',
+      THREE.Vector4
+    >;
+    const uTime = { value: 0 } as unknown as THREE.UniformNode<'float', number>;
+    wildflowers.initAssets(tex, tex, [stemGeo], [stemGeo], uWind, uTime, uTime);
+    for (const child of wildflowers.group.children) {
+      const mesh = child as THREE.Mesh;
+      expect(mesh.geometry.indirect).toBeNull();
+      expect((mesh.geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry).toBe(true);
+      expect((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount).toBe(0);
+    }
+
+    const forest = new ForestSystem({ avoidIndirect: true });
+    expect(forest.avoidIndirect).toBe(true);
+    expect(forest.getDiagnostics().directInstancing).toBe(true);
+
+    grass.dispose();
+    wildflowers.dispose();
+    stemGeo.dispose();
+    tex.dispose();
+    forest.dispose();
+  });
+
+  it('packs visible & cross-fading trees contiguously in ForestCpuCuller with CSM shadow cascades', () => {
+    const culler = new ForestCpuCuller({
+      residentCap: 64,
+      variantCount: 6,
+      lodCount: 4,
+      maxShadowCascades: 4,
+    });
+    const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 6000);
+    cam.position.set(0, 6, 0);
+    cam.lookAt(0, 6, -50);
+    cam.updateMatrixWorld();
+    cam.updateProjectionMatrix();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+    );
+
+    const treeData = new Float32Array(3 * 8);
+    // Tree 0: close in front (z = -22, variant 1) -> transitions from initial LOD 3 to LOD 0 (cross-fade emits 2 slots!)
+    treeData.set([0, 0, -22, 0.2, 1.0, 1.0, 1, 100], 0);
+    // Tree 1: far in front (z = -700, variant 4) -> stays at LOD 3 (single slot, dither = 31)
+    treeData.set([5, 0, -700, 0.8, 1.0, 1.0, 4, 200], 8);
+    // Tree 2: behind camera (z = +80, variant 2) -> culled from main frustum, but inside ortho shadow cascade 0
+    treeData.set([0, 0, 80, 0.0, 1.0, 1.0, 2, 300], 16);
+
+    const outSlots = new Float32Array(64 * 6 * 2);
+    const total = culler.cull({
+      treeData,
+      treeCount: 3,
+      camX: 0,
+      camY: 6,
+      camZ: 0,
+      focalPx: 1040,
+      splitPx: 0.55,
+      mergePx: 0.4,
+      densityLimit: 1.0,
+      dtSteps: 1.0,
+      lodErrors: TREE_LOD_ERRORS_M,
+      planes: frustum.planes,
+      sunVisibility: 1.0,
+      activeShadowCascades: 1,
+      shadowCascades: [
+        {
+          rowX: { x: 1, y: 0, z: 0, w: 0 },
+          rowY: { x: 0, y: 0, z: 1, w: 0 },
+          rect: { x: -50, y: 50, z: -50, w: 120 },
+        },
+      ],
+      outSlots,
+    });
+
+    // Tree 0 emits 2 main cross-fade slots (v1 lod0 incoming + v1 lod3 outgoing) + 1 shadow slot (3);
+    // Tree 1 emits 1 main slot (v4 lod3) (1); Tree 2 emits 0 main slots + 1 shadow slot (1) => 5 slots total.
+    expect(total).toBe(5);
+    expect(culler.bucketCounts[1 * 4 + 0]).toBe(1);
+    expect(culler.bucketCounts[1 * 4 + 3]).toBe(1);
+    expect(culler.bucketCounts[4 * 4 + 3]).toBe(1);
+    expect(culler.bucketCounts[24 + 1]).toBe(1);
+    expect(culler.bucketCounts[24 + 2]).toBe(1);
+
+    // Verify incoming vs outgoing dither values for cross-fading Tree 0
+    const offIncoming = culler.bucketOffsets[1 * 4 + 0]!;
+    const offOutgoing = culler.bucketOffsets[1 * 4 + 3]!;
+    expect(outSlots[offIncoming * 2]).toBe(0);
+    expect(outSlots[offIncoming * 2 + 1]).toBe(16);
+    expect(outSlots[offOutgoing * 2]).toBe(0);
+    expect(outSlots[offOutgoing * 2 + 1]).toBe(0);
+  });
+
+  it('never undercounts jittered grid candidates in estimateRingMaxInstances', () => {
+    const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 6000);
+    cam.position.set(12.3, 8.0, -19.7);
+    cam.lookAt(40.0, 5.0, -60.0);
+    cam.updateMatrixWorld();
+    cam.updateProjectionMatrix();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+    );
+
+    const cellStep = 0.62;
+    const [rMin, rMax, guard] = [21.0, 54.0, 1.8];
+    const [fx, fz] = [cam.position.x, cam.position.z];
+    let exactSurvivors = 0;
+    const half = 92;
+    const baseGx = Math.floor(fx / cellStep);
+    const baseGz = Math.floor(fz / cellStep);
+    for (let dz = -half; dz < half; dz++) {
+      for (let dx = -half; dx < half; dx++) {
+        const kx = baseGx + dx;
+        const kz = baseGz + dz;
+        const u0 = (((kx * 73856093) ^ (kz * 19349663)) >>> 0) / 0xffffffff;
+        const u1 = (((kx * 83492791) ^ (kz * 2971215073)) >>> 0) / 0xffffffff;
+        const wx = kx * cellStep + (0.15 + 0.7 * u0) * 0.31;
+        const wz = kz * cellStep + (0.15 + 0.7 * u1) * 0.31;
+        const dist = Math.hypot(wx - fx, wz - fz);
+        if (dist < rMin || dist >= rMax) continue;
+        const wy = 4.0;
+        let vis = true;
+        for (const pl of frustum.planes) {
+          if (
+            pl.normal.x * wx + pl.normal.y * (wy + 0.45) + pl.normal.z * wz + pl.constant <
+            -guard
+          ) {
+            vis = false;
+            break;
+          }
+        }
+        if (vis) exactSurvivors++;
+      }
+    }
+
+    const bound = estimateRingMaxInstances({
+      focusX: fx,
+      focusZ: fz,
+      rMin,
+      rMax,
+      cellStep,
+      sphereGuardRad: guard,
+      yMin: -2.0,
+      yMax: 18.0,
+      domainMinX: -796,
+      domainMinZ: -796,
+      domainMaxX: 796,
+      domainMaxZ: 796,
+      planes: frustum.planes,
+      hardCap: 40960,
+    });
+
+    expect(bound).toBeGreaterThanOrEqual(exactSurvivors);
+    expect(bound).toBeLessThan(20000);
   });
 });

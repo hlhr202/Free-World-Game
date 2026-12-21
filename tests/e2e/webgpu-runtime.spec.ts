@@ -19,9 +19,11 @@ interface SceneStateView {
   grass: {
     enabled: boolean;
     candidateThreads: number;
+    directInstancing?: boolean;
   };
   forest: {
     treeCount: number;
+    directInstancing?: boolean;
   };
   gameplay: {
     physicsReady: boolean;
@@ -45,6 +47,10 @@ interface SceneStateView {
 declare global {
   interface Window {
     __SCENE_STATE__?: SceneStateView;
+    __GPU_DRAW_STATS__?: {
+      drawIndexedIndirectCalls: number;
+      instancedDrawIndexedCalls: number;
+    };
   }
 }
 
@@ -402,6 +408,79 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
       data: { domain: 'unknown_domain', data: {} },
     });
     expect([400, 403]).toContain(badDomainRes.status());
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('f) activates Safari direct-instanced foliage path automatically under Safari UA with zero drawIndexedIndirect calls', async ({
+    page,
+  }) => {
+    const { consoleErrors, pageErrors } = attachErrorCollectors(page);
+
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgent', {
+        get: () =>
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15',
+        configurable: true,
+      });
+      const stats = { drawIndexedIndirectCalls: 0, instancedDrawIndexedCalls: 0 };
+      window.__GPU_DRAW_STATS__ = stats;
+
+      const proto = (
+        globalThis as { GPURenderPassEncoder?: { prototype: Record<string, unknown> } }
+      ).GPURenderPassEncoder?.prototype;
+      if (proto) {
+        const origIndirect = proto.drawIndexedIndirect as (buf: unknown, off: number) => unknown;
+        proto.drawIndexedIndirect = function (buf: unknown, off: number) {
+          stats.drawIndexedIndirectCalls++;
+          return origIndirect.call(this, buf, off);
+        };
+        const origIndexed = proto.drawIndexed as (
+          indexCount: number,
+          instanceCount?: number,
+          firstIndex?: number,
+          baseVertex?: number,
+          firstInstance?: number,
+        ) => unknown;
+        proto.drawIndexed = function (
+          indexCount: number,
+          instanceCount?: number,
+          firstIndex?: number,
+          baseVertex?: number,
+          firstInstance?: number,
+        ) {
+          if ((instanceCount ?? 1) > 1) stats.instancedDrawIndexedCalls++;
+          return origIndexed.call(
+            this,
+            indexCount,
+            instanceCount,
+            firstIndex,
+            baseVertex,
+            firstInstance,
+          );
+        };
+      }
+    });
+
+    await page.goto('/');
+    const readyState = await waitForRuntimeReady(page);
+    expect(readyState.grass.directInstancing).toBe(true);
+    expect(readyState.forest.directInstancing).toBe(true);
+
+    // Exercise CSM cascades under Golden Hour + quality preset cycling (balanced -> high -> low)
+    await page.keyboard.press('KeyN');
+    await page.waitForFunction(() => window.__SCENE_STATE__?.activeAnchor === 'golden_hour');
+    await page.keyboard.press('F9');
+    await page.waitForFunction(() => window.__SCENE_STATE__?.qualityTier === 'high');
+    await page.waitForTimeout(400);
+    await page.keyboard.press('F9');
+    await page.waitForFunction(() => window.__SCENE_STATE__?.qualityTier === 'low');
+    await page.waitForTimeout(300);
+
+    const drawStats = await page.evaluate(() => window.__GPU_DRAW_STATS__!);
+    expect(drawStats.drawIndexedIndirectCalls).toBe(0);
+    expect(drawStats.instancedDrawIndexedCalls).toBeGreaterThan(20);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

@@ -108,34 +108,18 @@ export function createTerrainMaterial(
     const iz = tsl.floor(tsl.positionLocal.z.mul(32.0).add(0.5)).toVar();
     const m = int(tsl.floor(cdlodParams.w.add(0.5)));
     const [oddX, oddZ] = [ix.mod(2.0).greaterThan(0.5), iz.mod(2.0).greaterThan(0.5)];
-    If(
-      iz
-        .lessThan(0.5)
-        .and(m.bitAnd(int(1)).notEqual(int(0)))
-        .and(oddX),
-      () => ix.subAssign(1.0),
-    );
-    If(
-      ix
-        .greaterThan(31.5)
-        .and(m.bitAnd(int(2)).notEqual(int(0)))
-        .and(oddZ),
-      () => iz.subAssign(1.0),
-    );
-    If(
-      iz
-        .greaterThan(31.5)
-        .and(m.bitAnd(int(4)).notEqual(int(0)))
-        .and(oddX),
-      () => ix.subAssign(1.0),
-    );
-    If(
-      ix
-        .lessThan(0.5)
-        .and(m.bitAnd(int(8)).notEqual(int(0)))
-        .and(oddZ),
-      () => iz.subAssign(1.0),
-    );
+    const stitchX = iz
+      .lessThan(0.5)
+      .and(m.bitAnd(int(1)).notEqual(int(0)))
+      .or(iz.greaterThan(31.5).and(m.bitAnd(int(4)).notEqual(int(0))))
+      .and(oddX);
+    const stitchZ = ix
+      .greaterThan(31.5)
+      .and(m.bitAnd(int(2)).notEqual(int(0)))
+      .or(ix.lessThan(0.5).and(m.bitAnd(int(8)).notEqual(int(0))))
+      .and(oddZ);
+    ix.assign(select(stitchX, ix.sub(1.0), ix));
+    iz.assign(select(stitchZ, iz.sub(1.0), iz));
     const baseXZ = cdlodRect.xy.add(vec2(ix, iz).div(32.0).mul(cdlodRect.z));
     const fineS = tsl.pow(2.0, cdlodParams.z);
     const fineH = sampleH(baseXZ, fineS);

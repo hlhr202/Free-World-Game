@@ -114,9 +114,15 @@ function extractRGBA8Pixels(source: CloudAtlasSource): {
   if (!ctx) {
     throw new Error('Failed to create 2D context for cloud atlas unpacking');
   }
-  ctx.drawImage(source as CanvasImageSource, 0, 0);
-  const imageData = ctx.getImageData(0, 0, width, height);
-  return { pixels: imageData.data, width, height };
+  try {
+    ctx.drawImage(source as CanvasImageSource, 0, 0);
+    const imageData = ctx.getImageData(0, 0, width, height);
+    return { pixels: imageData.data, width, height };
+  } finally {
+    // Release backing 2D canvas IOSurface immediately to keep WebKit.GPU peak memory low.
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export function unpackCloudAtlas3D(

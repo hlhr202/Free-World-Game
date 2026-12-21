@@ -67,6 +67,42 @@ const SOFTWARE_RE = /swiftshader|llvmpipe|lavapipe|microsoft basic render|\bwarp
 const INTEL_DISCRETE_RE = /\barc\b|alchemist|battlemage|xe-hpg|xe2-hpg|gen-12hp|dg[12]\b/i;
 const AMD_INTEGRATED_RE =
   /radeon\(tm\) graphics|radeon graphics|vega \d+ graphics|\b(780|760|890|880)m\b/i;
+const BLINK_OR_GECKO_RE = /(?:Headless)?Chrome\/|Chromium\/|Edg\/|OPR\/|Electron\/|Firefox\//i;
+
+export interface IndirectDrawPolicyInput {
+  userAgent?: string;
+  search?: string;
+}
+
+/**
+ * Returns true when running on Apple's WebKit engine (macOS/iOS/iPadOS Safari, WKWebView,
+ * and iOS WebKit-backed browsers), where `WebGPU.framework`'s `drawIndexedIndirect` index-clamp
+ * slow path can deadlock `AGX` Metal command queues.
+ */
+export function isSafariWebKit(userAgent: string): boolean {
+  if (!userAgent) return false;
+  return /AppleWebKit\//i.test(userAgent) && !BLINK_OR_GECKO_RE.test(userAgent);
+}
+
+/**
+ * Determines whether GPU foliage systems should bypass `drawIndexedIndirect` (`geo.setIndirect`)
+ * in favor of direct instanced `drawIndexed`:
+ * - `?indirect=0` / `?indirect=false` forces direct instancing (used for E2E parity testing).
+ * - `?indirect=1` / `?indirect=true` forces indirect drawing.
+ * - Otherwise defaults to `true` on Safari / Apple WebKit and `false` on Dawn / wgpu engines.
+ */
+export function shouldAvoidIndirectDraws(input?: IndirectDrawPolicyInput): boolean {
+  const search =
+    input?.search ?? (typeof window !== 'undefined' ? (window.location?.search ?? '') : '');
+  if (search) {
+    const raw = new URLSearchParams(search).get('indirect');
+    if (raw === '0' || raw === 'false') return true;
+    if (raw === '1' || raw === 'true') return false;
+  }
+  const ua =
+    input?.userAgent ?? (typeof navigator !== 'undefined' ? (navigator.userAgent ?? '') : '');
+  return isSafariWebKit(ua);
+}
 
 export function classifyGpu(s: GpuAdapterSummary): GpuClass {
   const vendor = s.vendor.toLowerCase();

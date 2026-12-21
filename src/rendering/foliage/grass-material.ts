@@ -53,6 +53,8 @@ export interface GrassMaterialOptions {
   instanceStorage: StorageBufferAttribute;
   sharedState?: GrassSharedUniformState;
   diffuseTransmission?: number;
+  activeCountStorage?: StorageBufferAttribute;
+  activeCountIndex?: number;
 }
 
 export interface GrassMaterialHandle {
@@ -206,6 +208,11 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
     'vec4',
     options.instanceStorage.count,
   ).toReadOnly();
+  const activeCountBuf =
+    options.activeCountStorage !== undefined && options.activeCountIndex !== undefined
+      ? storage(options.activeCountStorage, 'uint', options.activeCountStorage.count).toReadOnly()
+      : null;
+  const activeCountIdx = options.activeCountIndex ?? 0;
 
   const vertexCount = options.templateBank.vertexCount;
 
@@ -250,115 +257,124 @@ export function createGrassMaterial(options: GrassMaterialOptions): GrassMateria
   const vWorldNormal = varying(vec3(0, 1, 0), 'vGrassWorldNormal');
   const vFarSmooth = varying(float(0.0), 'vGrassFarSmooth');
 
-  const evalGrassPos = (timeNode: NF, writeVaryings: boolean) =>
-    Fn((): N3 => {
-      const instBase = instanceIndex.mul(4);
-      const rowX = instanceBuf.element(instBase);
-      const rowY = instanceBuf.element(instBase.add(1));
-      const rowZ = instanceBuf.element(instBase.add(2));
-      const meta = instanceBuf.element(instBase.add(3));
+  const computeGrassVertex = (timeNode: NF, writeVaryings: boolean): N3 => {
+    const instBase = instanceIndex.mul(4);
+    const rowX = instanceBuf.element(instBase);
+    const rowY = instanceBuf.element(instBase.add(1));
+    const rowZ = instanceBuf.element(instBase.add(2));
+    const meta = instanceBuf.element(instBase.add(3));
 
-      const variant = uint(floor(meta.w));
-      const tplBase = variant.mul(vertexCount).add(vertexIndex).mul(5);
-      const tpl0 = templateBuf.element(tplBase);
-      const tpl1 = templateBuf.element(tplBase.add(1));
-      const tpl2 = templateBuf.element(tplBase.add(2));
-      const tpl3 = templateBuf.element(tplBase.add(3));
-      const tpl4 = templateBuf.element(tplBase.add(4));
+    const variant = uint(floor(meta.w));
+    const tplBase = variant.mul(vertexCount).add(vertexIndex).mul(5);
+    const tpl0 = templateBuf.element(tplBase);
+    const tpl1 = templateBuf.element(tplBase.add(1));
+    const tpl2 = templateBuf.element(tplBase.add(2));
+    const tpl3 = templateBuf.element(tplBase.add(3));
+    const tpl4 = templateBuf.element(tplBase.add(4));
 
-      const tuftRoot = vec3(rowX.w, rowY.w, rowZ.w);
-      const focusXZ = writeVaryings ? uMotion.zw : uFocusPrev.xy;
-      const focusDist = tsl.length(tuftRoot.xz.sub(focusXZ));
-      // Smoothly collapse dropping blade tier to 0 at LOD handoff radii (21m for LOD0->1, 54m for LOD1->2)
-      const bladeFade =
-        lodIdx === 0
+    const tuftRoot = vec3(rowX.w, rowY.w, rowZ.w);
+    const focusXZ = writeVaryings ? uMotion.zw : uFocusPrev.xy;
+    const focusDist = tsl.length(tuftRoot.xz.sub(focusXZ));
+    // Smoothly collapse dropping blade tier to 0 at LOD handoff radii (21m for LOD0->1, 54m for LOD1->2)
+    const bladeFade =
+      lodIdx === 0
+        ? select(
+            tpl1.w.greaterThan(1.5),
+            float(1.0).sub(smoothstep(15.0, 21.0, focusDist)),
+            float(1.0),
+          )
+        : lodIdx === 1
           ? select(
-              tpl1.w.greaterThan(1.5),
-              float(1.0).sub(smoothstep(15.0, 21.0, focusDist)),
+              tpl1.w.greaterThan(0.5),
+              float(1.0).sub(smoothstep(43.0, 54.0, focusDist)),
               float(1.0),
             )
-          : lodIdx === 1
-            ? select(
-                tpl1.w.greaterThan(0.5),
-                float(1.0).sub(smoothstep(43.0, 54.0, focusDist)),
-                float(1.0),
-              )
-            : float(1.0);
+          : float(1.0);
 
-      const p4 = vec4(tpl0.xyz.mul(bladeFade), 1.0);
-      const restWorld = vec3(dot(rowX, p4), dot(rowY, p4), dot(rowZ, p4));
+    const p4 = vec4(tpl0.xyz.mul(bladeFade), 1.0);
+    const restWorld = vec3(dot(rowX, p4), dot(rowY, p4), dot(rowZ, p4));
 
-      const dir = uWind.xy;
-      const phase = dot(tuftRoot.xz, dir).mul(0.47).add(tpl2.w.mul(0.42));
-      const wPrimary = fastWindWave(timeNode.mul(uWind.w).add(phase));
-      const wGust = fastWindWave(timeNode.mul(uWind.w.mul(1.73)).add(phase.mul(0.61)).add(1.37));
-      const windAmp = uWind.z.mul(wPrimary).add(uParams.y.mul(wGust));
+    const dir = uWind.xy;
+    const phase = dot(tuftRoot.xz, dir).mul(0.47).add(tpl2.w.mul(0.42));
+    const wPrimary = fastWindWave(timeNode.mul(uWind.w).add(phase));
+    const wGust = fastWindWave(timeNode.mul(uWind.w.mul(1.73)).add(phase.mul(0.61)).add(1.37));
+    const windAmp = uWind.z.mul(wPrimary).add(uParams.y.mul(wGust));
 
-      const rawContact = evalContact(tuftRoot, uContact0)
-        .add(evalContact(tuftRoot, uContact1))
-        .add(evalContact(tuftRoot, uContact2))
-        .add(evalContact(tuftRoot, uContact3));
-      const cLen2 = dot(rawContact, rawContact);
-      const contactBend = select(
-        cLen2.greaterThan(0.24 * 0.24),
-        rawContact.mul(float(0.24).mul(inverseSqrt(cLen2))),
-        rawContact,
+    const rawContact = evalContact(tuftRoot, uContact0)
+      .add(evalContact(tuftRoot, uContact1))
+      .add(evalContact(tuftRoot, uContact2))
+      .add(evalContact(tuftRoot, uContact3));
+    const cLen2 = dot(rawContact, rawContact);
+    const contactBend = select(
+      cLen2.greaterThan(0.24 * 0.24),
+      rawContact.mul(float(0.24).mul(inverseSqrt(cLen2))),
+      rawContact,
+    );
+    const force = dir.mul(windAmp).add(contactBend);
+
+    const radialLocal = tpl3.xyz.mul(bladeFade);
+    const reachLocal = tpl4.xyz.mul(bladeFade);
+    const radial = vec3(
+      dot(rowX.xyz, radialLocal),
+      dot(rowY.xyz, radialLocal),
+      dot(rowZ.xyz, radialLocal),
+    );
+    const reach = vec3(
+      dot(rowX.xyz, reachLocal),
+      dot(rowY.xyz, reachLocal),
+      dot(rowZ.xyz, reachLocal),
+    );
+
+    const response = tpl3.w;
+    const r2 = dot(radial, radial);
+    const reach2 = max(dot(reach, reach).mul(0.95 * 0.95), 1e-6);
+    const invSum = float(1.0).div(reach2.add(r2));
+    const gain = response.mul(float(0.6).add(r2.mul(0.24).mul(invSum)));
+    const axis = vec3(force.y, 0.0, force.x.negate());
+    const force2 = dot(force, force);
+    const invLen = inverseSqrt(reach2.add(force2.mul(gain).mul(gain)));
+    const cosine = sqrt(reach2).mul(invLen);
+    const sineAxis = axis.mul(gain.mul(invLen));
+    const disp = rotateLeafVector(radial, sineAxis, cosine).sub(radial);
+
+    if (writeVaryings) {
+      const sn = tpl1.xyz;
+      const ny = sn.y.sub(meta.y.mul(sn.x).add(meta.z.mul(sn.z))).mul(meta.x);
+      const localN = vec3(sn.x.sub(meta.y.mul(ny)), ny, sn.z.sub(meta.z.mul(ny)));
+      const restNormal = tsl.normalize(
+        vec3(dot(rowX.xyz, localN), dot(rowY.xyz, localN), dot(rowZ.xyz, localN)),
       );
-      const force = dir.mul(windAmp).add(contactBend);
+      const gradScale = float(0.48)
+        .mul(response)
+        .mul(reach2)
+        .mul(invSum)
+        .mul(invSum)
+        .mul(cosine)
+        .mul(invLen);
+      const tangentVel = tsl.cross(axis, radial);
+      const preN = restNormal.sub(radial.mul(gradScale.mul(dot(restNormal, tangentVel))));
+      const rotN = tsl.normalize(rotateLeafVector(preN, sineAxis, cosine));
+      const tint01 = fract(meta.w);
+      const tint = mix(vec3(0.82, 0.88, 0.76), vec3(1.18, 1.12, 0.9), tint01);
 
-      const radialLocal = tpl3.xyz.mul(bladeFade);
-      const reachLocal = tpl4.xyz.mul(bladeFade);
-      const radial = vec3(
-        dot(rowX.xyz, radialLocal),
-        dot(rowY.xyz, radialLocal),
-        dot(rowZ.xyz, radialLocal),
-      );
-      const reach = vec3(
-        dot(rowX.xyz, reachLocal),
-        dot(rowY.xyz, reachLocal),
-        dot(rowZ.xyz, reachLocal),
-      );
+      vColor.assign(tpl2.rgb.mul(tint));
+      vUv.assign(vec2(tpl0.w, tpl4.w));
+      vWorldNormal.assign(rotN);
+      const camDist = tsl.length(tuftRoot.sub(tsl.cameraPosition));
+      vFarSmooth.assign(smoothstep(16.0, 66.0, camDist).mul(0.72));
+    }
 
-      const response = tpl3.w;
-      const r2 = dot(radial, radial);
-      const reach2 = max(dot(reach, reach).mul(0.95 * 0.95), 1e-6);
-      const invSum = float(1.0).div(reach2.add(r2));
-      const gain = response.mul(float(0.6).add(r2.mul(0.24).mul(invSum)));
-      const axis = vec3(force.y, 0.0, force.x.negate());
-      const force2 = dot(force, force);
-      const invLen = inverseSqrt(reach2.add(force2.mul(gain).mul(gain)));
-      const cosine = sqrt(reach2).mul(invLen);
-      const sineAxis = axis.mul(gain.mul(invLen));
-      const disp = rotateLeafVector(radial, sineAxis, cosine).sub(radial);
+    return restWorld.add(disp);
+  };
 
-      if (writeVaryings) {
-        const sn = tpl1.xyz;
-        const ny = sn.y.sub(meta.y.mul(sn.x).add(meta.z.mul(sn.z))).mul(meta.x);
-        const localN = vec3(sn.x.sub(meta.y.mul(ny)), ny, sn.z.sub(meta.z.mul(ny)));
-        const restNormal = tsl.normalize(
-          vec3(dot(rowX.xyz, localN), dot(rowY.xyz, localN), dot(rowZ.xyz, localN)),
-        );
-        const gradScale = float(0.48)
-          .mul(response)
-          .mul(reach2)
-          .mul(invSum)
-          .mul(invSum)
-          .mul(cosine)
-          .mul(invLen);
-        const tangentVel = tsl.cross(axis, radial);
-        const preN = restNormal.sub(radial.mul(gradScale.mul(dot(restNormal, tangentVel))));
-        const rotN = tsl.normalize(rotateLeafVector(preN, sineAxis, cosine));
-        const tint01 = fract(meta.w);
-        const tint = mix(vec3(0.82, 0.88, 0.76), vec3(1.18, 1.12, 0.9), tint01);
-
-        vColor.assign(tpl2.rgb.mul(tint));
-        vUv.assign(vec2(tpl0.w, tpl4.w));
-        vWorldNormal.assign(rotN);
-        const camDist = tsl.length(tuftRoot.sub(tsl.cameraPosition));
-        vFarSmooth.assign(smoothstep(16.0, 66.0, camDist).mul(0.72));
-      }
-
-      return restWorld.add(disp);
+  const evalGrassPos = (timeNode: NF, writeVaryings: boolean) =>
+    Fn((): N3 => {
+      if (!activeCountBuf) return computeGrassVertex(timeNode, writeVaryings);
+      const outPos = vec3(0.0, -10000.0, 0.0).toVar();
+      If(instanceIndex.lessThan(activeCountBuf.element(uint(activeCountIdx))), () => {
+        outPos.assign(computeGrassVertex(timeNode, writeVaryings));
+      });
+      return outPos;
     });
 
   const evalFragmentColor = Fn((): N4 => {

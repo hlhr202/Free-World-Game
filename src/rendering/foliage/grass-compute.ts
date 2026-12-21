@@ -1,8 +1,16 @@
 import * as THREE from 'three/webgpu';
 import * as tsl from 'three/tsl';
-import type { TerrainWorkerSuccess } from '../../workers/terrain.worker';
 import type { VegetationProfile } from '../../schemas/vegetation';
+import { shouldAvoidIndirectDraws } from '../gpu-diagnostics';
 import type { ResolvedQualityPolicy } from '../quality';
+import {
+  buildFoliageFieldTextures,
+  createPlaceholderFoliageTextures,
+  makeNearestTex,
+  toInstancedGeometry,
+  updateDirectRingBatches,
+  type FoliageTerrainFieldInput,
+} from './foliage-direct-instancing';
 import {
   MEADOW_VARIANT_COUNT,
   buildGrassTemplateBank,
@@ -15,6 +23,8 @@ import {
   type CloudShadowNodeInput,
   type GrassMaterialHandle,
 } from './grass-material';
+
+export { makeNearestTex };
 
 export const GRASS_WORKGROUP_SIZE = 64;
 export const GRASS_INSTANCE_STRIDE_FLOATS = 16;
@@ -38,18 +48,9 @@ export interface GrassSystemDiagnostics {
   farCapacity: number;
   densityScale: number;
   cullDistanceM: number;
+  directInstancing?: boolean;
 }
-export type GrassTerrainInput = Pick<
-  TerrainWorkerSuccess,
-  | 'domain'
-  | 'heights513'
-  | 'normals513'
-  | 'semantic513'
-  | 'vegMacro513'
-  | 'moisture513'
-  | 'exposure513'
-  | 'gameplayMask513'
->;
+export type GrassTerrainInput = FoliageTerrainFieldInput;
 
 type N2 = THREE.Node<'vec2'>;
 type N4 = THREE.Node<'vec4'>;
@@ -59,24 +60,6 @@ type TexVec4 = ReturnType<typeof tsl.texture<'vec4'>>;
 type StorageU32 = ReturnType<typeof tsl.storage<'uint'>>;
 type StorageV4 = ReturnType<typeof tsl.storage<'vec4'>>;
 type UniformV4 = THREE.UniformNode<'vec4', THREE.Vector4>;
-
-export function makeNearestTex(
-  data: Float32Array | Uint8Array,
-  w: number,
-  h: number,
-  format: typeof THREE.RedFormat | typeof THREE.RGBAFormat,
-  type: typeof THREE.FloatType | typeof THREE.UnsignedByteType,
-): THREE.DataTexture {
-  const t = new THREE.DataTexture(data, w, h, format, type);
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-  t.minFilter = t.magFilter = THREE.NearestFilter;
-  t.colorSpace = THREE.NoColorSpace;
-  t.generateMipmaps = false;
-  t.flipY = false;
-  if (type === THREE.UnsignedByteType) t.unpackAlignment = 1;
-  t.needsUpdate = true;
-  return t;
-}
 
 function buildScatterCompute(
   texNodes: readonly TexVec4[],
@@ -282,9 +265,11 @@ function buildScatterCompute(
 
 export class GrassSystem {
   readonly group = new THREE.Group();
+  readonly avoidIndirect: boolean;
   private readonly templateBanks: [GrassTemplateBank, GrassTemplateBank, GrassTemplateBank];
   private readonly instanceBuffers: THREE.StorageBufferAttribute[];
-  private readonly indirectAttr: THREE.IndirectStorageBufferAttribute;
+  private readonly countStorage: THREE.StorageBufferAttribute;
+  private readonly instancedGeos: THREE.InstancedBufferGeometry[] = [];
   private readonly materials: GrassMaterialHandle[];
   private readonly meshes: THREE.Mesh[] = [];
   private readonly textures: THREE.DataTexture[];
@@ -301,13 +286,16 @@ export class GrassSystem {
   private readonly scatterCompute: THREE.ComputeNode;
   private readonly frustum = new THREE.Frustum();
   private readonly projScreenMatrix = new THREE.Matrix4();
+  private terrainMinY = -50;
+  private terrainMaxY = 250;
   private terrainReady = false;
   private lastDensityScale = 1.0;
   private lastCullDist = GRASS_MAX_CULL_DISTANCE_M;
   private disposed = false;
 
-  constructor() {
+  constructor(options?: { avoidIndirect?: boolean }) {
     this.group.name = 'DenseGrassSystem';
+    this.avoidIndirect = options?.avoidIndirect ?? shouldAvoidIndirectDraws();
     this.templateBanks = [
       buildGrassTemplateBank(0),
       buildGrassTemplateBank(1),
@@ -316,22 +304,34 @@ export class GrassSystem {
     this.instanceBuffers = BUCKET_CAPS.map(
       (cap) => new THREE.StorageBufferAttribute(new Float32Array(cap * 16), 4),
     );
-    this.indirectAttr = new THREE.IndirectStorageBufferAttribute(
-      new Uint32Array(this.templateBanks.flatMap((b) => [b.indexCount, 0, 0, 0, 0])),
-      1,
+    const initialCounts = new Uint32Array(
+      this.templateBanks.flatMap((b) => [b.indexCount, 0, 0, 0, 0]),
     );
+    this.countStorage = this.avoidIndirect
+      ? new THREE.StorageBufferAttribute(initialCounts, 1)
+      : new THREE.IndirectStorageBufferAttribute(initialCounts, 1);
     const sharedState = createGrassSharedUniformState();
     this.materials = [0, 1, 2].map((i) =>
       createGrassMaterial({
         templateBank: this.templateBanks[i]!,
         instanceStorage: this.instanceBuffers[i]!,
         sharedState,
+        activeCountStorage: this.avoidIndirect ? this.countStorage : undefined,
+        activeCountIndex: this.avoidIndirect ? i * 5 + 1 : undefined,
       }),
     );
     for (let i = 0; i < 3; i++) {
-      const geo = this.templateBanks[i]!.geometry;
-      geo.setIndirect(this.indirectAttr, i * 20);
-      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000);
+      const baseGeo = this.templateBanks[i]!.geometry;
+      baseGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2000);
+      let geo: THREE.BufferGeometry;
+      if (this.avoidIndirect) {
+        const instGeo = toInstancedGeometry(baseGeo);
+        this.instancedGeos.push(instGeo);
+        geo = instGeo;
+      } else {
+        baseGeo.setIndirect(this.countStorage as THREE.IndirectStorageBufferAttribute, i * 20);
+        geo = baseGeo;
+      }
       const mesh = new THREE.Mesh(geo, this.materials[i]!.material);
       mesh.name = `grass_lod_${i}`;
       mesh.frustumCulled = false;
@@ -339,17 +339,9 @@ export class GrassSystem {
       this.group.add(mesh);
       this.meshes.push(mesh);
     }
-    const u8Fmt = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
-    const f32Type = THREE.FloatType;
-    this.textures = [
-      makeNearestTex(new Float32Array([0]), 1, 1, THREE.RedFormat, f32Type),
-      makeNearestTex(new Float32Array([0, 1, 0, 1]), 1, 1, THREE.RGBAFormat, f32Type),
-      makeNearestTex(new Uint8Array([255, 0, 0, 0]), 1, 1, ...u8Fmt),
-      makeNearestTex(new Uint8Array([0, 0, 0, 0]), 1, 1, ...u8Fmt),
-      makeNearestTex(new Uint8Array([128, 128, 0, 255]), 1, 1, ...u8Fmt),
-    ];
+    this.textures = createPlaceholderFoliageTextures(0);
     this.texNodes = this.textures.map((t) => tsl.texture<'vec4'>(t));
-    const indAtom = tsl.storage<'uint'>(this.indirectAttr, 'uint', 15).toAtomic();
+    const indAtom = tsl.storage<'uint'>(this.countStorage, 'uint', 15).toAtomic();
     const instBufs = this.instanceBuffers.map((b) => tsl.storage<'vec4'>(b, 'vec4', b.count));
     this.resetCompute = tsl
       .Fn(() => {
@@ -379,27 +371,9 @@ export class GrassSystem {
     } = data.domain;
     this.uDomain.value.set(ox, oz, ex, ez);
     this.uGridMeta.value.set(sx, sz, sx - 1, 0);
-    const n = sx * sz;
-    const [norm4, eco4] = [new Float32Array(n * 4), new Uint8Array(n * 4)];
-    for (let i = 0; i < n; i++) {
-      const k = i * 3;
-      norm4.set(
-        [data.normals513[k] ?? 0, data.normals513[k + 1] ?? 1, data.normals513[k + 2] ?? 0, 1],
-        i * 4,
-      );
-      eco4.set(
-        [data.moisture513[i] ?? 128, data.exposure513[i] ?? 128, data.gameplayMask513[i] ?? 0, 255],
-        i * 4,
-      );
-    }
-    const u8 = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
-    const next = [
-      makeNearestTex(new Float32Array(data.heights513), sx, sz, THREE.RedFormat, THREE.FloatType),
-      makeNearestTex(norm4, sx, sz, THREE.RGBAFormat, THREE.FloatType),
-      makeNearestTex(new Uint8Array(data.semantic513), sx, sz, ...u8),
-      makeNearestTex(new Uint8Array(data.vegMacro513), sx, sz, ...u8),
-      makeNearestTex(eco4, sx, sz, ...u8),
-    ];
+    const { textures: next, minY, maxY } = buildFoliageFieldTextures(data);
+    this.terrainMinY = minY;
+    this.terrainMaxY = maxY;
     for (let i = 0; i < this.textures.length; i++) {
       this.textures[i]!.dispose();
       this.textures[i] = next[i]!;
@@ -460,6 +434,25 @@ export class GrassSystem {
       const pl = this.frustum.planes[i]!;
       this.uPlanes[i]!.value.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
     }
+    if (this.avoidIndirect) {
+      const maxD = Math.min(this.lastCullDist, 134.0);
+      updateDirectRingBatches({
+        instancedGeos: this.instancedGeos,
+        meshes: this.meshes,
+        rings: [
+          [0, Math.min(21.0, maxD), BASE_SPACING_M, 1.1, BUCKET_CAPS[0]],
+          [21.0, Math.min(54.0, maxD), BASE_SPACING_M * 2, 1.8, BUCKET_CAPS[1]],
+          [54.0, maxD, BASE_SPACING_M * 4, 2.5, BUCKET_CAPS[2]],
+        ],
+        focusX: fx,
+        focusZ: fz,
+        yMin: this.terrainMinY + 0.45,
+        yMax: this.terrainMaxY + 0.45,
+        domain: this.uDomain.value,
+        domainPad: 4.0,
+        planes: this.frustum.planes,
+      });
+    }
     this.materials[0]!.update(elapsedSec, fx, fz);
     renderer.compute(this.resetCompute);
     renderer.compute(this.scatterCompute);
@@ -475,12 +468,16 @@ export class GrassSystem {
       farCapacity: BUCKET_CAPS[2],
       densityScale: this.lastDensityScale,
       cullDistanceM: this.lastCullDist,
+      directInstancing: this.avoidIndirect,
     };
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.resetCompute.dispose();
+    this.scatterCompute.dispose();
+    for (const g of this.instancedGeos) g.dispose();
     for (const b of this.templateBanks) b.geometry.dispose();
     for (const m of this.materials) m.dispose();
     for (const t of this.textures) t.dispose();

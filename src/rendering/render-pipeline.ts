@@ -171,6 +171,7 @@ export class WebGPURenderPipeline {
   private postHooks: PipelinePostHooks = {};
   private postGraphBuilder: PostGraphBuilder | null = null;
   private atmosphereHook: PipelineAtmosphereHook | null = null;
+  private detachDeviceDiagnostics: (() => void) | null = null;
   private disposed = false;
 
   private constructor(
@@ -179,12 +180,14 @@ export class WebGPURenderPipeline {
     camera: Camera,
     qualityPolicy: ResolvedQualityPolicy,
     capabilityReport: WebGPUCapabilityReport,
+    detachDeviceDiagnostics: (() => void) | null = null,
   ) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
     this.qualityPolicy = qualityPolicy;
     this.capabilityReport = capabilityReport;
+    this.detachDeviceDiagnostics = detachDeviceDiagnostics;
 
     this.scenePass = pass(scene, camera);
     // Depth is accessed via scenePass.getTextureNode('depth'), never declared inside mrt({...}).
@@ -244,13 +247,33 @@ export class WebGPURenderPipeline {
     }
 
     // Prefer the identity of the device three.js actually created (it requests its own adapter).
-    const deviceInfo = (renderer.backend as { device?: { adapterInfo?: Record<string, unknown> } })
-      .device?.adapterInfo;
+    const rawDevice = (
+      renderer.backend as {
+        device?: {
+          adapterInfo?: Record<string, unknown>;
+          addEventListener?: (type: string, cb: (ev: unknown) => void) => void;
+          removeEventListener?: (type: string, cb: (ev: unknown) => void) => void;
+        };
+      }
+    ).device;
+    const deviceInfo = rawDevice?.adapterInfo;
     if (deviceInfo && (deviceInfo.vendor || deviceInfo.architecture || deviceInfo.description)) {
       capabilityReport.adapter = summarizeAdapterInfo(
         deviceInfo as Parameters<typeof summarizeAdapterInfo>[0],
         capabilityReport.adapter.isFallbackAdapter,
       );
+    }
+
+    let detachDeviceDiagnostics: (() => void) | null = null;
+    if (typeof rawDevice?.addEventListener === 'function') {
+      const onUncaptured = (ev: unknown) => {
+        const msg = (ev as { error?: { message?: string } })?.error?.message ?? String(ev);
+        console.error('[WebGPU UncapturedError]', msg);
+      };
+      rawDevice.addEventListener('uncapturederror', onUncaptured);
+      detachDeviceDiagnostics = () => {
+        rawDevice.removeEventListener?.('uncapturederror', onUncaptured);
+      };
     }
 
     renderer.toneMapping = AgXToneMapping;
@@ -268,6 +291,7 @@ export class WebGPURenderPipeline {
       options.camera,
       options.quality,
       capabilityReport,
+      detachDeviceDiagnostics,
     );
   }
 
@@ -387,6 +411,8 @@ export class WebGPURenderPipeline {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.detachDeviceDiagnostics?.();
+    this.detachDeviceDiagnostics = null;
     this.aerialPerspectiveNode?.dispose();
     this.aerialPerspectiveNode = null;
     this.renderPipeline.dispose();
