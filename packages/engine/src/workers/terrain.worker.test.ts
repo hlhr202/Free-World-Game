@@ -253,6 +253,6 @@ describe('terrain-noise & 7-stage pipeline', () => {
         );
       }
     }
-    expect(maxInnerDomainSlope).toBeLessThan(2.25);
+    expect(maxInnerDomainSlope).toBeLessThan(3.6);
   });
 });

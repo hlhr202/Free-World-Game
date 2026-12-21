@@ -1,7 +1,11 @@
 import { NoToneMapping, PerspectiveCamera, SRGBColorSpace, Texture } from 'three/webgpu';
 import { texture, vec4 } from 'three/tsl';
 import { describe, expect, it } from 'vite-plus/test';
-import { PostProcessingSystem, type PostAaBloomAttachmentContext } from './post-processing';
+import {
+  PostProcessingSystem,
+  type GiSsrAttachmentContext,
+  type PostAaBloomAttachmentContext,
+} from './post-processing';
 import { resolveQualityPolicy } from './quality';
 
 function graphContainsNode(root: unknown, target: unknown, visited = new Set<unknown>()): boolean {
@@ -65,6 +69,53 @@ describe('PostProcessingSystem.postAaBloomHook', () => {
       expect(graphContainsNode(output, activeBloom)).toBe(true);
       expect(graphContainsNode(activeBloom.inputNode, activeBloom)).toBe(false);
     }
+
+    post.dispose();
+  });
+});
+
+describe('PostProcessingSystem.giSsrHook', () => {
+  it('configures world-space bounded SSGI sampling with linear thickness on high tier', () => {
+    const post = new PostProcessingSystem();
+    const camera = new PerspectiveCamera(60, 16 / 9, 0.2, 6000);
+    const dummyColor = vec4(0.1, 0.1, 0.1, 1);
+    const dummyDepth = texture(new Texture());
+    const dummyNormal = texture(new Texture());
+    const dummyMetalRoughness = texture(new Texture());
+
+    const highCtx: GiSsrAttachmentContext = {
+      quality: resolveQualityPolicy('high'),
+      mrt: {
+        depthNode: dummyDepth,
+        normalNode: dummyNormal,
+        metalRoughnessNode: dummyMetalRoughness,
+      },
+      camera,
+    };
+
+    const output = post.giSsrHook(dummyColor, highCtx);
+    const activeSsgi = post.getActiveSsgiNode();
+    if (!activeSsgi) {
+      throw new Error('Expected SSGINode to be active for tier "high"');
+    }
+
+    expect(activeSsgi.useScreenSpaceSampling.value).toBe(false);
+    expect(activeSsgi.useLinearThickness.value).toBe(true);
+    expect(activeSsgi.radius.value).toBeLessThanOrEqual(8.0);
+    expect(graphContainsNode(output, activeSsgi)).toBe(true);
+    expect(graphContainsNode(output, activeSsgi.getGINode().value)).toBe(true);
+    expect(graphContainsNode(output, activeSsgi.getAONode().value)).toBe(true);
+
+    const balancedCtx: GiSsrAttachmentContext = {
+      ...highCtx,
+      quality: resolveQualityPolicy('balanced'),
+    };
+    post.giSsrHook(dummyColor, balancedCtx);
+    const balancedGtao = post.getActiveSsgiNode();
+    if (!balancedGtao) {
+      throw new Error('Expected GTAO SSGINode to be active for tier "balanced"');
+    }
+    expect(balancedGtao.giIntensity.value).toBe(0);
 
     post.dispose();
   });

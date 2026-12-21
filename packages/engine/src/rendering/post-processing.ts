@@ -42,20 +42,44 @@ import {
 } from 'three/webgpu';
 import type { CelestialLightingState } from './atmosphere/time-of-day';
 import type { ResolvedQualityPolicy } from './quality';
-import {
-  computeExposureFromEv100,
-  type PipelineAttachmentContext,
-  type PipelineMrtNodes,
-} from './render-pipeline';
+import { computeExposureFromEv100, type PipelineMrtNodes } from './render-pipeline';
 
 const REC709_LUMA_R = 0.2126;
 const REC709_LUMA_G = 0.7152;
 const REC709_LUMA_B = 0.0722;
 const KARIS_GI_LUMA_DAMPING = 0.85;
 const KARIS_SSR_LUMA_DAMPING = 0.45;
+const MAX_VALID_SSGI_RADIANCE = 16.0;
+const MAX_VALID_SSR_RADIANCE = 32.0;
+const SSGI_HALF_RES_DIAGONAL_STEP_PX = 2.0;
+const SSGI_WORLD_RADIUS_METERS = 6.0;
+const SSGI_CENTER_OUTLIER_GAIN = 1.25;
+const SSGI_CENTER_OUTLIER_BIAS = 0.004;
+const SSGI_MAX_ADDITIVE_EXPOSED_FLOOR = 0.025;
+const SSGI_FLOOR_EXPOSURE_DENOM_MIN = 0.5;
 const MIDDLE_GRAY_EXPOSURE_LUMA = 0.18;
 const FILMIC_SHADOW_CONTRAST_FLOOR = 0.68;
 const FILMIC_HIGHLIGHT_CONTRAST_CEIL = 1.48;
+
+function isFiniteNonNegativeRgb(rgbSample: Node<'vec3'>, maxChannelRadiance: number): Node<'bool'> {
+  return rgbSample
+    .greaterThanEqual(vec3(0.0))
+    .all()
+    .and(rgbSample.lessThanEqual(vec3(maxChannelRadiance)).all());
+}
+
+function sanitizeFiniteNonNegativeRgb(
+  rgbSample: Node<'vec3'>,
+  maxChannelRadiance: number,
+): Node<'vec3'> {
+  return select(isFiniteNonNegativeRgb(rgbSample, maxChannelRadiance), rgbSample, vec3(0.0));
+}
+
+export interface GiSsrAttachmentContext {
+  readonly quality: ResolvedQualityPolicy;
+  readonly mrt: Pick<PipelineMrtNodes, 'depthNode' | 'normalNode' | 'metalRoughnessNode'>;
+  readonly camera: Camera;
+}
 
 export interface PostAaBloomAttachmentContext {
   readonly quality: ResolvedQualityPolicy;
@@ -69,6 +93,7 @@ function denoiseHalfResSsgi(
   rawGiTexture: TextureNode<'vec3'>,
   rawAoTexture: TextureNode<'float'>,
   normalTexture: TextureNode,
+  depthTexture: TextureNode,
 ): Node<'vec4'> {
   const lumaWeights = vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B);
   const karisClampGi = (giSample: Node<'vec3'>): Node<'vec3'> =>
@@ -76,28 +101,95 @@ function denoiseHalfResSsgi(
 
   return Fn(() => {
     const centerUv = screenUV;
-    const diagonalTexelStep = vec2(1.5).div(screenSize);
+    const stepUv = vec2(SSGI_HALF_RES_DIAGONAL_STEP_PX).div(screenSize);
     const centerNormal = normalTexture.sample(centerUv).xyz;
-    const diagonalOffsets = [diagonalTexelStep, diagonalTexelStep.negate()] as const;
-    const neighborGiSum = vec3(0.0).toVar();
-    const neighborAoSum = float(0.0).toVar();
-    const weightSum = float(0.0001).toVar();
-    for (const offset of diagonalOffsets) {
+    const symmetricDiagonalOffsets = [
+      stepUv,
+      vec2(stepUv.x.negate(), stepUv.y),
+      vec2(stepUv.x, stepUv.y.negate()),
+      stepUv.negate(),
+    ] as const;
+
+    let neighborGiSum: Node<'vec3'> = vec3(0.0);
+    let neighborGiWeightSum: Node<'float'> = float(0.0);
+    let validGiNeighborCount: Node<'float'> = float(0.0);
+    let peakNeighborGi: Node<'vec3'> = vec3(0.0);
+    let peakNeighborWeight: Node<'float'> = float(0.0);
+    let peakNeighborLuma: Node<'float'> = float(-1.0);
+
+    let neighborAoSum: Node<'float'> = float(0.0);
+    let neighborAoWeightSum: Node<'float'> = float(0.0);
+
+    for (const offset of symmetricDiagonalOffsets) {
       const neighborUv = clamp(centerUv.add(offset), vec2(0.001), vec2(0.999));
+      const neighborIsForeground = isBackgroundDepth(depthTexture.sample(neighborUv).r).not();
       const neighborNormal = normalTexture.sample(neighborUv).xyz;
-      const normalWeight = pow(max(float(0.0), dot(centerNormal, neighborNormal)), 4.0).add(0.05);
-      neighborGiSum.addAssign(karisClampGi(rawGiTexture.sample(neighborUv).rgb).mul(normalWeight));
-      neighborAoSum.addAssign(rawAoTexture.sample(neighborUv).r.mul(normalWeight));
-      weightSum.addAssign(normalWeight);
+      const normalAlignment = dot(centerNormal, neighborNormal);
+      const safeNormalAlignment = select(
+        normalAlignment.greaterThanEqual(0.0).and(normalAlignment.lessThanEqual(1.0)),
+        normalAlignment,
+        float(0.0),
+      );
+      const bilateralWeight = pow(safeNormalAlignment, 4.0).add(0.05);
+
+      const rawNeighborGi = rawGiTexture.sample(neighborUv).rgb;
+      const neighborGiValid = neighborIsForeground.and(
+        isFiniteNonNegativeRgb(rawNeighborGi, MAX_VALID_SSGI_RADIANCE),
+      );
+      const safeNeighborGi = select(neighborGiValid, karisClampGi(rawNeighborGi), vec3(0.0));
+      const giWeight = select(neighborGiValid, bilateralWeight, float(0.0));
+      const neighborGiLuma = dot(safeNeighborGi, lumaWeights);
+
+      neighborGiSum = neighborGiSum.add(safeNeighborGi.mul(giWeight));
+      neighborGiWeightSum = neighborGiWeightSum.add(giWeight);
+      validGiNeighborCount = validGiNeighborCount.add(
+        select(neighborGiValid, float(1.0), float(0.0)),
+      );
+
+      const isNewPeak = neighborGiValid.and(neighborGiLuma.greaterThan(peakNeighborLuma));
+      peakNeighborLuma = select(isNewPeak, neighborGiLuma, peakNeighborLuma);
+      peakNeighborGi = select(isNewPeak, safeNeighborGi, peakNeighborGi);
+      peakNeighborWeight = select(isNewPeak, giWeight, peakNeighborWeight);
+
+      const rawNeighborAo = clamp(rawAoTexture.sample(neighborUv).r, 0.0, 1.0);
+      const aoWeight = select(neighborIsForeground, bilateralWeight, float(0.0));
+      neighborAoSum = neighborAoSum.add(rawNeighborAo.mul(aoWeight));
+      neighborAoWeightSum = neighborAoWeightSum.add(aoWeight);
     }
-    const neighborGi = neighborGiSum.div(weightSum);
-    const centerGi = karisClampGi(rawGiTexture.sample(centerUv).rgb);
-    const outlierClampedCenterGi = min(centerGi, neighborGi.mul(1.25).add(vec3(0.025)));
-    const denoisedGi = outlierClampedCenterGi.mul(0.42).add(neighborGi.mul(0.58));
-    const denoisedAo = rawAoTexture
-      .sample(centerUv)
-      .r.mul(0.44)
-      .add(neighborAoSum.div(weightSum).mul(0.56));
+
+    const canTrimPeakOutlier = validGiNeighborCount.greaterThan(1.5);
+    const effectiveGiSum = select(
+      canTrimPeakOutlier,
+      max(vec3(0.0), neighborGiSum.sub(peakNeighborGi.mul(peakNeighborWeight))),
+      neighborGiSum,
+    );
+    const effectiveGiWeightSum = select(
+      canTrimPeakOutlier,
+      max(float(0.0), neighborGiWeightSum.sub(peakNeighborWeight)),
+      neighborGiWeightSum,
+    );
+    const trimmedNeighborGi = select(
+      effectiveGiWeightSum.greaterThan(0.0001),
+      effectiveGiSum.div(effectiveGiWeightSum),
+      vec3(0.0),
+    );
+
+    const rawCenterGi = rawGiTexture.sample(centerUv).rgb;
+    const centerGiValid = isFiniteNonNegativeRgb(rawCenterGi, MAX_VALID_SSGI_RADIANCE);
+    const centerGi = select(centerGiValid, karisClampGi(rawCenterGi), trimmedNeighborGi);
+    const outlierClampedCenterGi = min(
+      centerGi,
+      trimmedNeighborGi.mul(SSGI_CENTER_OUTLIER_GAIN).add(vec3(SSGI_CENTER_OUTLIER_BIAS)),
+    );
+    const denoisedGi = outlierClampedCenterGi.mul(0.42).add(trimmedNeighborGi.mul(0.58));
+
+    const centerAo = clamp(rawAoTexture.sample(centerUv).r, 0.0, 1.0);
+    const neighborAo = select(
+      neighborAoWeightSum.greaterThan(0.0001),
+      neighborAoSum.div(neighborAoWeightSum),
+      centerAo,
+    );
+    const denoisedAo = clamp(centerAo.mul(0.44).add(neighborAo.mul(0.56)), 0.0, 1.0);
     return vec4(denoisedGi, denoisedAo);
   })();
 }
@@ -119,7 +211,11 @@ export class PostProcessingSystem {
     return this.activeBloomNode;
   }
 
-  readonly giSsrHook = (colorNode: Node<'vec4'>, ctx: PipelineAttachmentContext): Node<'vec4'> => {
+  getActiveSsgiNode(): SSGINode | null {
+    return this.activeSsgiNode;
+  }
+
+  readonly giSsrHook = (colorNode: Node<'vec4'>, ctx: GiSsrAttachmentContext): Node<'vec4'> => {
     this.disposeGiSsrNodes();
     if (this.disposed) return colorNode;
 
@@ -138,6 +234,9 @@ export class PostProcessingSystem {
       ssgiPass.stepCount.value = quality.gi.stepCount;
       ssgiPass.resolutionScale = quality.gi.resolutionScale;
       ssgiPass.useTemporalFiltering = quality.post.antiAliasing === 'traa';
+      ssgiPass.useScreenSpaceSampling.value = false;
+      ssgiPass.radius.value = SSGI_WORLD_RADIUS_METERS;
+      ssgiPass.useLinearThickness.value = true;
       ssgiPass.aoIntensity.value = 1.0;
       ssgiPass.giIntensity.value = 2.0;
       this.activeSsgiNode = ssgiPass;
@@ -146,6 +245,7 @@ export class PostProcessingSystem {
         ssgiPass.getGINode(),
         ssgiPass.getAONode(),
         mrt.normalNode,
+        mrt.depthNode,
       );
       aoNode = filteredGiAo.w;
       giNode = filteredGiAo.xyz;
@@ -205,13 +305,16 @@ export class PostProcessingSystem {
 
     return Fn(() => {
       const isBg = isBackgroundDepth(mrt.depthNode.r);
-      const lit = colorNode.rgb.toVar();
+      let lit: Node<'vec3'> = colorNode.rgb;
 
       if (aoNode && giNode) {
-        const safeGi = min(giNode, lit.mul(0.85).add(vec3(0.12)));
-        lit.assign(lit.mul(aoNode).add(safeGi));
+        const exposureNormalizedGiFloor = float(SSGI_MAX_ADDITIVE_EXPOSED_FLOOR).div(
+          max(this.uExposure, float(SSGI_FLOOR_EXPOSURE_DENOM_MIN)),
+        );
+        const safeGi = min(giNode, lit.mul(0.85).add(vec3(exposureNormalizedGiFloor)));
+        lit = lit.mul(aoNode).add(safeGi);
       } else if (aoNode) {
-        lit.assign(lit.mul(aoNode));
+        lit = lit.mul(aoNode);
       }
 
       if (ssrNode) {
@@ -222,9 +325,12 @@ export class PostProcessingSystem {
             mrt.metalRoughnessNode.g,
           ),
         );
-        const ssrLum = dot(ssrNode.rgb, vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B));
-        const karisClampedSsr = ssrNode.rgb.div(float(1.0).add(ssrLum.mul(KARIS_SSR_LUMA_DAMPING)));
-        lit.addAssign(karisClampedSsr.mul(roughFade));
+        const finiteSsrRgb = sanitizeFiniteNonNegativeRgb(ssrNode.rgb, MAX_VALID_SSR_RADIANCE);
+        const ssrLum = dot(finiteSsrRgb, vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B));
+        const karisClampedSsr = finiteSsrRgb.div(
+          float(1.0).add(ssrLum.mul(KARIS_SSR_LUMA_DAMPING)),
+        );
+        lit = lit.add(karisClampedSsr.mul(roughFade));
       }
 
       return vec4(select(isBg, colorNode.rgb, lit), colorNode.a);

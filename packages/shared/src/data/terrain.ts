@@ -21,7 +21,7 @@ export const DEFAULT_TERRAIN_RECIPE_CATALOG: TerrainRecipeCatalog = {
     'showcase/cdlod': {
       schemaMajor: 1,
       generatorContract: 1,
-      rootSeed: 3237998146,
+      rootSeed: 778402156,
       domain: {
         originXzM: [-800.0, -800.0],
         extentM: [1600.0, 1600.0],
@@ -47,7 +47,7 @@ export const DEFAULT_TERRAIN_RECIPE_CATALOG: TerrainRecipeCatalog = {
           algorithmVersion: 1,
           config: {
             baseHeightM: 0.0,
-            amplitudeM: 42.0,
+            amplitudeM: 68.0,
             octaves: [
               { wavelengthM: 1000.0, amplitude: 1.0 },
               { wavelengthM: 420.0, amplitude: 0.48 },
@@ -68,7 +68,7 @@ export const DEFAULT_TERRAIN_RECIPE_CATALOG: TerrainRecipeCatalog = {
           algorithmVersion: 1,
           config: {
             wavelengthM: 640.0,
-            amplitudeM: 72.0,
+            amplitudeM: 154.0,
           },
         },
         {
@@ -150,7 +150,7 @@ export const DEFAULT_TERRAIN_RECIPE_CATALOG: TerrainRecipeCatalog = {
           config: {
             amplitudeM: 212.0,
             bands: [
-              { purpose: 'Massif', wavelengthM: 640.0, amplitudeWeight: 1.0, sharpness: 1.55 },
+              { purpose: 'Massif', wavelengthM: 640.0, amplitudeWeight: 1.0, sharpness: 3.0 },
               { purpose: 'Secondary', wavelengthM: 290.0, amplitudeWeight: 0.56, sharpness: 1.75 },
               { purpose: 'Crag', wavelengthM: 132.0, amplitudeWeight: 0.24, sharpness: 1.9 },
             ],
