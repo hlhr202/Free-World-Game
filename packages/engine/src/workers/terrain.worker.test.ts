@@ -182,11 +182,79 @@ describe('terrain-noise & 7-stage pipeline', () => {
 
     expect(ecoA.sparseCount).toBeGreaterThan(50);
     expect(ecoA.sparseFoliage.length).toBe(ecoA.sparseCount * SPARSE_STRIDE);
+    expect(hashFloat32ArrayFnv1a(ecoA.sparseFoliage)).toBe(
+      hashFloat32ArrayFnv1a(ecoB.sparseFoliage),
+    );
+    const habitats = { fern: { count: 0, shade: 0 }, grass: { count: 0, shade: 0 } };
+    const anchorCells = new Map<string, [number, number, number][]>();
+    const anchorCellM = 8;
+    const addAnchor = (x: number, z: number, radius: number) => {
+      const key = `${Math.floor(x / anchorCellM)},${Math.floor(z / anchorCellM)}`;
+      const anchors = anchorCells.get(key) ?? [];
+      anchors.push([x, z, radius]);
+      anchorCells.set(key, anchors);
+    };
+    for (let i = 0; i < ecoA.trees.length; i += TREE_STRIDE)
+      addAnchor(ecoA.trees[i] ?? 0, ecoA.trees[i + 2] ?? 0, 0.55);
+    for (let i = 0; i < ecoA.sparseFoliage.length; i += SPARSE_STRIDE) {
+      if (ecoA.sparseFoliage[i + 6] === 4)
+        addAnchor(
+          ecoA.sparseFoliage[i] ?? 0,
+          ecoA.sparseFoliage[i + 2] ?? 0,
+          2 * (ecoA.sparseFoliage[i + 4] ?? 0),
+        );
+    }
+    const nearRootOrRock = (x: number, z: number) => {
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++) {
+          const anchors = anchorCells.get(
+            `${Math.floor(x / anchorCellM) + dx},${Math.floor(z / anchorCellM) + dz}`,
+          );
+          if (anchors?.some(([ax, az, radius]) => Math.hypot(ax - x, az - z) <= radius + 1.3))
+            return true;
+        }
+      return false;
+    };
+    const plotWidthM = 4;
+    const plots = new Map<string, { young: boolean; mature: boolean; count: number }>();
+    let plantCount = 0;
+    let herbCount = 0;
     for (let i = 0; i < ecoA.sparseCount; i++) {
-      const sp = ecoA.sparseFoliage[i * SPARSE_STRIDE + 6] ?? -1;
+      const offset = i * SPARSE_STRIDE;
+      const sp = ecoA.sparseFoliage[offset + 6] ?? -1;
       expect(sp).toBeGreaterThanOrEqual(0);
       expect(sp).toBeLessThan(SPARSE_SPECIES_IDS.length);
+      if (sp === 4) continue;
+      const x = ecoA.sparseFoliage[offset] ?? Number.NaN;
+      const z = ecoA.sparseFoliage[offset + 2] ?? Number.NaN;
+      if (Math.hypot(x, z) < 13 || Math.hypot(x, z + 14) < 7) throw new Error('植株进入战斗净空区');
+      const key = `${Math.floor(x / plotWidthM)},${Math.floor(z / plotWidthM)}`;
+      const plot = plots.get(key) ?? { young: false, mature: false, count: 0 };
+      const heightScale = ecoA.sparseFoliage[offset + 5] ?? Number.NaN;
+      plot.young ||= heightScale < 0.65;
+      plot.mature ||= heightScale > 0.9;
+      plot.count++;
+      plots.set(key, plot);
+      plantCount++;
+      if (sp === 5) herbCount++;
+      if (sp === 1 && !nearRootOrRock(x, z)) throw new Error(`蕨类远离树根与石脚：${x}, ${z}`);
+      if (sp !== 1 && sp !== 2) continue;
+      const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = snap.domain;
+      const col = Math.round(((x - originX) * (samplesX - 1)) / extentX);
+      const row = Math.round(((z - originZ) * (samplesZ - 1)) / extentZ);
+      const habitat = sp === 1 ? habitats.fern : habitats.grass;
+      habitat.shade += ecoA.vegMacro513[(row * samplesX + col) * 4 + 2] ?? 0;
+      habitat.count++;
     }
+    expect(herbCount).toBeGreaterThan(0);
+    let mixedHeightCount = 0;
+    for (const plot of plots.values()) {
+      if (plot.young && plot.mature) mixedHeightCount += plot.count;
+    }
+    expect(mixedHeightCount).toBeGreaterThan(plantCount / 2);
+    expect(habitats.fern.shade / habitats.fern.count).toBeGreaterThan(
+      habitats.grass.shade / habitats.grass.count,
+    );
     expect(ecoA.vegMacro513.length).toBe(769 * 769 * 4);
   });
 

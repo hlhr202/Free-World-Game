@@ -631,7 +631,7 @@ export class RenderStageProfiler extends InspectorBase {
       if (!source) return;
       for (const [uid, rawDurationMs] of source.entries()) {
         const record = this.uidRecords.get(uid);
-        if (!record || record.engineFrame >= this.engineFrameIndex) continue;
+        if (!record) continue;
         this.uidRecords.delete(uid);
         const safeDurationMs =
           Number.isFinite(rawDurationMs) &&

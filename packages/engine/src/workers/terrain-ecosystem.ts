@@ -8,18 +8,37 @@ import {
 import {
   bilinearSampleField,
   CanonicalEncoder,
+  OpenSimplex2,
   clamp01,
   smoothstep,
   stableHashBytes,
   type TerrainSnapshotResult,
 } from './terrain-noise';
+import { INLAND_ROCK_SHAPES, SHORE_ROCK_SHAPES, rockShape } from './rock-shapes';
 
 type EcologyFilter = VegetationProfile['tree']['layers'][number]['intent']['ecology'];
 
 export const TREE_STRIDE = 8;
 export const TREE_RESIDENT_CAP = 6144;
 export const SPARSE_STRIDE = 8;
-export const SPARSE_FOLIAGE_CAP = 8192;
+const COLONY_CENTER_CAP = 3400;
+const FERN_SHORE_CLEARANCE_M = 5;
+const SHRUB_SHORE_CLEARANCE_M = 3.5;
+const ROCK_GRID_M = 10;
+const WATER_ROCK_BUDGET = 128;
+const SHORE_ROCK_BAND_M = 3.2;
+const MIN_EXPOSED_ROCK_M = 0.18;
+const HILLSIDE_ROCK_BUDGET = 560;
+const ROOT_ROCK_BUDGET = 190;
+const HILLSIDE_MIN_SLOPE_DEG = 18;
+const FOOTHILL_ELEVATION_M = 5;
+const CANOPY_RADIUS_M = 7.5;
+const HABITAT_WAVELENGTH_M = 30;
+const PATCH_WAVELENGTH_M = 9;
+const CLUMP_MIN_SPACING_M = 1.35;
+const CLUMP_SPACING_SPAN_M = 1.75;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const SHORE_INFLUENCE_M = 16;
 export const STRUCTURAL_ROCK_CAP = 1024;
 
 const ALPINE_TIMBERLINE_MAX_ELEVATION_M = 96.0;
@@ -28,9 +47,6 @@ const DENSE_GRASS_ALPINE_CAP_M = 112.0;
 const TREE_MIN_ABOVE_WATER_M = 0.25;
 const TREE_MIN_SHORE_SIGNED_DIST_M = 2.0;
 const SPARSE_MIN_ABOVE_WATER_M = 0.08;
-const RAPID_ROCK_MIN_ABOVE_WATER_M = -1.2;
-const RAPID_ROCK_MAX_ABOVE_WATER_M = 0.4;
-const RAPID_ROCK_MIN_FLOW_SPEED_MPS = 0.75;
 
 export const SPARSE_SPECIES_IDS = [
   'woodland_low_shrub_v1',
@@ -38,6 +54,7 @@ export const SPARSE_SPECIES_IDS = [
   'meadow_seed_grass_v1',
   'meadow_flower_accent_v1',
   'rock_moss_set_01_v1',
+  'woodland_herbs',
 ] as const;
 
 export type SparseSpeciesId = (typeof SPARSE_SPECIES_IDS)[number];
@@ -136,7 +153,12 @@ function isInsideArena(wx: number, wz: number, rOrigin: number, rSpawn: number):
   return Math.hypot(wx, wz) < rOrigin || Math.hypot(wx, wz + 14) < rSpawn;
 }
 
-function sampleEcologyAt(snap: TerrainSnapshotResult, wx: number, wz: number) {
+function sampleEcologyAt(
+  snap: TerrainSnapshotResult,
+  wx: number,
+  wz: number,
+  vegetation?: Uint8Array,
+) {
   const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = snap.domain;
   const fx = Math.max(0, Math.min(samplesX - 1, ((wx - originX) / extentX) * (samplesX - 1)));
   const fz = Math.max(0, Math.min(samplesZ - 1, ((wz - originZ) / extentZ) * (samplesZ - 1)));
@@ -159,21 +181,19 @@ function sampleEcologyAt(snap: TerrainSnapshotResult, wx: number, wz: number) {
     (snap.normals513[i10 * 3 + 1] ?? 0) * w10 +
     (snap.normals513[i01 * 3 + 1] ?? 0) * w01 +
     (snap.normals513[i11 * 3 + 1] ?? 0) * w11;
-  const bilerp4 = (arr: Float32Array, ch: number): number =>
+  const bilerp4 = (arr: Float32Array | Uint8Array, ch: number): number =>
     (arr[i00 * 4 + ch] ?? 0) * w00 +
     (arr[i10 * 4 + ch] ?? 0) * w10 +
     (arr[i01 * 4 + ch] ?? 0) * w01 +
     (arr[i11 * 4 + ch] ?? 0) * w11;
   const y = bilinearSampleField(snap.heights513, snap.domain, wx, wz);
-  const flowVx = bilerp4(snap.waterField513, 0);
-  const flowVz = bilerp4(snap.waterField513, 1);
   const waterSurfaceY = bilerp4(snap.waterField513, 2);
   const shoreSignedDistM = bilerp4(snap.waterField513, 3);
   return {
+    canopy: vegetation ? bilerp4(vegetation, 2) / 255 : 0,
     y,
     aboveWaterM: y - waterSurfaceY,
     shoreSignedDistM,
-    flowSpeedMps: Math.hypot(flowVx, flowVz),
     slopeDeg: Math.acos(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI),
     moisture: bilerp4(snap.signals513, 1),
     exposure: bilerp4(snap.signals513, 2),
@@ -191,9 +211,8 @@ function softBand(v: number, lo: number, hi: number, feather: number): number {
 }
 
 function passesEcology(s: ReturnType<typeof sampleEcologyAt>, eco: EcologyFilter): boolean {
-  const maxTreeElev = Math.min(eco.heightM[1], ALPINE_TIMBERLINE_MAX_ELEVATION_M);
   return (
-    inRange(s.y, [eco.heightM[0], maxTreeElev]) &&
+    inRange(s.y, eco.heightM) &&
     inRange(s.slopeDeg, eco.slopeDegrees) &&
     inRange(s.grass, eco.grassWeight) &&
     inRange(s.dirt, eco.dirtWeight) &&
@@ -205,6 +224,10 @@ function passesEcology(s: ReturnType<typeof sampleEcologyAt>, eco: EcologyFilter
   );
 }
 
+function passesPlantEcology(sample: ReturnType<typeof sampleEcologyAt>, eco: EcologyFilter) {
+  return sample.y <= ALPINE_TIMBERLINE_MAX_ELEVATION_M && passesEcology(sample, eco);
+}
+
 export function deriveEcosystemSeed(rootSeed: number | bigint, vegSeed: number): number {
   const enc = new CanonicalEncoder('vegetation.ecosystem-seed.v1');
   enc.writeU64(rootSeed);
@@ -214,6 +237,7 @@ export function deriveEcosystemSeed(rootSeed: number | bigint, vegSeed: number):
 
 interface SparseCandidate {
   p: number;
+  priority: number;
   x: number;
   y: number;
   z: number;
@@ -224,57 +248,405 @@ interface SparseCandidate {
   vr: number;
 }
 
+function selectColonySpecies(sample: ReturnType<typeof sampleEcologyAt>, draw: number): number {
+  if (sample.shoreSignedDistM < SHRUB_SHORE_CLEARANCE_M) return 2;
+  const edge = 4 * sample.canopy * (1 - sample.canopy);
+  const shrub = 0.1 + edge * 0.92 + sample.rock * 0.4;
+  const seedGrass = (1 - sample.canopy) ** 2 * sample.grass;
+  return draw * (shrub + seedGrass) < shrub ? 0 : 2;
+}
+
+function colonyAxis(snap: TerrainSnapshotResult, center: SparseCandidate): number {
+  const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = snap.domain;
+  const dx = extentX / (samplesX - 1);
+  const dz = extentZ / (samplesZ - 1);
+  const x = Math.round((center.x - originX) / dx);
+  const z = Math.round((center.z - originZ) / dz);
+  const index = z * samplesX + x;
+  const shore = (offset: number) => snap.waterField513[(index + offset) * 4 + 3] ?? 0;
+  if (
+    Math.abs(shore(0)) < SHORE_INFLUENCE_M &&
+    x > 0 &&
+    z > 0 &&
+    x < samplesX - 1 &&
+    z < samplesZ - 1
+  ) {
+    const gradientX = (shore(1) - shore(-1)) / dx;
+    const gradientZ = (shore(samplesX) - shore(-samplesX)) / dz;
+    if (Math.hypot(gradientX, gradientZ) > 0.1) return Math.atan2(gradientX, -gradientZ);
+  }
+  const nx = snap.normals513[index * 3] ?? 0;
+  const nz = snap.normals513[index * 3 + 2] ?? 0;
+  return Math.hypot(nx, nz) > 0.06 ? Math.atan2(nx, -nz) : center.yaw;
+}
+
+function growColony(
+  center: SparseCandidate,
+  snap: TerrainSnapshotResult,
+  vegetation: Uint8Array,
+  eco: EcologyFilter,
+  canPlant: (x: number, z: number) => boolean,
+  out: number[],
+): void {
+  const [branchSeed, turnSeed, spacingSeed, sideSeed] = hashCellSlot(center.p, 7, 0, 0, 0);
+  const clumpCount = 2 + (branchSeed % 3);
+  const axis = colonyAxis(snap, center) + (toUnit(turnSeed) - 0.5) * 0.65;
+  const spacing = CLUMP_MIN_SPACING_M + toUnit(spacingSeed) * CLUMP_SPACING_SPAN_M;
+  const direction = (sideSeed & 1) === 0 ? 1 : -1;
+  for (let clump = 0; clump < clumpCount; clump++) {
+    const [bend, spread, abundance, rotation] = hashCellSlot(center.p, 8, clump, 0, 0);
+    const step = Math.ceil(clump / 2) * (clump % 2 === 0 ? -1 : 1);
+    const along = direction * step * spacing * (0.75 + 0.5 * toUnit(mixHashU32(bend)));
+    const across = clump === 0 ? 0 : (toUnit(bend) - 0.5) * spacing * 1.45;
+    const originX = center.x + Math.cos(axis) * along - Math.sin(axis) * across;
+    const originZ = center.z + Math.sin(axis) * along + Math.cos(axis) * across;
+    const radius = 0.85 + toUnit(spread) * 1.25;
+    const count = 4 + (abundance % 5);
+    for (let slot = 0; slot < count; slot++) {
+      const [jitter, growth, species, variant] = hashCellSlot(center.p, 9, clump, slot, 0);
+      const angle =
+        toUnit(rotation) * Math.PI * 2 + GOLDEN_ANGLE * slot + (toUnit(jitter) - 0.5) * 0.55;
+      const edge = Math.sqrt((slot + 0.5) / count);
+      const distance = radius * edge * (0.72 + 0.56 * toUnit(mixHashU32(jitter)));
+      const x = originX + Math.cos(angle) * distance;
+      const z = originZ + Math.sin(angle) * distance;
+      if (!canPlant(x, z)) continue;
+      const member = sampleEcologyAt(snap, x, z, vegetation);
+      if (member.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M || !passesPlantEcology(member, eco))
+        continue;
+      const herbChance = center.sp === 2 ? 0.08 : 0.16 + 0.42 * edge;
+      const draw = toUnit(species);
+      const family =
+        draw < herbChance
+          ? 5
+          : draw < herbChance + 0.17
+            ? selectColonySpecies(member, toUnit(mixHashU32(species)))
+            : center.sp;
+      if (family === 0 && member.shoreSignedDistM < SHRUB_SHORE_CLEARANCE_M) continue;
+      const scale = (1.13 - 0.52 * edge + (toUnit(growth) - 0.5) * 0.48) * (clump === 0 ? 1 : 0.9);
+      const width = scale * (0.9 + toUnit(mixHashU32(growth)) * 0.28);
+      out.push(
+        x,
+        member.y,
+        z,
+        toUnit(mixHashU32(variant)) * Math.PI * 2,
+        width,
+        scale,
+        family,
+        variant % 6,
+      );
+    }
+  }
+}
+
+interface RootOrRock {
+  x: number;
+  z: number;
+  yaw: number;
+  halfX: number;
+  halfZ: number;
+  rock: boolean;
+}
+
+function shoreShape(draw: number) {
+  return INLAND_ROCK_SHAPES.length + (draw % SHORE_ROCK_SHAPES.length);
+}
+
+function shallow(sample: ReturnType<typeof sampleEcologyAt>) {
+  return Math.abs(sample.shoreSignedDistM) < SHORE_ROCK_BAND_M && sample.aboveWaterM < 0.46;
+}
+
+function placeRocksAndRoots(
+  recipe: TerrainRecipe,
+  snap: TerrainSnapshotResult,
+  vegetation: VegetationProfile,
+  trees: Float32Array,
+  ecoSeed: number,
+  edgeMargin: number,
+) {
+  const { originX, originZ, extentX, extentZ } = snap.domain;
+  const anchors: RootOrRock[] = [];
+  const rocks: number[] = [];
+  const grid = new Map<number, RootOrRock[]>();
+  const columns = Math.ceil(extentX / ROCK_GRID_M) + 2;
+  const cell = (x: number, z: number) =>
+    Math.floor((z - originZ) / ROCK_GRID_M) * columns + Math.floor((x - originX) / ROCK_GRID_M);
+  const add = (anchor: RootOrRock) => {
+    anchors.push(anchor);
+    const key = cell(anchor.x, anchor.z);
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(anchor);
+    else grid.set(key, [anchor]);
+  };
+  const clear = (x: number, z: number, radius: number) => {
+    const key = cell(x, z);
+    for (let dz = -1; dz <= 1; dz++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const nearby = grid.get(key + dz * columns + dx);
+        if (!nearby) continue;
+        for (const anchor of nearby) {
+          const ox = x - anchor.x,
+            oz = z - anchor.z;
+          if (ox * ox + oz * oz > (radius + Math.max(anchor.halfX, anchor.halfZ)) ** 2) continue;
+          const c = Math.cos(anchor.yaw),
+            s = Math.sin(anchor.yaw);
+          if (
+            ((ox * c - oz * s) / (anchor.halfX + radius)) ** 2 +
+              ((ox * s + oz * c) / (anchor.halfZ + radius)) ** 2 <
+            1
+          )
+            return false;
+        }
+      }
+    return true;
+  };
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    const radius = 0.44 * (trees[i + 4] ?? 1);
+    add({
+      x: trees[i] ?? 0,
+      z: trees[i + 2] ?? 0,
+      yaw: 0,
+      halfX: radius,
+      halfZ: radius,
+      rock: false,
+    });
+  }
+  const layer = vegetation.structural.enabled ? vegetation.structural.layers[0] : undefined;
+  if (!layer) return { anchors, rocks, clear };
+  const eco = layer.intent.ecology;
+  const nearWater: SparseCandidate[] = [];
+  const woodland: SparseCandidate[] = [];
+  const hillside: SparseCandidate[] = [];
+  const upland: SparseCandidate[] = [];
+  const validSite = (
+    x: number,
+    z: number,
+    radius: number,
+    sample: ReturnType<typeof sampleEcologyAt>,
+  ) =>
+    sample.gameplay <= eco.gameplayMaskMax &&
+    inRange(sample.slopeDeg, eco.slopeDegrees) &&
+    inRange(sample.y, eco.heightM) &&
+    Math.min(x - originX, z - originZ, originX + extentX - x, originZ + extentZ - z) >=
+      edgeMargin + radius &&
+    !isInsideArena(x, z, 18 + radius, 10 + radius) &&
+    minDistToConstraints(x, z, recipe.constraints) >= layer.intent.authoredClearanceM + radius;
+  for (let cz = 0; cz < Math.floor((extentZ - 2 * edgeMargin) / ROCK_GRID_M); cz++) {
+    for (let cx = 0; cx < Math.floor((extentX - 2 * edgeMargin) / ROCK_GRID_M); cx++) {
+      const [offsetX, offsetZ, seed, accept] = hashCellSlot(ecoSeed, 5, cx, cz, 0);
+      if (toUnit(accept) >= layer.value.density) continue;
+      const x = originX + edgeMargin + (cx + toUnit(offsetX)) * ROCK_GRID_M;
+      const z = originZ + edgeMargin + (cz + toUnit(offsetZ)) * ROCK_GRID_M;
+      const sample = sampleEcologyAt(snap, x, z);
+      const wet = shallow(sample);
+      const byRoot =
+        !wet &&
+        sample.shoreSignedDistM > FERN_SHORE_CLEARANCE_M &&
+        sample.grass > 0.18 &&
+        sample.slopeDeg < 32;
+      const rocky = passesEcology(sample, eco) && sample.aboveWaterM >= SPARSE_MIN_ABOVE_WATER_M;
+      if (!rocky && !wet && !byRoot) continue;
+      const [angle, size, aspect, form] = hashCellSlot(seed, 6, cx, cz, 0);
+      const vr = wet ? shoreShape(form) : form % INLAND_ROCK_SHAPES.length;
+      const [hx, hy, hz] = rockShape(vr).halfSizeM;
+      const sizeDraw = toUnit(size);
+      const sXZ = wet
+        ? 0.65 + 0.78 * sizeDraw + 0.93 * sizeDraw ** 7
+        : 0.34 + 0.94 * sizeDraw + 1.28 * sizeDraw ** 10;
+      const sY = sXZ * (wet ? 0.8 + 0.32 * toUnit(aspect) : 0.73 + 0.68 * toUnit(aspect));
+      const radius = Math.hypot(hx, hz) * sXZ;
+      if (wet && sample.aboveWaterM + hy * sY < MIN_EXPOSED_ROCK_M) continue;
+      if (
+        !wet &&
+        (sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M ||
+          sample.shoreSignedDistM < SHORE_ROCK_BAND_M + radius)
+      )
+        continue;
+      if (!validSite(x, z, radius, sample)) continue;
+      const besideTree = byRoot && !clear(x, z, Math.max(hx, hz) * sXZ + 1.65);
+      if (!besideTree && !wet && !rocky) continue;
+      const onSlope =
+        sample.slopeDeg >= HILLSIDE_MIN_SLOPE_DEG &&
+        sample.y >= FOOTHILL_ELEVATION_M &&
+        sample.y < ALPINE_TIMBERLINE_MAX_ELEVATION_M;
+      const bucket = wet ? nearWater : besideTree ? woodland : onSlope ? hillside : upland;
+      bucket.push({
+        p: seed,
+        priority: seed,
+        x,
+        y: sample.y,
+        z,
+        yaw: toUnit(angle) * Math.PI * 2,
+        sXZ,
+        sY,
+        vr,
+        sp: 4,
+      });
+    }
+  }
+  const place = (rock: SparseCandidate) => {
+    const [hx, , hz] = rockShape(rock.vr).halfSizeM;
+    const halfX = hx * rock.sXZ,
+      halfZ = hz * rock.sXZ;
+    if (!clear(rock.x, rock.z, Math.max(halfX, halfZ))) return false;
+    add({ x: rock.x, z: rock.z, yaw: rock.yaw, halfX, halfZ, rock: true });
+    rocks.push(rock.x, rock.y, rock.z, rock.yaw, rock.sXZ, rock.sY, 4, rock.vr);
+    return true;
+  };
+  for (const center of nearWater.toSorted((a, b) => b.priority - a.priority)) {
+    if (rocks.length >= WATER_ROCK_BUDGET * SPARSE_STRIDE) break;
+    if (!place(center)) continue;
+    const axis = colonyAxis(snap, center);
+    const [hx, , hz] = rockShape(center.vr).halfSizeM;
+    const longRadius = Math.max(hx, hz) * center.sXZ;
+    const groupSize = 3 + (center.p % 4);
+    let placed = 1;
+    for (
+      let slot = 0;
+      slot < 14 && placed < groupSize && rocks.length < WATER_ROCK_BUDGET * SPARSE_STRIDE;
+      slot++
+    ) {
+      const [turn, spacing, size, form] = hashCellSlot(center.p, 12, slot, 0, 0);
+      const vr = shoreShape(form);
+      const [sx, sy, sz] = rockShape(vr).halfSizeM;
+      const sXZ = 0.22 + toUnit(size) ** 1.6 * Math.min(0.8, center.sXZ * 0.62);
+      const sY = sXZ * (0.83 + 0.26 * toUnit(mixHashU32(form)));
+      const angle = axis + (slot % 2) * Math.PI + (toUnit(turn) - 0.5) * 2.15;
+      const distance = longRadius + Math.max(sx, sz) * sXZ + toUnit(spacing) ** 2 * 1.55;
+      const x = center.x + Math.cos(angle) * distance,
+        z = center.z + Math.sin(angle) * distance;
+      const sample = sampleEcologyAt(snap, x, z);
+      if (
+        !shallow(sample) ||
+        sample.aboveWaterM + sy * sY < MIN_EXPOSED_ROCK_M ||
+        !validSite(x, z, Math.hypot(sx, sz) * sXZ, sample)
+      )
+        continue;
+      if (place({ ...center, x, y: sample.y, z, yaw: angle, sXZ, sY, vr })) placed++;
+    }
+  }
+  for (const [candidates, budget] of [
+    [woodland, ROOT_ROCK_BUDGET],
+    [hillside, HILLSIDE_ROCK_BUDGET],
+    [upland, STRUCTURAL_ROCK_CAP],
+  ] as const) {
+    let remaining = budget;
+    for (const rock of candidates.toSorted((a, b) => b.priority - a.priority)) {
+      if (!remaining || rocks.length >= STRUCTURAL_ROCK_CAP * SPARSE_STRIDE) break;
+      if (place(rock)) remaining--;
+    }
+  }
+  return { anchors, rocks, clear };
+}
+
+function growRootFerns(
+  anchors: RootOrRock[],
+  snap: TerrainSnapshotResult,
+  vegetation: Uint8Array,
+  ecoSeed: number,
+  eco: EcologyFilter,
+  density: number,
+  canPlace: (x: number, z: number) => boolean,
+  out: number[],
+) {
+  for (const [index, anchor] of anchors.entries()) {
+    const [accept, start, arc, abundance] = hashCellSlot(ecoSeed, 10, index, 0, 0);
+    const habitat = sampleEcologyAt(snap, anchor.x, anchor.z, vegetation);
+    const affinity =
+      0.2 + habitat.moisture * 0.37 + (1 - habitat.exposure) * 0.18 + (anchor.rock ? 0.32 : 0);
+    if (toUnit(accept) >= density * affinity) continue;
+    const count = 6 + (abundance % 7);
+    const sweep = 1.5 + toUnit(arc) * 2.55;
+    for (let slot = 0; slot < count; slot++) {
+      const [angleSeed, offset, growth, variant] = hashCellSlot(ecoSeed, 11, index, slot, 0);
+      const t = (slot + toUnit(angleSeed)) / count;
+      const angle = toUnit(start) * Math.PI * 2 + sweep * t;
+      const gap = 0.14 + toUnit(offset) ** 2 * 1.12;
+      const localX = Math.cos(angle) * (anchor.halfX + gap);
+      const localZ = Math.sin(angle) * (anchor.halfZ + gap);
+      const x = anchor.x + localX * Math.cos(anchor.yaw) + localZ * Math.sin(anchor.yaw);
+      const z = anchor.z - localX * Math.sin(anchor.yaw) + localZ * Math.cos(anchor.yaw);
+      if (!canPlace(x, z)) continue;
+      const sample = sampleEcologyAt(snap, x, z, vegetation);
+      if (
+        sample.shoreSignedDistM < FERN_SHORE_CLEARANCE_M ||
+        sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M ||
+        !passesPlantEcology(sample, eco)
+      )
+        continue;
+      const scale = 0.51 + 0.45 * toUnit(growth) + 0.24 * Math.sin(Math.PI * t) - gap * 0.12;
+      const species = gap > 0.7 && variant % 3 === 0 ? 5 : 1;
+      out.push(
+        x,
+        sample.y,
+        z,
+        toUnit(mixHashU32(variant)) * Math.PI * 2,
+        scale,
+        scale,
+        species,
+        (variant >>> 8) % 6,
+      );
+    }
+  }
+}
+
 function sampleSparseLattice(
   recipe: TerrainRecipe,
   snap: TerrainSnapshotResult,
   ecoSeed: number,
-  tag: number,
-  spacingM: number,
   edgeMargin: number,
-  acceptProb: number,
-  arenaOrigin: number,
-  arenaSpawn: number,
-  clearanceM: number,
-  eco: EcologyFilter,
-  yOffset: number,
-  cap: number,
-  pickSpecies: (v3: number) => number,
+  layer: VegetationProfile['sparse']['layers'][number],
+  vegetation: Uint8Array,
+  obstacles: ReturnType<typeof placeRocksAndRoots>,
   out: number[],
 ): void {
+  const spacingM = 5;
+  const tag = 3;
+  const acceptProb = Math.min(1, layer.value.density * 1.35);
+  const eco = layer.intent.ecology;
   const { originX, originZ, extentX, extentZ } = snap.domain;
   const minX = originX + edgeMargin;
   const minZ = originZ + edgeMargin;
   const cellsX = Math.floor((extentX - edgeMargin * 2) / spacingM);
   const cellsZ = Math.floor((extentZ - edgeMargin * 2) / spacingM);
   const candidates: SparseCandidate[] = [];
+  const patchNoise = new OpenSimplex2(ecoSeed);
+  const canPlace = (x: number, z: number) =>
+    x >= minX &&
+    z >= minZ &&
+    x <= originX + extentX - edgeMargin &&
+    z <= originZ + extentZ - edgeMargin &&
+    !isInsideArena(x, z, 13, 7) &&
+    minDistToConstraints(x, z, recipe.constraints) >= layer.intent.authoredClearanceM &&
+    obstacles.clear(x, z, 0.04);
+  growRootFerns(obstacles.anchors, snap, vegetation, ecoSeed, eco, acceptProb, canPlace, out);
   for (let cz = 0; cz < cellsZ; cz++) {
     for (let cx = 0; cx < cellsX; cx++) {
       const [h0, h1, h2, h3] = hashCellSlot(ecoSeed, tag, cx, cz, 0);
-      if (toUnit(h3) > acceptProb) continue;
+      if (toUnit(h3) >= acceptProb) continue;
       const wx = minX + (cx + toUnit(h0)) * spacingM;
       const wz = minZ + (cz + toUnit(h1)) * spacingM;
-      if (isInsideArena(wx, wz, arenaOrigin, arenaSpawn)) continue;
-      if (minDistToConstraints(wx, wz, recipe.constraints) < clearanceM) continue;
+      if (!canPlace(wx, wz)) continue;
       const [v0, v1, v2, v3] = hashCellSlot(ecoSeed, tag + 1, cx, cz, h2 & 0xff);
-      const sample = sampleEcologyAt(snap, wx, wz);
-      const sp = pickSpecies(v3);
-      if (sp === 4) {
-        const isRapidInstreamBoulder =
-          sample.aboveWaterM >= RAPID_ROCK_MIN_ABOVE_WATER_M &&
-          sample.aboveWaterM <= RAPID_ROCK_MAX_ABOVE_WATER_M &&
-          sample.flowSpeedMps >= RAPID_ROCK_MIN_FLOW_SPEED_MPS;
-        if (!isRapidInstreamBoulder) {
-          if (sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M) continue;
-          if (!passesEcology(sample, eco)) continue;
-        }
-      } else {
-        if (sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M) continue;
-        if (!passesEcology(sample, eco)) continue;
-      }
+      const sample = sampleEcologyAt(snap, wx, wz, vegetation);
+      const sp = selectColonySpecies(sample, toUnit(v3));
+      if (sample.aboveWaterM < SPARSE_MIN_ABOVE_WATER_M || !passesPlantEcology(sample, eco))
+        continue;
+      const habitat = patchNoise.noise2D(wx / HABITAT_WAVELENGTH_M, wz / HABITAT_WAVELENGTH_M);
+      const patch = patchNoise.noise2D(wx / PATCH_WAVELENGTH_M, wz / PATCH_WAVELENGTH_M);
+      const shore = 1 - smoothstep(0, SHORE_INFLUENCE_M, Math.abs(sample.shoreSignedDistM));
+      const suitability = smoothstep(
+        -0.44,
+        0.76,
+        habitat * 0.7 + patch * 0.3 + shore * 0.26 + sample.canopy * 0.18,
+      );
+      if (suitability === 0) continue;
+      const priority = h2 * (0.18 + suitability);
       candidates.push({
         p: h2,
+        priority,
         x: wx,
-        y: sample.y + yOffset,
+        y: sample.y,
         z: wz,
         yaw: toUnit(v0) * Math.PI * 2,
         sXZ: 0.78 + toUnit(v1) * 0.44,
@@ -284,8 +656,10 @@ function sampleSparseLattice(
       });
     }
   }
-  const sortedCandidates = candidates.toSorted((a, b) => b.p - a.p || a.x - b.x || a.z - b.z);
-  for (const candidate of sortedCandidates.slice(0, cap)) {
+  const sortedCandidates = candidates.toSorted(
+    (a, b) => b.priority - a.priority || a.x - b.x || a.z - b.z,
+  );
+  for (const candidate of sortedCandidates.slice(0, COLONY_CENTER_CAP)) {
     out.push(
       candidate.x,
       candidate.y,
@@ -296,6 +670,7 @@ function sampleSparseLattice(
       candidate.sp,
       candidate.vr,
     );
+    growColony(candidate, snap, vegetation, eco, canPlace, out);
   }
 }
 
@@ -356,7 +731,7 @@ export function generateEcosystemPlacements(
         ) {
           continue;
         }
-        if (!passesEcology(sample, eco)) continue;
+        if (!passesPlantEcology(sample, eco)) continue;
         const soilCover = sample.grass + sample.damp;
         const subalpineTreeAffinity =
           softBand(sample.y, eco.heightM[0], SUBALPINE_TREELINE_UPPER_BAND_M, 20.0) *
@@ -421,56 +796,70 @@ export function generateEcosystemPlacements(
     }
   }
 
+  const vegMacro513 = new Uint8Array(samplesX * samplesZ * 4);
+  const cellX = extentX / (samplesX - 1);
+  const cellZ = extentZ / (samplesZ - 1);
+  const radiusX = Math.ceil(CANOPY_RADIUS_M / cellX);
+  const radiusZ = Math.ceil(CANOPY_RADIUS_M / cellZ);
+  for (let i = 0; i < treeCount; i++) {
+    const centerX = ((trees[i * TREE_STRIDE] ?? 0) - originX) / cellX;
+    const centerZ = ((trees[i * TREE_STRIDE + 2] ?? 0) - originZ) / cellZ;
+    for (
+      let z = Math.max(0, Math.ceil(centerZ - radiusZ));
+      z <= Math.min(samplesZ - 1, centerZ + radiusZ);
+      z++
+    ) {
+      for (
+        let x = Math.max(0, Math.ceil(centerX - radiusX));
+        x <= Math.min(samplesX - 1, centerX + radiusX);
+        x++
+      ) {
+        const distance = Math.hypot((x - centerX) * cellX, (z - centerZ) * cellZ);
+        const shade = Math.round(255 * (1 - smoothstep(0, CANOPY_RADIUS_M, distance)));
+        const channel = (z * samplesX + x) * 4 + 2;
+        vegMacro513[channel] = Math.max(vegMacro513[channel] ?? 0, shade);
+      }
+    }
+  }
   const sparseOut: number[] = [];
+  const obstacles = placeRocksAndRoots(recipe, snapshot, vegetation, trees, ecoSeed, edgeMargin);
   const sparseLayer = vegetation.sparse.enabled ? vegetation.sparse.layers[0] : undefined;
   if (sparseLayer) {
     sampleSparseLattice(
       recipe,
       snapshot,
       ecoSeed,
-      3,
-      5.0,
       edgeMargin,
-      Math.min(1, sparseLayer.value.density * 1.35),
-      13.0,
-      7.0,
-      sparseLayer.intent.authoredClearanceM,
-      sparseLayer.intent.ecology,
-      0,
-      SPARSE_FOLIAGE_CAP,
-      (v3) => v3 % 3,
+      sparseLayer,
+      vegMacro513,
+      obstacles,
       sparseOut,
     );
   }
-  const structLayer = vegetation.structural.enabled ? vegetation.structural.layers[0] : undefined;
-  if (structLayer) {
-    sampleSparseLattice(
-      recipe,
-      snapshot,
-      ecoSeed,
-      5,
-      16.0,
-      edgeMargin,
-      0.35,
-      18.0,
-      10.0,
-      structLayer.intent.authoredClearanceM,
-      structLayer.intent.ecology,
-      -0.12,
-      STRUCTURAL_ROCK_CAP,
-      () => 4,
-      sparseOut,
-    );
-  }
+  sparseOut.push(...obstacles.rocks);
   const sparseFoliage = new Float32Array(sparseOut);
   const sparseCount = sparseFoliage.length / SPARSE_STRIDE;
+  for (let offset = 0; offset < sparseFoliage.length; offset += SPARSE_STRIDE) {
+    const species = sparseFoliage[offset + 6];
+    if (species === 4) continue;
+    const width = sparseFoliage[offset + 4] ?? 0;
+    const footprint = species === 1 ? 0.66 : species === 0 ? 0.48 : 0.22;
+    const coverage = Math.min(1, footprint * width * width);
+    const centerX = ((sparseFoliage[offset] ?? 0) - originX) / cellX;
+    const centerZ = ((sparseFoliage[offset + 2] ?? 0) - originZ) / cellZ;
+    for (let z = Math.floor(centerZ); z <= Math.ceil(centerZ); z++) {
+      for (let x = Math.floor(centerX); x <= Math.ceil(centerX); x++) {
+        const weight = (1 - Math.abs(x - centerX)) * (1 - Math.abs(z - centerZ));
+        const channel = (z * samplesX + x) * 4;
+        const covered = vegMacro513[channel] ?? 0;
+        vegMacro513[channel] = covered + Math.round(weight * coverage * (255 - covered));
+      }
+    }
+  }
 
-  const vegMacro513 = new Uint8Array(samplesX * samplesZ * 4);
   const denseEco = vegetation.dense.enabled
     ? vegetation.dense.layers[0]?.intent.ecology
     : undefined;
-  const cellX = extentX / (samplesX - 1);
-  const cellZ = extentZ / (samplesZ - 1);
   for (let i = 0; i < samplesX * samplesZ; i++) {
     const slope =
       Math.acos(Math.max(-1, Math.min(1, snapshot.normals513[i * 3 + 1] ?? 1))) * (180 / Math.PI);
@@ -523,27 +912,8 @@ export function generateEcosystemPlacements(
         hFade * sFade * gFade * dFade * rFade * mFade * eFade * gpFade * waterFade,
       );
     }
-    vegMacro513[i * 4] = Math.round(featheredDenseCoverage * 255);
     vegMacro513[i * 4 + 1] = Math.round(featheredDenseCoverage * clamp01(gw + 0.35 * mw) * 255);
     vegMacro513[i * 4 + 3] = Math.round(clamp01(gp) * 255);
-  }
-  for (let i = 0; i < treeCount; i++) {
-    const cx = Math.round(((trees[i * TREE_STRIDE] ?? 0) - originX) / cellX);
-    const cz = Math.round(((trees[i * TREE_STRIDE + 2] ?? 0) - originZ) / cellZ);
-    for (let dz = -2; dz <= 2; dz++) {
-      const pz = cz + dz;
-      if (pz < 0 || pz >= samplesZ) continue;
-      for (let dx = -2; dx <= 2; dx++) {
-        const px = cx + dx;
-        if (px < 0 || px >= samplesX) continue;
-        const v = Math.min(
-          255,
-          Math.round(Math.max(0, 1 - Math.hypot(dx * cellX, dz * cellZ) / 7.5) * 255),
-        );
-        const bIdx = (pz * samplesX + px) * 4 + 2;
-        if (v > (vegMacro513[bIdx] ?? 0)) vegMacro513[bIdx] = v;
-      }
-    }
   }
 
   return { trees, treeCount, sparseFoliage, sparseCount, vegMacro513 };

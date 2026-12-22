@@ -327,7 +327,7 @@ export class PostProcessingSystem {
   private readonly uBloomStrength = uniform(0.05);
   private readonly uExposure = uniform(1.0);
   private readonly uGoldenFactor = uniform(0.0);
-  private readonly uGradingParams = uniform(new Vector4(0.0, 0.0, 1.165, 1.0));
+  private readonly uGradingParams = uniform(new Vector4(0.0, 0.0, 1.0, 1.0));
   private readonly uSsrMaxRoughness = uniform(0.45);
 
   private activeSsgiNode: SSGINode | null = null;

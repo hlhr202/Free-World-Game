@@ -20,7 +20,7 @@ import {
   sampleMeadowTuft,
 } from './meadow-tuft-geo';
 import { selectTreeLodCpu } from './forest-system';
-import { buildWildflowerClusterGeometry } from './wildflower-system';
+import { buildWildflowerClusterGeometry } from './foliage-direct-instancing';
 
 function applyShear(
   p: readonly [number, number, number],

@@ -136,8 +136,8 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
     woodland_low_shrub_v1: {
       familyId: 'woodland_low_shrub_v1',
       familyType: 'Shrub',
-      fingerprint: 'b2cae791f155480fb215d8519218699b0ad21d6eb6fde8aa4b235e926aecad6a',
-      representationKind: 'BranchesAndLeafyBranchlets',
+      fingerprint: '17549ffee2ab29fb5e21ee9d57ab8afe82559a82671aeae18dfdb9f2e902b7d6',
+      representationKind: 'ForkedBranchesAndLeaves',
       variantIds: VARIANT_IDS,
       prototypePaths: VARIANT_PROTOTYPES,
       texturePaths: ['textures/atlas_albedo.ktx2', 'textures/atlas_normal_roughness.ktx2'],
@@ -147,8 +147,8 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
     forest_fern_broadleaf_v1: {
       familyId: 'forest_fern_broadleaf_v1',
       familyType: 'Shrub',
-      fingerprint: 'df5a4dbb943a8c7801a885ffcd7460a375d3ac0023d3b6327114dbe7db27f7b8',
-      representationKind: 'SourceTopologyCompleteFronds',
+      fingerprint: 'a319d479b65cfc5e89fa95424bdcc9ed8bc80539de0df0133b0f722ea1ece134',
+      representationKind: 'ArchedFronds',
       variantIds: VARIANT_IDS,
       prototypePaths: VARIANT_PROTOTYPES,
       texturePaths: ['textures/atlas_albedo.ktx2', 'textures/atlas_normal_roughness.ktx2'],
@@ -158,8 +158,19 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
     meadow_seed_grass_v1: {
       familyId: 'meadow_seed_grass_v1',
       familyType: 'GroundCover',
-      fingerprint: 'dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f',
-      representationKind: 'SourceTopologySeedGrass',
+      fingerprint: 'baec21f0fdca11b2ac47a5b165c6f1375f50e215d47d5b65b8450a52c4f8e4c0',
+      representationKind: 'TuftAndPanicles',
+      variantIds: VARIANT_IDS,
+      prototypePaths: VARIANT_PROTOTYPES,
+      texturePaths: ['textures/atlas_albedo.ktx2', 'textures/atlas_normal_roughness.ktx2'],
+      alphaMasked: true,
+      windAttribute: '_GROUND_WIND',
+    },
+    woodland_herbs: {
+      familyId: 'woodland_herbs',
+      familyType: 'GroundCover',
+      fingerprint: '1ad0956444d5dd0c731a77ab9bc8c83b2900887077c5f76357370687dd9bd2ca',
+      representationKind: 'RosetteAndSorrel',
       variantIds: VARIANT_IDS,
       prototypePaths: VARIANT_PROTOTYPES,
       texturePaths: ['textures/atlas_albedo.ktx2', 'textures/atlas_normal_roughness.ktx2'],
@@ -186,8 +197,7 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
       prototypePaths: ROCK_PROTOTYPES,
       texturePaths: [
         'source/textures/rock_moss_set_01_diff_1k.jpg',
-        'source/textures/rock_moss_set_01_nor_gl_1k.jpg',
-        'source/textures/rock_moss_set_01_rough_1k.jpg',
+        'textures/normal_roughness.ktx2',
       ],
       alphaMasked: false,
       windAttribute: null,
@@ -288,15 +298,19 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
               families: [
                 {
                   familyId: 'woodland_low_shrub_v1',
-                  fingerprint: 'b2cae791f155480fb215d8519218699b0ad21d6eb6fde8aa4b235e926aecad6a',
+                  fingerprint: '17549ffee2ab29fb5e21ee9d57ab8afe82559a82671aeae18dfdb9f2e902b7d6',
                 },
                 {
                   familyId: 'forest_fern_broadleaf_v1',
-                  fingerprint: 'df5a4dbb943a8c7801a885ffcd7460a375d3ac0023d3b6327114dbe7db27f7b8',
+                  fingerprint: 'a319d479b65cfc5e89fa95424bdcc9ed8bc80539de0df0133b0f722ea1ece134',
                 },
                 {
                   familyId: 'meadow_seed_grass_v1',
-                  fingerprint: 'dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f',
+                  fingerprint: 'baec21f0fdca11b2ac47a5b165c6f1375f50e215d47d5b65b8450a52c4f8e4c0',
+                },
+                {
+                  familyId: 'woodland_herbs',
+                  fingerprint: '1ad0956444d5dd0c731a77ab9bc8c83b2900887077c5f76357370687dd9bd2ca',
                 },
                 {
                   familyId: 'meadow_flower_accent_v1',
@@ -332,6 +346,8 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
               assetIds: [
                 'polyhaven/shrub_03_runtime',
                 'polyhaven/weed_plant_02_runtime',
+                'polyhaven/shrub_sorrel_01_runtime',
+                'polyhaven/grass_medium_01_runtime',
                 'polyhaven/fern_02_runtime',
               ],
               density: 0.28,

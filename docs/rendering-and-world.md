@@ -21,6 +21,7 @@
 
 - **昼夜、双天体月光与地平线太阳遮挡**（[atmosphere-system.ts](../packages/engine/src/rendering/atmosphere/atmosphere-system.ts)、[time-of-day.ts](../packages/engine/src/rendering/atmosphere/time-of-day.ts)）：
   - 在夜晚（`0.0`）、清晨（`0.12`）、晴日（`0.25`）与黄昏（`0.72`）关键锚点间平滑插值太阳高度角、色温、照度以及月亮高度角、月相（`0..1`）与月光照度（`TimeOfDaySample.moon`），并向水体与场景同步双天体光照状态。
+  - 全景饱和度随[昼夜关键帧](../packages/shared/src/data/environment.ts)插值。太阳高度角从 17° 升至 42° 时，背景天空中偏蓝的部分逐渐加深。该调整在体积云合成前完成，不参与环境光烘焙。
   - 沿太阳方位角在 `2560 × 2560 m` 地形高度场上按 `4 m` 步长步进计算山体遮挡，驱动 `1.0°` 太阳软边缘消光，并分帧烘焙动态天空 PMREM 环境贴图。
   - 主方向光使用 4 级联阴影（`CSMShadowNode`，`low` 档为 2 级），叠加太阳正交投影域下的体积云透射阴影图（[cloud-shadow-compute.ts](../packages/engine/src/rendering/clouds/cloud-shadow-compute.ts)）。
 - **体积云与程序化噪声纹理规格**（[cloud-textures.ts](../packages/engine/src/rendering/clouds/cloud-textures.ts)、[cloud-raymarch.ts](../packages/engine/src/rendering/clouds/cloud-raymarch.ts)、[cloud-noise-generator.ts](../packages/engine/src/workers/cloud-noise-generator.ts)、[cloud-noise.worker.ts](../packages/engine/src/workers/cloud-noise.worker.ts)）：
@@ -55,7 +56,13 @@
   - 顶点阶段采用绕叶鞘连续 Rodrigues 旋转模型，同时响应连续风浪与最多 4 个角色接触球压草，结合双面次表面漫透射着色。
 - **4-LOD 森林、稀疏植被与高茎草甸野花**（[forest-system.ts](../packages/engine/src/rendering/foliage/forest-system.ts)、[sparse-foliage.ts](../packages/engine/src/rendering/foliage/sparse-foliage.ts)、[wildflower-system.ts](../packages/engine/src/rendering/foliage/wildflower-system.ts)、[sparse-foliage-material.ts](../packages/engine/src/rendering/foliage/sparse-foliage-material.ts)）：
   - 树木家族（`assets/environment/trees/families/evergreen_broadleaf_v1/`）默认密度为 `90.0 / ha`（候选晶格间距 `10.54 m`，总驻留上限 `6144` 棵），包含 6 变体 × `Lod0/Lod1/Lod2` 网格与 `Lod3`（`8 × 8` 共 64 视角半球八面体 Impostor 图集），跨级切换采用 16 级抖动交叉淡入，并由自定义顶点属性 `_tree_wind` 驱动主干与枝叶双频摇曳。
-  - 灌木、蕨类、种子草与苔石由 `TerrainWorker` 稀疏晶格全额分配给实际渲染物种并采用近中景双档 LOD 与 `_ground_wind` 顶点风场。
+  - [地形生态生成](../packages/engine/src/workers/terrain-ecosystem.ts)先布置乔木和岩石，再从树根和石脚向外长出蕨丛。每丛沿一段不规则的弧尝试放置 6～12 株，优先选择湿润背阴处，边缘混入阔叶地被。灌木与抽穗草按 30 米和 9 米两种尺度的噪声选取最多 3400 个群落中心，每个中心沿岸线或等高线展开 2～4 丛，每丛尝试放置 4～8 株。每株独立检查地形、[岸距](./water/hydrology-and-terrain.md)和玩法净空。
+  - 岩石总数上限为 1024 块。浅水最多 128 块，树旁最多 190 块，海拔 5 米至林线以下、坡度至少 18° 的岩坡优先安排 560 块，剩余名额用于高山及其他裸岩地带。96 米林线只限制树木和稀疏植物。[岩石形状](../packages/engine/src/workers/rock-shapes.ts)包含六个扫描原型、岩板、斜脊石、高块石及三种水岸圆石。近中景网格和旋转盒碰撞体使用相同的中心与长宽高。
+  - [浅水区](./water/hydrology-and-terrain.md)以一块较大的圆石为中心，沿岸线两侧尝试放置 2～5 块较小的伴石。圆石用三向投射的深灰岩纹，在顶点阶段采样草海共享的水位纹理。靠近水面的石材更暗、更光滑，苔斑仅分布在水面上方 1.5～47 厘米之间。
+  - [岩石材质](../packages/engine/src/rendering/foliage/sparse-foliage-material.ts)共用一张青苔细节图，RG 为法线的水平和垂直分量，B 为明暗，A 为从扫描高度图提取的斑块。陆地岩石按表面朝向分配苔斑，朝上和朝向世界正 Z 的石面较多。投影接近平行于石面时，苔斑淡出。原石法线和粗糙度分别取自同一张图的 RGB 和 A 通道。
+  - 草海持有地形采样纹理，野花在初次加载和地形重建时绑定同一组纹理。植被分布图的 RGBA 分别记录群落覆盖、草甸覆盖、树冠影响和玩法遮罩。群落覆盖按物种与株宽累积，控制林下土色、草高、草密度与野花生成概率。密丛下方的土色随湿度和地表纹理变化，避开水下、岩面与玩法遮罩区。
+  - [林下植物烘焙工具](../tools/asset-pipeline/bake_understory.py)从[扫描素材](../assets/environment/vegetation/source-candidates/external/polyhaven/)裁取叶片和穗头，用固定种子生成四类植物各六种株形。运行 `python3 tools/asset-pipeline/bake_understory.py` 需要 Pillow 和 `toktx`。输出按内容指纹分目录保存，`source-registration.json` 记录出处与许可；重新烘焙后同步[植被目录](../packages/shared/src/data/vegetation.ts)和[生产资源清单](../vite-plugins/assets-debug-plugin.ts)。
+  - 稀疏植物在 96 米内按投影半径选择近中景网格并剔除小植株。每种株形按连续 `4 × 4` 个 64 米网格中的最大株数预留实例矩阵，网格只保存落点索引，剔除后计算可见实例的变换。枝叶用 `_ground_wind` 中的相对高度与植株相位计算弯曲。蕨类内圈叶片直立，外围沿抛物线向外拱垂，叶尖偏黄绿。调试快照的 `sparse.foliageInstanceCount` 为全图稀疏植物数，`visiblePlantCount` 为剔除后提交的稀疏植物数，`wildflowerCandidateCount` 为野花候选数，均不含苔石。
   - 草甸野花家族（`meadow_flower_accent_v1`，由仓库自有离线脚本 [bake_generated_meadow_flowers.py](../tools/asset-pipeline/bake_generated_meadow_flowers.py) 确定性程序化生成）提供 6 个 `0.48 ~ 0.72 m` 原生高茎三维变体（`Near <= 420` 面、`Mid <= 140` 面、`512²` UASTC+Zstd 器官图集，UV `v < 0.55` 茎叶与 `v >= 0.55` 花冠分离）；由 `VegetationProfile.wildflowers`（默认 `density = 0.5`、`colonyFloor = 0.025`）控制聚落留白节奏，近景全高模等比缩放（`0.85 ~ 1.18x`），采用 `0.42` 近景 Alpha 裁切阈值与随茎高 $h^2$ 弯曲的悬臂梁柔性风摆。
 - **植被高光抗闪烁、亚像素法线收敛与 Mip 稳定性**（[foliage-specular-aa.ts](../packages/engine/src/rendering/foliage/foliage-specular-aa.ts)）：
   - 乔木、Impostor、草海、稀疏植被与野花统一采用基于屏幕空间法线导数方差（`dFdx`/`dFdy`）的 Toksvig/Kaplanyan 粗糙度滤波，随法线方差与视距自动展宽 PBR 粗糙度与自定义高光/逆光边缘瓣；草叶、树叶卡片与野花随 UV 屏幕导数足迹增大平滑向宏观冠层法线收敛并抬升根部遮挡下限，配合导数稳定化 Alpha 覆盖率、各向异性 KTX2 过滤与屏幕空间 IGN 跨级淡入，消除风场摆动及阴影状态下的亚像素法线翻转噪点。

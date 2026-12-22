@@ -296,7 +296,8 @@ export function createTerrainMaterial(
     const semSum = rawSem.r.add(rawSem.g).add(rawSem.b).add(rawSem.a);
     const sem = select(semSum.greaterThan(0.0001), rawSem.div(semSum), vec4(1, 0, 0, 0));
     const macro = vMacro;
-    const veg = texture(vegMacroTexNode, uv).g;
+    const vegetation = texture(vegMacroTexNode, uv);
+    const veg = vegetation.g;
     const { aboveWaterM, waterDepthM, shoreWetW, sedBlend, sedW } = sampleFragmentShoreState(wPos);
     const waterMeadowMask = tsl.smoothstep(float(0.08), float(0.65), aboveWaterM);
     const canopy = texture(meadowCanopyTexNode, wPos.xz.div(2.2)).grad(
@@ -333,6 +334,11 @@ export function createTerrainMaterial(
       .mul(waterMeadowMask)
       .mul(float(1.0).sub(sedBlend.mul(0.9)));
     const grassSum = sem.r.add(sem.a);
+    const understory = tsl
+      .smoothstep(0.035, 0.76, vegetation.r)
+      .mul(float(1).sub(vegetation.a))
+      .mul(float(1).sub(sem.b))
+      .mul(waterMeadowMask);
     const cutSlopeRockW = tsl
       .smoothstep(float(0.95), float(0.78), geomN.y)
       .mul(tsl.smoothstep(float(0.06), float(0.42), sem.g.add(sem.b.mul(0.55))))
@@ -458,6 +464,7 @@ export function createTerrainMaterial(
       sem,
       macro,
       veg,
+      understory,
       canopy,
       mesoVis,
       microVis,
@@ -579,6 +586,9 @@ export function createTerrainMaterial(
     albedo.assign(
       mix(albedo, uMeadowAppearance.rgb.mul(float(0.76).add(s.canopy.g.mul(0.24))), s.meadowW),
     );
+    const mossCover = clamp(s.canopy.r.mul(0.7).add(s.sem.a).add(s.shoreWetW.mul(0.4)), 0, 1);
+    const forestFloor = mix(vec3(0.48, 0.43, 0.31), vec3(0.41, 0.68, 0.32), mossCover);
+    albedo.assign(albedo.mul(mix(vec3(1), forestFloor, s.understory)));
     const basePorosity = mix(float(0.42), float(0.66), s.sem.b);
     const sedPorosity = s.sedW.x.mul(0.42).add(s.sedW.y.mul(0.55)).add(s.sedW.z.mul(0.42));
     const porosityFactor = mix(basePorosity, sedPorosity, s.sedBlend);

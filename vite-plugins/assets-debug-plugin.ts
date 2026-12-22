@@ -40,10 +40,11 @@ const TREE_BASE =
   'assets/environment/trees/families/evergreen_broadleaf_v1/b388bf77c0d7f53d936f421c292b1bc741e01ba2069482073b43df70cacb090b';
 
 const FOLIAGE_FAMILIES = [
-  'forest_fern_broadleaf_v1/df5a4dbb943a8c7801a885ffcd7460a375d3ac0023d3b6327114dbe7db27f7b8',
+  'woodland_herbs/1ad0956444d5dd0c731a77ab9bc8c83b2900887077c5f76357370687dd9bd2ca',
+  'forest_fern_broadleaf_v1/a319d479b65cfc5e89fa95424bdcc9ed8bc80539de0df0133b0f722ea1ece134',
   'meadow_flower_accent_v1/d4911cb935f3ad22302c8754e8d117fb64a02417064e7554fe539ea07ddea333',
-  'meadow_seed_grass_v1/dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f',
-  'woodland_low_shrub_v1/b2cae791f155480fb215d8519218699b0ad21d6eb6fde8aa4b235e926aecad6a',
+  'meadow_seed_grass_v1/baec21f0fdca11b2ac47a5b165c6f1375f50e215d47d5b65b8450a52c4f8e4c0',
+  'woodland_low_shrub_v1/17549ffee2ab29fb5e21ee9d57ab8afe82559a82671aeae18dfdb9f2e902b7d6',
 ] as const;
 
 const ROCK_BASE =
@@ -104,6 +105,8 @@ export function collectAllowedRuntimeAssets(
   };
 
   add('assets/textures/terrain/terrain_albedo_array.ktx2');
+  add('assets/textures/terrain/moss_detail.ktx2');
+  add('assets/textures/terrain/washed_stone.ktx2');
   add('assets/textures/terrain/terrain_normal_roughness_array.ktx2');
   add('assets/textures/terrain/terrain_sediment_albedo_array.ktx2');
   add('assets/textures/terrain/terrain_sediment_normal_roughness_array.ktx2');
@@ -140,9 +143,8 @@ export function collectAllowedRuntimeAssets(
     add(`${ROCK_BASE}/prototypes/rock_0${i}-near.glb`);
     add(`${ROCK_BASE}/prototypes/rock_0${i}-mid.glb`);
   }
-  for (const suffix of ['diff', 'nor_gl', 'rough']) {
-    add(`${ROCK_BASE}/source/textures/rock_moss_set_01_${suffix}_1k.jpg`);
-  }
+  add(`${ROCK_BASE}/source/textures/rock_moss_set_01_diff_1k.jpg`);
+  add(`${ROCK_BASE}/textures/normal_roughness.ktx2`);
 
   add('models/KayKit_Adventurers_2.0_FREE/Characters/gltf/Knight.glb');
   add('models/KayKit_Adventurers_2.0_FREE/Characters/gltf/knight_texture.png');

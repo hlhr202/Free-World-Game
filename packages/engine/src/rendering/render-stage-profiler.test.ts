@@ -42,6 +42,18 @@ function createFakeTimestampRenderer(trackTimestamp: boolean): WebGPURenderer {
 }
 
 describe('RenderStageProfiler CPU & WebGPU pass latency instrumentation', () => {
+  it('accepts a completed timestamp before the next frame begins', () => {
+    const profiler = new RenderStageProfiler();
+    profiler.attach(createFakeTimestampRenderer(true));
+    profiler.beginFrame();
+    profiler.beginRender('same-frame', new Scene(), new PerspectiveCamera(), null);
+    profiler.finishRender('same-frame');
+    profiler.endFrame(3);
+    profiler.ingestResolvedTimestamps(new Map([['same-frame', 1.25]]), null);
+    profiler.beginFrame();
+    expect(profiler.endFrame(3).totalGpuMs).toBeCloseTo(1.25);
+  });
+
   it('attributes tagged RenderTargets, lazy owner RenderTargets, ComputeNodes, and canvas output with zero unclassified passes', () => {
     const profiler = new RenderStageProfiler();
     const fakeRenderer = createFakeTimestampRenderer(true);

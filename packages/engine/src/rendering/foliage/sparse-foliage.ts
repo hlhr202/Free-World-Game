@@ -19,11 +19,16 @@ import type { AssetRegistry } from '../../core/asset-registry';
 import { DEFAULT_VEGETATION_CATALOG, type VegetationProfile } from '@free-world/shared';
 import type { TerrainWorkerSuccess } from '../../workers/terrain.worker';
 import type { ResolvedQualityPolicy } from '../quality';
-import type { GrassTerrainInput } from './grass-compute';
+import type { FoliageTerrainFields } from './foliage-direct-instancing';
+import { SPARSE_SPECIES_IDS, SPARSE_STRIDE } from '../../workers/terrain-ecosystem';
+import { ROCK_SHAPES, rockShape } from '../../workers/rock-shapes';
 import type { CloudShadowNodeInput } from './grass-material';
 import {
   buildSparsePrototypeVariants,
+  buildRockVariants,
+  RockWaterField,
   createStaticRockMaterial,
+  createShoreRockMaterial,
   createWindSparseFoliageMaterial,
   extractFirstMeshGeometry,
   type PrototypeVariant,
@@ -34,37 +39,49 @@ import { WildflowerSystem } from './wildflower-system';
 
 export type { RockInstanceMetadata, SparseFoliageDiagnostics };
 
-export const SPARSE_SPECIES_ORDER = [
-  'woodland_low_shrub_v1',
-  'forest_fern_broadleaf_v1',
-  'meadow_seed_grass_v1',
-  'meadow_flower_accent_v1',
-  'rock_moss_set_01_v1',
-] as const;
+export type SparseFamilyId = (typeof SPARSE_SPECIES_IDS)[number];
 
-export type SparseFamilyId = (typeof SPARSE_SPECIES_ORDER)[number];
-
-const VARIANT_COUNT = 6;
-const SPARSE_STRIDE = 8;
+const VARIANT_BUCKET_STRIDE = ROCK_SHAPES.length;
 const ROCK_SHADOW_DIST_SQ = 64 * 64;
 const ROCK_FAR_CULL_RADIUS_M = 220;
 const ROCK_FAR_CULL_DIST_SQ = ROCK_FAR_CULL_RADIUS_M * ROCK_FAR_CULL_RADIUS_M;
-const FOLIAGE_NEAR_DIST_SQ = 34 * 34;
+const NEAR_PROJECTED_RADIUS = 0.058;
+const FAR_PROJECTED_RADIUS = 0.025;
 const FOLIAGE_FAR_CULL_RADIUS_M = 96;
 const FOLIAGE_FAR_DIST_SQ = FOLIAGE_FAR_CULL_RADIUS_M * FOLIAGE_FAR_CULL_RADIUS_M;
 const SPARSE_GRID_CELL_SIZE_M = 64;
+const FOLIAGE_WINDOW_CELLS =
+  1 + Math.ceil((2 * FOLIAGE_FAR_CULL_RADIUS_M) / SPARSE_GRID_CELL_SIZE_M);
+const CELL_KEY_STRIDE = 4096;
 const SPARSE_GRID_CELL_OFFSET = 512;
 const REBIN_MOVE_SQ = 2.5 * 2.5;
 const REBIN_COS_THRESH = 0.994;
 
 function packSparseCellKey(cellX: number, cellZ: number): number {
-  return ((cellX + SPARSE_GRID_CELL_OFFSET) << 12) | ((cellZ + SPARSE_GRID_CELL_OFFSET) & 0xfff);
+  return (cellX + SPARSE_GRID_CELL_OFFSET) * CELL_KEY_STRIDE + cellZ + SPARSE_GRID_CELL_OFFSET;
+}
+
+function peakVisiblePopulation(cells: Map<number, number[]>): number {
+  const populations = new Map<number, number>();
+  let peak = 0;
+  for (const [cell, indices] of cells) {
+    for (let x = 0; x < FOLIAGE_WINDOW_CELLS; x++) {
+      for (let z = 0; z < FOLIAGE_WINDOW_CELLS; z++) {
+        const origin = cell - x * CELL_KEY_STRIDE - z;
+        const count = (populations.get(origin) ?? 0) + indices.length;
+        populations.set(origin, count);
+        peak = Math.max(peak, count);
+      }
+    }
+  }
+  return peak;
 }
 
 const ABOVE_GRASS_SPECIES_SCALE_BOOST: Readonly<Record<number, readonly [number, number]>> = {
   0: [1.28, 1.42],
   1: [1.34, 1.38],
-  2: [1.48, 1.66],
+  2: [1.2, 1.36],
+  5: [1.35, 1.35],
 };
 
 interface FamilyResources {
@@ -72,11 +89,11 @@ interface FamilyResources {
   speciesIndex: number;
   isRock: boolean;
   material: MeshStandardNodeMaterial;
+  shoreMaterial?: MeshStandardNodeMaterial;
   variants: PrototypeVariant[];
 }
 
-export type SparseTerrainInput = Pick<TerrainWorkerSuccess, 'sparseFoliage' | 'sparseCount'> &
-  Partial<GrassTerrainInput>;
+export type SparseTerrainInput = Pick<TerrainWorkerSuccess, 'sparseFoliage' | 'sparseCount'>;
 
 const makeRockMeta = (
   idx: number,
@@ -111,9 +128,13 @@ export class SparseFoliageSystem {
   readonly group: Group;
 
   private readonly wildflowers = new WildflowerSystem();
+  private readonly rockWater = new RockWaterField();
   private readonly families: FamilyResources[] = [];
   private readonly rockMetadata: RockInstanceMetadata[] = [];
-  private readonly variantSpatialGrids = new WeakMap<PrototypeVariant, Map<number, number[]>>();
+  private readonly instanceTransform = new Matrix4();
+  private readonly instanceRotation = new Quaternion();
+  private readonly instanceScale = new Vector3();
+  private readonly up = new Vector3(0, 1, 0);
   private readonly uWind = uniform(
     new Vector4(Math.cos(0.66), Math.sin(0.66), 0.42, 0.16 * Math.PI * 2),
   );
@@ -127,8 +148,9 @@ export class SparseFoliageSystem {
   private readonly projScreen = new Matrix4();
   private readonly testSphere = new Sphere();
   private hasCullState = false;
+  private lastFocalScale = 0;
 
-  private pendingPlacements: { data: Float32Array; count: number } | null = null;
+  private terrain: SparseTerrainInput | null = null;
   private foliageCount = 0;
   private rockCount = 0;
   private densityScale = 1.0;
@@ -146,11 +168,11 @@ export class SparseFoliageSystem {
     if (this.disposed || this.loaded) return;
     const artifacts = DEFAULT_VEGETATION_CATALOG.familyArtifacts;
 
-    for (const [sIdx, familyId] of SPARSE_SPECIES_ORDER.entries()) {
+    for (const [sIdx, familyId] of SPARSE_SPECIES_IDS.entries()) {
       const art = artifacts[familyId];
       if (!art) continue;
       const base = `/assets/environment/vegetation/families/${familyId}/${art.fingerprint}`;
-      const ids = art.variantIds.slice(0, VARIANT_COUNT);
+      const ids = art.variantIds;
 
       if (familyId === 'meadow_flower_accent_v1') {
         const [albedoTex, normRoughTex, [nearGltfs, midGltfs]] = await Promise.all([
@@ -177,19 +199,29 @@ export class SparseFoliageSystem {
 
       if (familyId === 'rock_moss_set_01_v1') {
         const texBase = `${base}/source/textures/rock_moss_set_01`;
-        const [diffTex, norTex, roughTex, [nearGltfs, midGltfs]] = await Promise.all([
-          assets.loadTexture(`${texBase}_diff_1k.jpg`, SRGBColorSpace),
-          assets.loadTexture(`${texBase}_nor_gl_1k.jpg`, NoColorSpace),
-          assets.loadTexture(`${texBase}_rough_1k.jpg`, NoColorSpace),
-          loadNearMidPair(assets, base, ids),
-        ]);
+        const [diffTex, normalRoughness, stoneTex, mossTex, [nearGltfs, midGltfs]] =
+          await Promise.all([
+            assets.loadTexture(`${texBase}_diff_1k.jpg`, SRGBColorSpace),
+            assets.loadKtx2(`${base}/textures/normal_roughness.ktx2`, NoColorSpace),
+            assets.loadKtx2('/assets/textures/terrain/washed_stone.ktx2', SRGBColorSpace),
+            assets.loadKtx2('/assets/textures/terrain/moss_detail.ktx2', NoColorSpace),
+            loadNearMidPair(assets, base, ids),
+          ]);
         if (this.disposed) return;
-        const mat = createStaticRockMaterial(diffTex, norTex, roughTex);
-        const variants = buildSparsePrototypeVariants(
+        const mat = createStaticRockMaterial(diffTex, normalRoughness, mossTex);
+        const shoreMaterial = createShoreRockMaterial(stoneTex, mossTex, this.rockWater);
+        const variants = buildRockVariants(
           nearGltfs.map((g) => g.scene),
           midGltfs.map((g) => g.scene),
         );
-        this.families.push({ familyId, speciesIndex: sIdx, isRock: true, material: mat, variants });
+        this.families.push({
+          familyId,
+          speciesIndex: sIdx,
+          isRock: true,
+          material: mat,
+          shoreMaterial,
+          variants,
+        });
       } else {
         const [albedoTex, normRoughTex, [nearGltfs, midGltfs]] = await Promise.all([
           assets.loadKtx2(`${base}/textures/atlas_albedo.ktx2`, SRGBColorSpace),
@@ -200,7 +232,7 @@ export class SparseFoliageSystem {
         const mat = createWindSparseFoliageMaterial(
           albedoTex,
           normRoughTex,
-          sIdx === 0 ? 0.72 : 0.92,
+          familyId,
           this.uWind,
           this.uTime,
           this.uPrevTime,
@@ -220,40 +252,28 @@ export class SparseFoliageSystem {
     }
 
     this.loaded = true;
-    if (this.pendingPlacements) {
-      this.rebuildInstances(this.pendingPlacements.data, this.pendingPlacements.count);
-    }
+    if (this.terrain) this.rebuildInstances(this.terrain.sparseFoliage, this.terrain.sparseCount);
   }
 
-  applyTerrainData(data: SparseTerrainInput): void {
+  applyTerrainData(data: SparseTerrainInput, fields: FoliageTerrainFields): void {
     if (this.disposed) return;
-    if (
-      data.domain &&
-      data.heights513 &&
-      data.normals513 &&
-      data.semantic513 &&
-      data.vegMacro513 &&
-      data.moisture513 &&
-      data.exposure513 &&
-      data.gameplayMask513
-    ) {
-      this.wildflowers.applyTerrainData(data as GrassTerrainInput);
-    }
-    this.pendingPlacements = { data: data.sparseFoliage, count: data.sparseCount };
+    this.wildflowers.applyTerrainData(fields);
+    this.rockWater.bind(fields);
+    this.updateRockMetadata(data.sparseFoliage, data.sparseCount);
+    this.terrain = { sparseFoliage: data.sparseFoliage, sparseCount: data.sparseCount };
     if (this.loaded) {
       this.rebuildInstances(data.sparseFoliage, data.sparseCount);
-    } else {
-      this.extractRockMetadataOnly(data.sparseFoliage, data.sparseCount);
     }
   }
 
-  private extractRockMetadataOnly(placements: Float32Array, count: number): void {
+  private updateRockMetadata(placements: Float32Array, count: number): void {
     this.rockMetadata.length = 0;
     for (let i = 0; i < count; i++) {
       const o = i * SPARSE_STRIDE;
       if (Math.round(placements[o + 6] ?? -1) !== 4) continue;
       const [sXZ, sY] = [placements[o + 4] ?? 1, placements[o + 5] ?? 1];
-      const vr = Math.min(VARIANT_COUNT - 1, Math.max(0, Math.round(placements[o + 7] ?? 0)));
+      const vr = placements[o + 7] ?? -1;
+      const [hx, hy, hz] = rockShape(vr).halfSizeM;
       this.rockMetadata.push(
         makeRockMeta(
           i,
@@ -264,9 +284,9 @@ export class SparseFoliageSystem {
           sXZ,
           sY,
           vr,
-          0.85 * sXZ,
-          0.65 * sY,
-          0.85 * sXZ,
+          hx * sXZ,
+          hy * sY,
+          hz * sXZ,
         ),
       );
     }
@@ -274,34 +294,23 @@ export class SparseFoliageSystem {
   }
 
   private rebuildInstances(placements: Float32Array, count: number): void {
-    this.rockMetadata.length = 0;
-    this.foliageCount = 0;
-    this.rockCount = 0;
+    this.foliageCount = count - this.rockCount;
 
     const buckets: number[][] = Array.from(
-      { length: SPARSE_SPECIES_ORDER.length * VARIANT_COUNT },
+      { length: SPARSE_SPECIES_IDS.length * VARIANT_BUCKET_STRIDE },
       () => [],
     );
     for (let i = 0; i < count; i++) {
       const o = i * SPARSE_STRIDE;
       const sp = Math.round(placements[o + 6] ?? -1);
-      const vr = Math.min(VARIANT_COUNT - 1, Math.max(0, Math.round(placements[o + 7] ?? 0)));
-      if (sp >= 0 && sp < SPARSE_SPECIES_ORDER.length) {
-        buckets[sp * VARIANT_COUNT + vr]?.push(i);
+      const vr = placements[o + 7] ?? -1;
+      if (sp >= 0 && sp < SPARSE_SPECIES_IDS.length) {
+        buckets[sp * VARIANT_BUCKET_STRIDE + vr]?.push(i);
       }
     }
 
-    const [mat4, pos, quat, scale, up] = [
-      new Matrix4(),
-      new Vector3(),
-      new Quaternion(),
-      new Vector3(),
-      new Vector3(0, 1, 0),
-    ];
-
     for (const fam of this.families) {
       const sp = fam.speciesIndex;
-      const boost = ABOVE_GRASS_SPECIES_SCALE_BOOST[sp] ?? [1.0, 1.0];
       for (const [vr, variant] of fam.variants.entries()) {
         for (const old of [variant.instancedMesh, variant.farInstancedMesh]) {
           if (old) {
@@ -311,31 +320,16 @@ export class SparseFoliageSystem {
         }
         variant.instancedMesh = null;
         variant.farInstancedMesh = null;
-        variant.matrices.length = 0;
-        variant.positions.length = 0;
-        const gridMap = new Map<number, number[]>();
-        this.variantSpatialGrids.set(variant, gridMap);
+        const gridMap = variant.placementCells;
+        gridMap.clear();
 
-        const indices = buckets[sp * VARIANT_COUNT + vr];
+        const indices = buckets[sp * VARIANT_BUCKET_STRIDE + vr];
         if (!indices || indices.length === 0) continue;
 
         for (const placementIdx of indices) {
           const o = placementIdx * SPARSE_STRIDE;
-          const [x, y, z, yaw] = [
-            placements[o] ?? 0,
-            placements[o + 1] ?? 0,
-            placements[o + 2] ?? 0,
-            placements[o + 3] ?? 0,
-          ];
-          const sXZ = (placements[o + 4] ?? 1) * boost[0];
-          const sY = (placements[o + 5] ?? 1) * boost[1];
-          pos.set(x, y, z);
-          quat.setFromAxisAngle(up, yaw);
-          scale.set(sXZ, sY, sXZ);
-          mat4.compose(pos, quat, scale);
-          const localVariantIdx = variant.positions.length;
-          variant.matrices.push(mat4.clone());
-          variant.positions.push(new Vector3(x, y, z));
+          const x = placements[o] ?? 0;
+          const z = placements[o + 2] ?? 0;
           const cellKey = packSparseCellKey(
             Math.floor(x / SPARSE_GRID_CELL_SIZE_M),
             Math.floor(z / SPARSE_GRID_CELL_SIZE_M),
@@ -345,24 +339,13 @@ export class SparseFoliageSystem {
             cellBucket = [];
             gridMap.set(cellKey, cellBucket);
           }
-          cellBucket.push(localVariantIdx);
-
-          if (fam.isRock) {
-            const [hx, hy, hz] = [
-              variant.baseHalfExtents[0] * sXZ,
-              variant.baseHalfExtents[1] * sY,
-              variant.baseHalfExtents[2] * sXZ,
-            ];
-            this.rockMetadata.push(
-              makeRockMeta(placementIdx, x, y, z, yaw, sXZ, sY, vr, hx, hy, hz),
-            );
-            this.rockCount++;
-          } else {
-            this.foliageCount++;
-          }
+          cellBucket.push(o);
         }
 
-        const nearMesh = new InstancedMesh(variant.geometry, fam.material, indices.length);
+        const capacity = fam.isRock ? indices.length : peakVisiblePopulation(gridMap);
+        const material =
+          fam.shoreMaterial && rockShape(vr).form === 'rounded' ? fam.shoreMaterial : fam.material;
+        const nearMesh = new InstancedMesh(variant.geometry, material, capacity);
         nearMesh.name = `${fam.familyId}_v${vr}_near`;
         nearMesh.castShadow = fam.isRock;
         nearMesh.receiveShadow = true;
@@ -371,8 +354,8 @@ export class SparseFoliageSystem {
 
         const farMesh = new InstancedMesh(
           variant.midGeometry ?? variant.geometry,
-          fam.material,
-          indices.length,
+          material,
+          capacity,
         );
         farMesh.name = `${fam.familyId}_v${vr}_mid`;
         farMesh.castShadow = false;
@@ -391,6 +374,8 @@ export class SparseFoliageSystem {
   }
 
   private rebinForCamera(camPos: Vector3, camera: Camera | null): void {
+    if (!this.terrain) return;
+    const placements = this.terrain.sparseFoliage;
     this.lastCullPos.copy(camPos);
     if (camera) {
       camera.updateMatrixWorld();
@@ -400,9 +385,13 @@ export class SparseFoliageSystem {
       this.hasCullState = true;
     }
     const ratio = Math.min(1.0, this.densityScale);
+    this.lastFocalScale = camera?.projectionMatrix.elements[5] ?? 1;
 
     for (const fam of this.families) {
-      const nearSq = fam.isRock ? ROCK_SHADOW_DIST_SQ : FOLIAGE_NEAR_DIST_SQ;
+      const boost = ABOVE_GRASS_SPECIES_SCALE_BOOST[fam.speciesIndex] ?? [1, 1];
+      const limit = fam.isRock
+        ? placements.length
+        : Math.floor(this.terrain.sparseCount * ratio) * SPARSE_STRIDE;
       const farRadiusM = fam.isRock ? ROCK_FAR_CULL_RADIUS_M : FOLIAGE_FAR_CULL_RADIUS_M;
       const farSq = fam.isRock ? ROCK_FAR_CULL_DIST_SQ : FOLIAGE_FAR_DIST_SQ;
       const guardR = fam.isRock ? 8.0 : 3.5;
@@ -413,11 +402,10 @@ export class SparseFoliageSystem {
 
       for (const v of fam.variants) {
         if (!v.instancedMesh || !v.farInstancedMesh) continue;
-        const limit = fam.isRock ? v.positions.length : Math.floor(v.positions.length * ratio);
-        const gridMap = this.variantSpatialGrids.get(v);
+        const gridMap = v.placementCells;
         let [nearCnt, farCnt] = [0, 0];
 
-        if (gridMap && limit > 0) {
+        if (limit > 0) {
           for (let cz = minCellZ; cz <= maxCellZ; cz++) {
             for (let cx = minCellX; cx <= maxCellX; cx++) {
               const cellIndices = gridMap.get(packSparseCellKey(cx, cz));
@@ -425,21 +413,32 @@ export class SparseFoliageSystem {
               for (let k = 0; k < cellIndices.length; k++) {
                 const i = cellIndices[k];
                 if (i === undefined || i >= limit) continue;
-                const p = v.positions[i];
-                const matrix = v.matrices[i];
-                if (!p || !matrix) continue;
+                const p = this.testSphere.center.set(
+                  placements[i] ?? 0,
+                  placements[i + 1] ?? 0,
+                  placements[i + 2] ?? 0,
+                );
                 const dSq = p.distanceToSquared(camPos);
                 if (dSq > farSq) continue;
+                const sY = (placements[i + 5] ?? 1) * boost[1];
+                const projectedRadiusSq = (v.baseRadius * sY * this.lastFocalScale) ** 2;
+                if (!fam.isRock && projectedRadiusSq < dSq * FAR_PROJECTED_RADIUS ** 2) continue;
+                const nearSq = fam.isRock
+                  ? ROCK_SHADOW_DIST_SQ
+                  : projectedRadiusSq / NEAR_PROJECTED_RADIUS ** 2;
                 const keepOffscreenRockShadowCaster = fam.isRock && dSq <= nearSq;
-                if (keepOffscreenRockShadowCaster) {
-                  v.instancedMesh.setMatrixAt(nearCnt++, matrix);
-                  continue;
-                }
-                if (camera) {
-                  this.testSphere.center.copy(p);
+                if (camera && !keepOffscreenRockShadowCaster) {
                   this.testSphere.radius = guardR;
                   if (!this.frustum.intersectsSphere(this.testSphere)) continue;
                 }
+                const sXZ = (placements[i + 4] ?? 1) * boost[0];
+                this.instanceRotation.setFromAxisAngle(this.up, placements[i + 3] ?? 0);
+                this.instanceScale.set(sXZ, sY, sXZ);
+                const matrix = this.instanceTransform.compose(
+                  p,
+                  this.instanceRotation,
+                  this.instanceScale,
+                );
                 if (dSq <= nearSq) v.instancedMesh.setMatrixAt(nearCnt++, matrix);
                 else v.farInstancedMesh.setMatrixAt(farCnt++, matrix);
               }
@@ -494,7 +493,8 @@ export class SparseFoliageSystem {
       camera.getWorldDirection(this.tmpDir);
       const moved = camera.position.distanceToSquared(this.lastCullPos) > REBIN_MOVE_SQ;
       const turned = this.tmpDir.dot(this.lastCullDir) < REBIN_COS_THRESH;
-      if (!this.hasCullState || densityChanged || moved || turned) {
+      const zoomed = camera.projectionMatrix.elements[5] !== this.lastFocalScale;
+      if (!this.hasCullState || densityChanged || moved || turned || zoomed) {
         this.rebinForCamera(camera.position, camera);
       }
       if (renderer) this.wildflowers.update(renderer, camera, policy, focusPosition);
@@ -507,15 +507,20 @@ export class SparseFoliageSystem {
 
   getDiagnostics(): SparseFoliageDiagnostics {
     let meshBatchCount = this.wildflowers.getMeshBatchCount();
+    let visiblePlantCount = 0;
     for (const fam of this.families) {
       for (const v of fam.variants) {
+        if (!fam.isRock)
+          visiblePlantCount += (v.instancedMesh?.count ?? 0) + (v.farInstancedMesh?.count ?? 0);
         if (v.instancedMesh?.visible && v.instancedMesh.count > 0) meshBatchCount++;
         if (v.farInstancedMesh?.visible && v.farInstancedMesh.count > 0) meshBatchCount++;
       }
     }
     return {
       loaded: this.loaded,
-      foliageInstanceCount: this.foliageCount + this.wildflowers.getCandidateCount(),
+      foliageInstanceCount: this.foliageCount,
+      visiblePlantCount,
+      wildflowerCandidateCount: this.wildflowers.getCandidateCount(),
       rockInstanceCount: this.rockCount,
       meshBatchCount,
       densityScale: this.densityScale,
@@ -538,6 +543,7 @@ export class SparseFoliageSystem {
         v.midGeometry?.dispose();
       }
       fam.material.dispose();
+      fam.shoreMaterial?.dispose();
     }
     this.families.length = 0;
     this.rockMetadata.length = 0;

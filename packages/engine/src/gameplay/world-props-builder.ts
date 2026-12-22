@@ -71,11 +71,7 @@ export function registerRockStaticColliders(
         {
           kind: 'cuboid',
           halfExtents: [...rock.halfExtents],
-          position: [
-            rock.position[0],
-            rock.position[1] + rock.halfExtents[1] * 0.5,
-            rock.position[2],
-          ],
+          position: [...rock.position],
           rotation: [quat.x, quat.y, quat.z, quat.w],
         },
         COLLISION_GROUP_STATIC_ENV,

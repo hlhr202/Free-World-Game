@@ -19,7 +19,25 @@ common=(
   --upper_left_maps_to_s0t0
 )
 
+if [[ "$encode_mode" == "rocks" ]]; then
+  moss_archive="${3:?需要提供 Moss001_1K-JPG.zip 的路径}"
+  rock_family="${4:?需要提供岩石家族目录}"
+  rock_source="$rock_family/source/textures/rock_moss_set_01"
+  mkdir -p "$rock_family/textures"
+  "$magick_bin" "${rock_source}_nor_gl_1k.jpg" "${rock_source}_rough_1k.jpg" \
+    -alpha off -compose CopyOpacity -composite "PNG32:$array_tmp/rock.png"
+  "$toktx_bin" "${common[@]}" --assign_oetf linear -- "$rock_family/textures/normal_roughness.ktx2" "$array_tmp/rock.png"
+  unzip -qj "$moss_archive" 'Moss001_1K-JPG_NormalGL.jpg' 'Moss001_1K-JPG_Displacement.jpg' -d "$array_tmp"
+  "$magick_bin" "$array_tmp/Moss001_1K-JPG_NormalGL.jpg" -resize 512x512 -channel RG -separate +channel \
+    \( "$terrain_dir/moss_001.jpg" -colorspace Gray \) \
+    \( "$array_tmp/Moss001_1K-JPG_Displacement.jpg" -resize 512x512 -virtual-pixel tile -blur 0x13 -level 35%,53% \) \
+    -channel RGBA -combine "PNG32:$array_tmp/moss.png"
+  "$toktx_bin" "${common[@]}" --assign_oetf linear -- "$terrain_dir/moss_detail.ktx2" "$array_tmp/moss.png"
+fi
+
 if [[ "$encode_mode" == "all" || "$encode_mode" == "base" ]]; then
+  "$magick_bin" "$terrain_dir/rock_color.jpg" -resize 512x512 -colorspace Gray -colorspace sRGB -type TrueColor "PNG24:$array_tmp/washed-stone.png"
+  "$toktx_bin" "${common[@]}" --assign_oetf srgb -- "$terrain_dir/washed_stone.ktx2" "$array_tmp/washed-stone.png"
   for layer in grass dirt_path rock; do
     "$toktx_bin" "${common[@]}" --assign_oetf srgb \
       -- "$terrain_dir/${layer}_color.ktx2" "$terrain_dir/${layer}_color.jpg"

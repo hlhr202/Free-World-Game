@@ -7,7 +7,6 @@ import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler'
 import {
   buildFoliageFieldTextures,
   createPlaceholderFoliageTextures,
-  makeNearestTex,
   toInstancedGeometry,
   updateDirectRingBatches,
   type FoliageFieldTextureTuple,
@@ -25,8 +24,6 @@ import {
   type CloudShadowNodeInput,
   type GrassMaterialHandle,
 } from './grass-material';
-
-export { makeNearestTex };
 
 export const GRASS_WORKGROUP_SIZE = 64;
 export const GRASS_INSTANCE_STRIDE_FLOATS = 16;
@@ -52,7 +49,6 @@ export interface GrassSystemDiagnostics {
   cullDistanceM: number;
   directInstancing?: boolean | undefined;
 }
-export type GrassTerrainInput = FoliageTerrainFieldInput;
 
 type N2 = THREE.Node<'vec2'>;
 type N4 = THREE.Node<'vec4'>;
@@ -162,13 +158,15 @@ function buildScatterCompute(
       const expFade = F(1.0).sub(tsl.smoothstep(uEco.w.sub(0.12), uEco.w.add(0.05), eco.g));
       const ecoWeight = slopeFade.mul(semFade).mul(roadFade).mul(moistFade).mul(expFade);
       const ecoOk = ecoWeight.greaterThan(0.005).and(veg.g.greaterThan(0.01)).and(dryShoreOk);
+      const understory = tsl.smoothstep(F(0.08), F(0.86), veg.r);
       const worldLockedSurvivalProb = sel(
         dryShoreOk,
         clp(
           uDen.x
             .mul(max(veg.g, F(0.65)))
             .mul(ecoWeight)
-            .mul(F(1.0).sub(veg.b.mul(0.16))),
+            .mul(F(1.0).sub(veg.b.mul(0.5)))
+            .mul(F(1.0).sub(understory.mul(0.48))),
           0.0,
           1.0,
         ),
@@ -224,7 +222,9 @@ function buildScatterCompute(
               .mul(F(1.95).add(sv.mul(0.85)))
               .mul(hDist)
               .mul(subSink)
-              .mul(shoreHeightTaper),
+              .mul(shoreHeightTaper)
+              .mul(F(1).sub(veg.b.mul(0.29)))
+              .mul(F(1).sub(understory.mul(0.44))),
             F(0.002),
           );
           const rX = V3(cy, F(0.0), sy);
@@ -403,8 +403,8 @@ export class GrassSystem {
     tagRenderStageResource(this.scatterCompute, RENDER_STAGES.grassCullCompute);
   }
 
-  applyTerrainData(data: GrassTerrainInput): void {
-    if (this.disposed) return;
+  applyTerrainData(data: FoliageTerrainFieldInput) {
+    if (this.disposed) throw new Error('草海已释放，无法绑定地形');
     const {
       originX: ox,
       originZ: oz,
@@ -415,7 +415,8 @@ export class GrassSystem {
     } = data.domain;
     this.uDomain.value.set(ox, oz, ex, ez);
     this.uGridMeta.value.set(sx, sz, sx - 1, 0);
-    const { textures: next, minY, maxY } = buildFoliageFieldTextures(data);
+    const fields = buildFoliageFieldTextures(data);
+    const { textures: next, minY, maxY } = fields;
     this.terrainMinY = minY;
     this.terrainMaxY = maxY;
     for (const i of [0, 1, 2, 3, 4] as const) {
@@ -426,6 +427,7 @@ export class GrassSystem {
     this.terrainReady = true;
     this.terrainRevision++;
     this.lastScatterState[0] = Number.NaN;
+    return fields;
   }
 
   applyVegetationProfile(profile: VegetationProfile): void {

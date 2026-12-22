@@ -340,9 +340,9 @@ export function orchestrateWorldBoot(ctx: WorldBootOrchestrationContext): () => 
       }).then((res) => {
         if (signal.aborted) return;
         ctx.terrainSystem.applyWorkerResponse(res);
-        ctx.grassSystem.applyTerrainData(res);
+        const fields = ctx.grassSystem.applyTerrainData(res);
         ctx.forestSystem.applyTrees(res.trees, res.treeCount);
-        ctx.sparseFoliageSystem.applyTerrainData(res);
+        ctx.sparseFoliageSystem.applyTerrainData(res, fields);
         ctx.atmosphere.setTerrainHeightfield({
           heights: res.heights513,
           originXzM: [res.domain.originX, res.domain.originZ],

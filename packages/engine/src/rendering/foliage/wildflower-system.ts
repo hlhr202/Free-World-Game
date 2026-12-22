@@ -5,25 +5,22 @@ import { shouldAvoidIndirectDraws } from '../gpu-diagnostics';
 import type { ResolvedQualityPolicy } from '../quality';
 import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 import {
-  buildFoliageFieldTextures,
   buildWildflowerClusterGeometry,
   createPlaceholderFoliageTextures,
   toInstancedGeometry,
   updateDirectRingBatches,
   type FoliageFieldTextureTuple,
+  type FoliageTerrainFields,
   type WildflowerStemSlot,
 } from './foliage-direct-instancing';
 import {
   DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
   configureFoliageTextureAnisotropy,
 } from './foliage-specular-aa';
-import type { GrassTerrainInput } from './grass-compute';
 import {
   createWildflowerClusterMaterial,
   type SparseFoliageNodeMaterial,
 } from './sparse-foliage-material';
-
-export { buildWildflowerClusterGeometry, type WildflowerStemSlot };
 
 const WORKGROUP_SIZE = 64;
 const BASE_SPACING_M = 0.52;
@@ -192,7 +189,9 @@ function buildWildflowerScatterCompute(
       const slopeW = sst(F(0.66), F(0.84), norm.y);
       const grassW = sst(F(0.14), F(0.45), sem.r).mul(sst(F(0.02), F(0.25), veg.g));
       const roadW = F(1.0).sub(sst(F(0.02), F(0.32), max(veg.a, eco.b)));
-      const canopyW = F(1.0).sub(veg.b.mul(0.42));
+      const canopyW = F(1.0)
+        .sub(veg.b.mul(0.85))
+        .mul(F(1).sub(sst(F(0.06), F(0.74), veg.r).mul(0.9)));
 
       const domainWarpX = wx.add(sin(wz.mul(0.09)).mul(5.5));
       const domainWarpZ = wz.add(cos(wx.mul(0.085)).mul(5.5));
@@ -293,7 +292,7 @@ export class WildflowerSystem {
   ];
   private readonly countStorage: THREE.StorageBufferAttribute;
   private readonly instancedGeos: THREE.InstancedBufferGeometry[] = [];
-  private readonly textures: FoliageFieldTextureTuple;
+  private readonly placeholderTextures: FoliageFieldTextureTuple;
   private readonly texNodes: TexNodeTuple;
   private readonly uDomain = tsl.uniform(new THREE.Vector4(-800, -800, 1600, 1600));
   private readonly uGrid = tsl.uniform(new THREE.Vector4(513, 513, 512, 0));
@@ -342,13 +341,13 @@ export class WildflowerSystem {
     this.countStorage = this.avoidIndirect
       ? new THREE.StorageBufferAttribute(new Uint32Array(20), 1)
       : new THREE.IndirectStorageBufferAttribute(new Uint32Array(20), 1);
-    this.textures = createPlaceholderFoliageTextures(200);
+    this.placeholderTextures = createPlaceholderFoliageTextures(200);
     this.texNodes = [
-      tsl.texture<'vec4'>(this.textures[0]),
-      tsl.texture<'vec4'>(this.textures[1]),
-      tsl.texture<'vec4'>(this.textures[2]),
-      tsl.texture<'vec4'>(this.textures[3]),
-      tsl.texture<'vec4'>(this.textures[4]),
+      tsl.texture<'vec4'>(this.placeholderTextures[0]),
+      tsl.texture<'vec4'>(this.placeholderTextures[1]),
+      tsl.texture<'vec4'>(this.placeholderTextures[2]),
+      tsl.texture<'vec4'>(this.placeholderTextures[3]),
+      tsl.texture<'vec4'>(this.placeholderTextures[4]),
     ];
     const indAtom = tsl.storage<'uint'>(this.countStorage, 'uint', 20).toAtomic();
     const instBufs: [StorageV4, StorageV4, StorageV4, StorageV4] = [
@@ -475,7 +474,7 @@ export class WildflowerSystem {
     this.assetsReady = true;
   }
 
-  applyTerrainData(data: GrassTerrainInput): void {
+  applyTerrainData(data: FoliageTerrainFields): void {
     if (this.disposed) return;
     const {
       originX: ox,
@@ -487,12 +486,10 @@ export class WildflowerSystem {
     } = data.domain;
     this.uDomain.value.set(ox, oz, ex, ez);
     this.uGrid.value.set(sx, sz, sx - 1, 0);
-    const { textures: next, minY, maxY } = buildFoliageFieldTextures(data);
+    const { textures: next, minY, maxY } = data;
     this.terrainMinY = minY;
     this.terrainMaxY = maxY;
     for (const i of [0, 1, 2, 3, 4] as const) {
-      this.textures[i].dispose();
-      this.textures[i] = next[i];
       this.texNodes[i].value = next[i];
     }
     this.terrainReady = true;
@@ -610,7 +607,7 @@ export class WildflowerSystem {
     this.scatterCompute.dispose();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
-    for (const t of this.textures) t.dispose();
+    for (const t of this.placeholderTextures) t.dispose();
     for (const mesh of this.meshes) this.group.remove(mesh);
   }
 }

@@ -4,6 +4,7 @@ import { TerrainSystem } from '../rendering/terrain/terrain-system';
 import { buildTerrainWorkerPayload } from '../workers/terrain.worker';
 import { COLLISION_GROUPS, PhysicsWorld } from './physics-world';
 import { ProjectileManager } from '../gameplay/weapons/projectiles';
+import { registerRockStaticColliders } from '../gameplay/world-props-builder';
 import type { PhysicsQueryAdapter } from '../gameplay/weapons/weapon-types';
 
 function evaluateAnalyticSlopeHeight(x: number, z: number): number {
@@ -22,6 +23,31 @@ describe('physics-world challenger probes', () => {
     worlds.push(pw);
     return pw;
   }
+
+  it('places a rotated slab collider at its mesh center with the long edge along world X', async () => {
+    const world = await createWorld();
+    registerRockStaticColliders(
+      [
+        {
+          id: 'slab',
+          position: [10, 2, -4],
+          yawRadians: Math.PI / 2,
+          scaleXZ: 2,
+          scaleY: 2,
+          variantIndex: 6,
+          halfExtents: [1.74, 0.76, 3.84],
+          boundingRadiusM: Math.hypot(1.74, 0.76, 3.84),
+        },
+      ],
+      world,
+      [],
+    );
+    const topAt = (x: number, z: number) =>
+      world.castRay([x, 10, z], [0, -1, 0], 20, COLLISION_GROUPS.STATIC_ENV);
+    expect(topAt(13.8, -4)?.point.y).toBeCloseTo(2.76, 3);
+    expect(topAt(13.9, -4)).toBeNull();
+    expect(topAt(10, -2.2)).toBeNull();
+  });
 
   it('preserves (x, z) vs (z, x) orientation on non-square and 513x513 terrain heightfields', async () => {
     const pw = await createWorld();

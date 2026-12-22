@@ -5,19 +5,22 @@ import {
   Mesh,
   MeshStandardNodeMaterial,
   RepeatWrapping,
+  SphereGeometry,
   Vector3,
   type BufferGeometry,
   type Group,
   type InstancedMesh,
-  type Matrix4,
   type Node,
   type NodeBuilder,
   type StorageBufferAttribute,
-  type Texture,
+  Texture,
   type UniformNode,
-  type Vector4,
+  Vector4,
 } from 'three/webgpu';
 import * as tsl from 'three/tsl';
+import type { SparseSpeciesId } from '../../workers/terrain-ecosystem';
+import { ROCK_SHAPES } from '../../workers/rock-shapes';
+import type { FoliageTerrainFields } from './foliage-direct-instancing';
 import {
   DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY,
   applyNormalVarianceRoughnessAa,
@@ -41,6 +44,8 @@ export interface RockInstanceMetadata {
 export interface SparseFoliageDiagnostics {
   loaded: boolean;
   foliageInstanceCount: number;
+  visiblePlantCount: number;
+  wildflowerCandidateCount: number;
   rockInstanceCount: number;
   meshBatchCount: number;
   densityScale: number;
@@ -49,12 +54,10 @@ export interface SparseFoliageDiagnostics {
 export interface PrototypeVariant {
   geometry: BufferGeometry;
   midGeometry: BufferGeometry | null;
-  baseHalfExtents: [number, number, number];
   baseRadius: number;
   instancedMesh: InstancedMesh | null;
   farInstancedMesh: InstancedMesh | null;
-  matrices: Matrix4[];
-  positions: Vector3[];
+  placementCells: Map<number, number[]>;
 }
 
 export function extractFirstMeshGeometry(root: Group): BufferGeometry | null {
@@ -89,12 +92,10 @@ export function buildSparsePrototypeVariants(
     return {
       geometry,
       midGeometry,
-      baseHalfExtents: [hx, hy, hz],
       baseRadius: Math.hypot(hx, hy, hz),
       instancedMesh: null,
       farInstancedMesh: null,
-      matrices: [],
-      positions: [],
+      placementCells: new Map(),
     };
   });
 }
@@ -111,6 +112,7 @@ const SECONDARY_STEM_HANDOFF_RANGE_M = [35.5, 44.0] as const;
 const SPARSE_DERIVATIVE_ALPHA_SCALE = 8.0;
 const SPARSE_MAX_DERIVATIVE_ALPHA_BOOST = 0.55;
 const SPARSE_ALPHA_CUTOFF = 0.38;
+const FERN_TIP_TINT_WEIGHT = 0.075;
 const WILDFLOWER_DERIVATIVE_ALPHA_SCALE = 9.0;
 const WILDFLOWER_MAX_DERIVATIVE_ALPHA_BOOST = 0.52;
 const WILDFLOWER_MIP_BOOST_DISTANCE_RANGE_M = [8.0, 28.0] as const;
@@ -258,12 +260,134 @@ export class SparseFoliageNodeMaterial extends MeshStandardNodeMaterial {
   }
 }
 
+export function buildRockVariants(near: Group[], mid: Group[]): PrototypeVariant[] {
+  return ROCK_SHAPES.map((shape) => {
+    const { halfSizeM, form } = shape;
+    const shapeGeometry = (scans: Group[], segments: number) => {
+      let geometry: BufferGeometry;
+      if (shape.form === 'rounded') {
+        geometry = new SphereGeometry(1, segments, segments / 2);
+      } else {
+        const scene = scans[shape.scan];
+        const source = scene && extractFirstMeshGeometry(scene);
+        if (!source) throw new Error(`缺少岩石扫描网格：${shape.scan}`);
+        geometry = source.clone();
+      }
+      const positions = geometry.getAttribute('position');
+      if (form !== 'scan') {
+        for (let i = 0; i < positions.count; i++) {
+          const x = positions.getX(i);
+          const y = positions.getY(i);
+          const z = positions.getZ(i);
+          if (shape.form === 'rounded') {
+            const wear =
+              0.045 * Math.sin(4 * x + 2 * z + shape.taper * 12) * Math.cos(3 * z - 2 * y) +
+              0.025 * Math.sin(5 * y - 4 * z + 3 * x);
+            const shoulder = 1 + 0.22 * y * y - 0.09 * y + wear;
+            const width = shoulder * (1 + shape.taper * z + 0.09 * x * z);
+            const crown =
+              y * (1 + 0.16 * (1 - y * y) + wear) + shape.tilt * z + 0.17 * x * z - 0.09 * x;
+            positions.setXYZ(i, x * width + 0.1 * z * z, crown, z * shoulder);
+          }
+          if (form === 'slab') positions.setXYZ(i, x, Math.tanh(2.2 * y) + 0.16 * z, z);
+          if (form === 'ridge')
+            positions.setXYZ(i, x + 0.24 * y, y - 0.42 * Math.abs(x) + 0.29 * z, z);
+          if (form === 'block')
+            positions.setXYZ(i, Math.tanh(1.45 * x), y - 0.18 * x, Math.tanh(1.6 * z));
+        }
+        geometry.computeVertexNormals();
+      }
+      geometry.center();
+      const size = geometry.boundingBox?.getSize(new Vector3());
+      if (!size) throw new Error(`无法计算岩石尺寸：${form}`);
+      geometry.scale(
+        (2 * halfSizeM[0]) / size.x,
+        (2 * halfSizeM[1]) / size.y,
+        (2 * halfSizeM[2]) / size.z,
+      );
+      return geometry;
+    };
+    return {
+      geometry: shapeGeometry(near, 40),
+      midGeometry: shapeGeometry(mid, 16),
+      baseRadius: Math.hypot(...halfSizeM),
+      instancedMesh: null,
+      farInstancedMesh: null,
+      placementCells: new Map(),
+    };
+  });
+}
+
+export class RockWaterField {
+  readonly heightWater = texture(new Texture());
+  readonly domain = tsl.uniform(new Vector4());
+  readonly grid = tsl.uniform(new Vector4());
+
+  bind(fields: FoliageTerrainFields): void {
+    const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = fields.domain;
+    this.domain.value.set(originX, originZ, extentX, extentZ);
+    this.grid.value.set(samplesX - 1, samplesZ - 1, 0, 0);
+    this.heightWater.value = fields.textures[0];
+  }
+
+  surfaceHeight() {
+    const coord = clamp(
+      tsl.positionWorld.xz.sub(this.domain.xy).div(this.domain.zw),
+      vec2(0),
+      vec2(1),
+    ).mul(this.grid.xy);
+    const cell = tsl.floor(coord);
+    const f = tsl.fract(coord);
+    const sample = (x: number, z: number) =>
+      tsl.textureLoad(
+        this.heightWater,
+        tsl.ivec2(tsl.min(cell.add(vec2(x, z)), this.grid.xy)),
+        tsl.int(0),
+      ).g;
+    return mix(mix(sample(0, 0), sample(1, 0), f.x), mix(sample(0, 1), sample(1, 1), f.x), f.y);
+  }
+}
+
+function applyRockMoss(
+  mat: SparseFoliageNodeMaterial,
+  mossTex: Texture,
+  stoneNormal: Node<'vec3'>,
+  stone: Node<'vec3'>,
+  roughness: Node<'float'>,
+  habitat: Node<'float'>,
+) {
+  const world = tsl.positionWorld;
+  const projection = vec2(-0.34, -0.77);
+  const mossUv = world.xz.add(world.y.mul(projection)).mul(0.78);
+  const detail = texture(mossTex, mossUv);
+  const patch = detail.a.mul(0.69).add(detail.b.mul(0.31));
+  const normal = tsl.normalWorldGeometry;
+  const facing = tsl.abs(normal.y.sub(dot(normal.xz, projection)));
+  const cover = smoothstep(0.62, 0.775, patch)
+    .mul(habitat)
+    .mul(smoothstep(0.24, 0.56, facing));
+  const moss = vec3(0.024, 0.058, 0.014).mul(detail.b.mul(detail.b).mul(3.6).add(0.1));
+  const relief = detail.rg.mul(2).sub(1);
+  const gradient = vec3(relief.x, dot(relief, projection), relief.y);
+  const tangent = gradient.sub(normal.mul(dot(normal, gradient)));
+  const mossNormal = transformNormalByViewMatrix(
+    normal.add(tangent.mul(0.82)),
+    tsl.cameraViewMatrix,
+  );
+  mat.normalNode = normalize(mix(stoneNormal, mossNormal, cover));
+  mat.colorNode = mix(stone, moss, cover);
+  mat.roughnessNode = mix(roughness, float(0.94), cover);
+  mat.aoNode = mix(float(0.56), float(1.0), smoothstep(-0.08, 0.28, positionGeometry.y));
+  mat.staticWorldPrevious = true;
+  return mat;
+}
+
 export function createStaticRockMaterial(
   diffTex: Texture,
-  norTex: Texture,
-  roughTex: Texture,
+  normalRoughness: Texture,
+  mossTex: Texture,
 ): SparseFoliageNodeMaterial {
-  for (const t of [diffTex, norTex, roughTex]) {
+  for (const t of [diffTex, normalRoughness]) {
     t.flipY = false;
     t.wrapS = t.wrapT = RepeatWrapping;
     configureFoliageTextureAnisotropy(t, DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
@@ -272,20 +396,64 @@ export function createStaticRockMaterial(
   const mat = new SparseFoliageNodeMaterial({
     side: FrontSide,
     metalness: 0.0,
-    map: diffTex,
-    normalMap: norTex,
-    roughnessMap: roughTex,
-    roughness: 1.0,
   });
-  mat.aoNode = mix(float(0.56), float(1.0), smoothstep(-0.08, 0.28, positionGeometry.y));
-  mat.staticWorldPrevious = true;
-  return mat;
+  const normal = tsl.normalWorldGeometry;
+  const habitat = smoothstep(-0.18, 0.52, normal.y.add(normal.z.mul(0.52))).mul(0.76);
+  const surface = texture(normalRoughness, uv());
+  return applyRockMoss(
+    mat,
+    mossTex,
+    tsl.normalMap(surface.rgb),
+    texture(diffTex, uv()).rgb,
+    surface.a,
+    habitat,
+  );
+}
+
+export function createShoreRockMaterial(
+  stoneTex: Texture,
+  mossTex: Texture,
+  water: RockWaterField,
+) {
+  for (const surface of [stoneTex, mossTex]) {
+    surface.wrapS = surface.wrapT = RepeatWrapping;
+    configureFoliageTextureAnisotropy(surface, DEFAULT_FOLIAGE_TEXTURE_ANISOTROPY);
+    surface.needsUpdate = true;
+  }
+  const mat = new SparseFoliageNodeMaterial({ side: FrontSide, metalness: 0 });
+  const world = tsl.positionWorld;
+  const height = world.y.sub(varying(water.surfaceHeight()));
+  const normalSq = tsl.normalWorldGeometry.mul(tsl.normalWorldGeometry);
+  const weights = normalSq.mul(normalSq);
+  const blend = weights.div(weights.x.add(weights.y).add(weights.z));
+  const mineral = world.mul(0.56);
+  const grain = texture(stoneTex, mineral.zy)
+    .r.mul(blend.x)
+    .add(texture(stoneTex, mineral.xz).r.mul(blend.y))
+    .add(texture(stoneTex, mineral.xy).r.mul(blend.z));
+  const damp = float(1).sub(smoothstep(0.025, 0.41, height));
+  const stone = grain
+    .mul(0.35)
+    .add(0.022)
+    .mul(vec3(1.01, 1, 0.94))
+    .mul(float(1).sub(damp.mul(0.51)));
+  const habitat = smoothstep(0.015, 0.085, height)
+    .mul(float(1).sub(smoothstep(0.22, 0.47, height)))
+    .mul(0.87);
+  return applyRockMoss(
+    mat,
+    mossTex,
+    tsl.normalViewGeometry,
+    stone,
+    float(0.69).sub(damp.mul(0.4)),
+    habitat,
+  );
 }
 
 export function createWindSparseFoliageMaterial(
   albedoTex: Texture,
   normRoughTex: Texture,
-  windScale: number,
+  familyId: SparseSpeciesId,
   uWind: UniformNode<'vec4', Vector4>,
   uTime: UniformNode<'float', number>,
   uPrevTime: UniformNode<'float', number>,
@@ -301,7 +469,8 @@ export function createWindSparseFoliageMaterial(
   const texUv = uv();
   const alb = texture(albedoTex, texUv);
   const nr = texture(normRoughTex, texUv);
-  const bladeHeight = float(1.0).sub(clamp(texUv.y, 0.0, 1.0));
+  const groundWind = attribute('_ground_wind', 'vec4');
+  const bladeHeight = varying(groundWind.x);
   const normalVariance = computeScreenSpaceNormalVariance(tsl.normalView);
   const cameraDistanceMeters = tsl.positionView.length();
   const distantRoughnessBoost = smoothstep(14.0, 64.0, cameraDistanceMeters).mul(
@@ -316,8 +485,12 @@ export function createWindSparseFoliageMaterial(
 
   const lum = dot(alb.rgb, vec3(0.2126, 0.7152, 0.0722));
   const calibrated = mix(vec3(lum), alb.rgb, 0.96).mul(vec3(0.98, 1.05, 0.88));
-  const rootTip = mix(0.84, 1.12, bladeHeight);
-  mat.colorNode = vec4(calibrated.mul(rootTip), alb.a);
+  const leafColor = calibrated.mul(mix(0.84, 1.12, bladeHeight));
+  const tintedLeafColor =
+    familyId === 'forest_fern_broadleaf_v1'
+      ? mix(leafColor, vec3(0.2, 0.34, 0.048), bladeHeight.mul(FERN_TIP_TINT_WEIGHT))
+      : leafColor;
+  mat.colorNode = vec4(tintedLeafColor, alb.a);
   mat.roughnessNode = applyNormalVarianceRoughnessAa({
     baseRoughness: clamp(nr.a, 0.48, 0.92),
     normalVariance,
@@ -355,14 +528,16 @@ export function createWindSparseFoliageMaterial(
   mat.normalVarianceNode = normalVariance;
   mat.cameraDistanceNode = cameraDistanceMeters;
 
+  const windScale = familyId === 'woodland_low_shrub_v1' ? 0.28 : 0.55;
   const evalWindDisp = (timeNode: Node<'float'>, worldXZ: Node<'vec2'>) => {
-    const groundWind = attribute('_ground_wind', 'vec4');
-    const bend = clamp(groundWind.x, 0.0, 1.0).mul(clamp(positionGeometry.y.mul(2.0), 0.0, 1.0));
+    const bend = clamp(groundWind.x, 0.0, 1.0);
     const phase = dot(worldXZ, uWind.xy)
       .mul(0.55)
       .add(groundWind.z.mul(Math.PI * 2));
-    const sway = sin(timeNode.mul(uWind.w).add(phase)).mul(uWind.z).mul(windScale).mul(bend);
-    return vec3(uWind.x.mul(sway), float(0.0), uWind.y.mul(sway));
+    const angle = sin(timeNode.mul(uWind.w).add(phase)).mul(uWind.z).mul(windScale).mul(bend);
+    const sway = positionGeometry.y.mul(sin(angle));
+    const drop = positionGeometry.y.mul(cos(angle).sub(1));
+    return vec3(uWind.x.mul(sway), drop, uWind.y.mul(sway));
   };
 
   const currDisp = Fn(() => evalWindDisp(uTime, positionLocal.xz))();

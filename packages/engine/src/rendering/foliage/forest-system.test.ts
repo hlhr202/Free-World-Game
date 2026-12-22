@@ -21,11 +21,33 @@ import {
 } from './foliage-specular-aa';
 import {
   createStaticRockMaterial,
+  createShoreRockMaterial,
+  RockWaterField,
   createWindSparseFoliageMaterial,
   createWildflowerClusterMaterial,
 } from './sparse-foliage-material';
 import { buildTreeMaterial, TreeStandardNodeMaterial } from './tree-material';
 import { WildflowerSystem } from './wildflower-system';
+
+const flatTerrain = {
+  domain: {
+    originX: 0,
+    originZ: 0,
+    extentX: 1,
+    extentZ: 1,
+    samplesX: 2,
+    samplesZ: 2,
+    minHeight: 0,
+    maxHeight: 0,
+  },
+  heights513: new Float32Array(4),
+  normals513: new Float32Array(12),
+  semantic513: new Uint8Array(16),
+  vegMacro513: new Uint8Array(16),
+  moisture513: new Uint8Array(4),
+  exposure513: new Uint8Array(4),
+  gameplayMask513: new Uint8Array(4),
+};
 
 describe('ForestSystem & foliage temporal motion-vector contracts', () => {
   it('selects stable LODs across hysteresis band without boundary oscillation', () => {
@@ -125,6 +147,8 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
   it('preserves rock physics metadata and enables staticWorldPrevious on re-binned rock materials', () => {
     const tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
     const rockMat = createStaticRockMaterial(tex, tex, tex);
+    const shoreMat = createShoreRockMaterial(tex, tex, new RockWaterField());
+    expect(shoreMat.staticWorldPrevious).toBe(true);
     expect(rockMat.staticWorldPrevious).toBe(true);
 
     const sparse = new SparseFoliageSystem();
@@ -132,7 +156,11 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     const rockSpeciesIdx = 4;
     placements.set([10, 0, -10, 0.3, 1.1, 1.0, rockSpeciesIdx, 1], 0);
     placements.set([200, 5, -220, 1.2, 0.9, 1.05, rockSpeciesIdx, 2], 8);
-    sparse.applyTerrainData({ sparseFoliage: placements, sparseCount: 2 });
+    const grass = new GrassSystem();
+    sparse.applyTerrainData(
+      { sparseFoliage: placements, sparseCount: 2 },
+      grass.applyTerrainData(flatTerrain),
+    );
 
     const rocks = sparse.getRockMetadata();
     expect(rocks).toHaveLength(2);
@@ -140,8 +168,36 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     expect(rocks[1]?.position).toEqual([200, 5, -220]);
 
     rockMat.dispose();
+    shoreMat.dispose();
     tex.dispose();
     sparse.dispose();
+    grass.dispose();
+  });
+
+  it('releases shared terrain textures once per map, only when grass replaces or disposes them', () => {
+    const grass = new GrassSystem();
+    const flowers = new WildflowerSystem();
+    const released: THREE.DataTexture[] = [];
+    const bindMap = () => {
+      const fields = grass.applyTerrainData(flatTerrain);
+      for (const texture of fields.textures) {
+        texture.addEventListener('dispose', () => {
+          released.push(texture);
+        });
+      }
+      flowers.applyTerrainData(fields);
+      return fields.textures;
+    };
+    const initial = bindMap();
+    expect(released).toHaveLength(0);
+    const rebuilt = bindMap();
+    expect(released).toHaveLength(initial.length);
+    for (const texture of initial) expect(released).toContain(texture);
+    flowers.dispose();
+    expect(released).toHaveLength(initial.length);
+    grass.dispose();
+    expect(released).toHaveLength(initial.length + rebuilt.length);
+    for (const texture of rebuilt) expect(released).toContain(texture);
   });
 
   it('disables geo.indirect across GrassSystem, WildflowerSystem, and ForestSystem when avoidIndirect is true', () => {
@@ -323,7 +379,7 @@ describe('ForestSystem & foliage temporal motion-vector contracts', () => {
     const sparseMat = createWindSparseFoliageMaterial(
       shrubAlb,
       shrubNr,
-      0.8,
+      'woodland_low_shrub_v1',
       uWind,
       uTime,
       uPrevTime,

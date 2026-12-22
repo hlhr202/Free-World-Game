@@ -113,9 +113,9 @@ export function applyTerrainWorkerResultToSystems(
   if (recipe) {
     opts.waterSystem?.applyRecipe(recipe);
   }
-  opts.grassSystem.applyTerrainData(res);
+  const fields = opts.grassSystem.applyTerrainData(res);
   opts.forestSystem?.applyTrees(res.trees, res.treeCount);
-  opts.sparseFoliageSystem.applyTerrainData(res);
+  opts.sparseFoliageSystem.applyTerrainData(res, fields);
   opts.atmosphere.setTerrainHeightfield({
     heights: res.heights513,
     originXzM: [res.domain.originX, res.domain.originZ],

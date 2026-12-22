@@ -45,6 +45,7 @@ import {
 import { PrimaryMoonDisk } from './moon-disk';
 import {
   TimeOfDayController,
+  applySmoothStep,
   applySkyProfileToAtmosphereParameters,
   type CelestialLightingState,
   type EnvironmentLookOverride,
@@ -60,6 +61,8 @@ const SHADOW_NORMAL_BIAS = 0.16;
 const DYNAMIC_IBL_AMBIENT_FALLBACK_MULTIPLIER = 0.15;
 const CELESTIAL_LIGHT_DISTANCE_M = 24.0;
 const SKY_SUN_DISK_INTENSITY = 0.24;
+const BLUE_SKY_START_ELEVATION_DEG = 17;
+const BLUE_SKY_FULL_ELEVATION_DEG = 42;
 const SKY_ENV_REBAKE_DISTANCE_THRESHOLD_M = 1_000_000;
 const SKY_ENV_REBAKE_ANGULAR_THRESHOLD_DEG = 3.0;
 
@@ -199,6 +202,7 @@ export class AtmosphereSystem {
   private quality: ResolvedQualityPolicy;
   private skyProfile: SkyProfile;
   private readonly uSunBaseColor = tsl.uniform(new Vector3(1, 1, 1));
+  private readonly uBlueSkyStrength = tsl.uniform(0);
   private readonly sunCloudColorNode = new SunCloudColorNode(this.uSunBaseColor);
   private skyBackgroundNode: SkyNode | null = null;
   private skyBackgroundAssignedNode: Node<'vec3'> | null = null;
@@ -286,7 +290,9 @@ export class AtmosphereSystem {
     }
     stabilizeSkyNodeCacheKey(skyBg);
     this.skyBackgroundNode = skyBg;
-    this.skyBackgroundAssignedNode = tsl.context(skyBg as SkyNode & Node<'vec3'>, { getUV: null });
+    const sky = tsl.context(skyBg as SkyNode & Node<'vec3'>, { getUV: null });
+    const blueExcess = tsl.max(sky.b.sub(sky.r), 0).mul(this.uBlueSkyStrength);
+    this.skyBackgroundAssignedNode = sky.add(tsl.vec3(0, 0.065, 0.48).mul(blueExcess));
     this.scene.backgroundNode = this.skyBackgroundAssignedNode;
 
     this.rebuildCsmShadowNode();
@@ -548,6 +554,10 @@ export class AtmosphereSystem {
 
   private syncToScene(state: CelestialLightingState): void {
     const { sunDirection: sunDir, moonDirection: moonDir } = state;
+    this.uBlueSkyStrength.value = applySmoothStep(
+      (state.sunElevationDeg - BLUE_SKY_START_ELEVATION_DEG) /
+        (BLUE_SKY_FULL_ELEVATION_DEG - BLUE_SKY_START_ELEVATION_DEG),
+    );
     (this.atmosphereContext.sunDirectionECEF.value as Vector3)
       .set(sunDir.x, -sunDir.z, sunDir.y)
       .normalize();

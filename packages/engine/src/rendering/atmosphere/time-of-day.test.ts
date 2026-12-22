@@ -66,7 +66,7 @@ describe('time-of-day keyframe interpolation & transitions', () => {
     expect(day.sunAzimuthDeg).toBeCloseTo(63.434948, 5);
     expect(day.illuminanceMultiplier).toBeCloseTo(1.0, 5);
     expect(day.exposureEv100).toBeCloseTo(13.5, 5);
-    expect(day.gradingSaturation).toBeCloseTo(1.165, 5);
+    expect(day.gradingSaturation).toBeCloseTo(1.29, 5);
 
     const golden = sampleTimeOfDay(dayProfile, 0.72);
     expect(golden.sunElevationDeg).toBeCloseTo(11.5, 5);

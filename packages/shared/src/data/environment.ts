@@ -113,7 +113,7 @@ export const DEFAULT_ENVIRONMENT_CATALOG: EnvironmentCatalog = {
             bloomIntensity: 0.045,
             gradingTemperature: 0.0,
             gradingTint: 0.0,
-            gradingSaturation: 1.165,
+            gradingSaturation: 1.29,
           },
         },
         {

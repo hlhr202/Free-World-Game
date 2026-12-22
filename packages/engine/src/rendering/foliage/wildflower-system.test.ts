@@ -29,6 +29,7 @@ import {
 } from './wildflower-system';
 
 interface ParsedGlbSummary {
+  relativeHeights: string;
   triangleCount: number;
   vertexCount: number;
   minY: number;
@@ -48,7 +49,9 @@ function inspectGlbFile(filePath: string): ParsedGlbSummary {
         indices: number;
       }>;
     }>;
+    bufferViews: Array<{ byteOffset: number }>;
     accessors: Array<{
+      bufferView: number;
       count: number;
       min?: number[];
       max?: number[];
@@ -67,7 +70,20 @@ function inspectGlbFile(filePath: string): ParsedGlbSummary {
   if (!posAccessor || !idxAccessor) {
     throw new Error(`GLB missing position or index accessor: ${filePath}`);
   }
+  const positions = gltf.bufferViews[posAccessor.bufferView];
+  const peakY = posAccessor.max?.[1];
+  if (!positions || !peakY) throw new Error(`植株顶点或株高缺失：${filePath}`);
+  const positionStart = 28 + jsonLength + positions.byteOffset;
+  const relativeHeights = Array.from({ length: posAccessor.count }, (_, index) =>
+    (
+      view.getFloat32(positionStart + (index * 3 + 1) * Float32Array.BYTES_PER_ELEMENT, true) /
+      peakY
+    ).toFixed(3),
+  )
+    .toSorted()
+    .join(',');
   return {
+    relativeHeights,
     triangleCount: Math.floor(idxAccessor.count / 3),
     vertexCount: posAccessor.count,
     minY: posAccessor.min?.[1] ?? 0,
@@ -149,6 +165,38 @@ describe('Wildflower density, procedural 3D assets, and cluster contracts', () =
     expect(minTunedColonyWeight).toBeLessThan(0.035);
     expect(ratio).toBeGreaterThan(0.46);
     expect(ratio).toBeLessThan(0.54);
+  });
+
+  it('ships distinct rooted understory shapes with wind attributes and lighter mid-distance meshes', () => {
+    for (const familyId of [
+      'forest_fern_broadleaf_v1',
+      'woodland_low_shrub_v1',
+      'meadow_seed_grass_v1',
+      'woodland_herbs',
+    ]) {
+      const family = DEFAULT_VEGETATION_CATALOG.familyArtifacts[familyId];
+      if (!family) throw new Error(`找不到植被资源：${familyId}`);
+      const folder = path.resolve(
+        import.meta.dirname,
+        '../../../../../assets/environment/vegetation/families',
+        familyId,
+        family.fingerprint,
+        'prototypes',
+      );
+      const shapes = new Set<string>();
+      for (const variant of family.variantIds) {
+        const near = inspectGlbFile(path.join(folder, `${variant}-near.glb`));
+        const mid = inspectGlbFile(path.join(folder, `${variant}-mid.glb`));
+        for (const mesh of [near, mid]) {
+          expect(mesh.attributes).toContain('_GROUND_WIND');
+          expect(Math.abs(mesh.minY)).toBeLessThan(0.01);
+          expect(mesh.maxY).toBeGreaterThan(0);
+        }
+        expect(mid.triangleCount).toBeLessThan(near.triangleCount);
+        shapes.add(near.relativeHeights);
+      }
+      expect(shapes.size).toBe(family.variantIds.length);
+    }
   });
 
   it('meets all procedural 3D high-stem wildflower GLB and KTX2 budgets with zero stale directories', () => {

@@ -62,6 +62,7 @@ free-world-game/
 
 - **工程宪章与开发规矩**：[AGENTS.md](./AGENTS.md)
 - **渲染管线、世界地形与运行时资产规格**：[docs/rendering-and-world.md](./docs/rendering-and-world.md)
+- **植被形态、群落覆盖与性能优化计划**：[docs/foliage/vegetation-plan.md](./docs/foliage/vegetation-plan.md)
 - **水文拓扑、地形雕刻与多材质生态过渡规格**：[docs/water/hydrology-and-terrain.md](./docs/water/hydrology-and-terrain.md)
 - **物理水体渲染管线与三级波浪模拟规格**：[docs/water/rendering-and-waves.md](./docs/water/rendering-and-waves.md)
 - **物理碰撞、角色状态机与武器战斗规格**：[docs/gameplay-and-physics.md](./docs/gameplay-and-physics.md)

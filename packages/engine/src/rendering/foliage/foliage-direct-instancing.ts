@@ -48,7 +48,7 @@ export type FoliageFieldTextureTuple = [
 const QUADRANT_SLOT_HEIGHT_SCALES = [1.04, 0.91, 0.99, 0.87] as const;
 const QUADRANT_SLOT_TILT_RAD = [0.065, 0.105, 0.082, 0.118] as const;
 
-export function makeNearestTex(
+function makeNearestTex(
   data: Float32Array | Uint8Array,
   w: number,
   h: number,
@@ -66,11 +66,14 @@ export function makeNearestTex(
   return t;
 }
 
-export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
+export interface FoliageTerrainFields {
+  domain: FoliageTerrainFieldInput['domain'];
   textures: FoliageFieldTextureTuple;
   minY: number;
   maxY: number;
-} {
+}
+
+export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): FoliageTerrainFields {
   const { samplesX: sx, samplesZ: sz } = data.domain;
   const n = sx * sz;
   const heightWaterRg = new Float32Array(n * 2);
@@ -105,6 +108,7 @@ export function buildFoliageFieldTextures(data: FoliageTerrainFieldInput): {
 
   const u8 = [THREE.RGBAFormat, THREE.UnsignedByteType] as const;
   return {
+    domain: data.domain,
     textures: [
       makeNearestTex(heightWaterRg, sx, sz, THREE.RGFormat, THREE.FloatType),
       makeNearestTex(norm4, sx, sz, THREE.RGBAFormat, THREE.FloatType),

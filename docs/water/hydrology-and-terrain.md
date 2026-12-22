@@ -155,7 +155,7 @@ flowchart LR
 1. **乔木层与近场碰撞池（[terrain-ecosystem.ts](../../packages/engine/src/workers/terrain-ecosystem.ts) & [physics-world.ts](../../packages/engine/src/physics/physics-world.ts)）**：
    强制要求 `terrainY - dilatedWaterSurfaceY >= 0.25 m` 且 `shoreSignedDistM >= 2.0 m`，确保水中与拍岸浪冲刷带内零乔木实例、零树干圆柱碰撞器。
 2. **稀疏植被与河道礁石分流（[terrain-ecosystem.ts](../../packages/engine/src/workers/terrain-ecosystem.ts)）**：
-   灌木、蕨类、种子草、野花（物种 `0..3`）强制 `terrainY - dilatedWaterSurfaceY >= 0.08 m` 硬剔除；结构苔石（`rock_moss_set_01_v1`，物种 `4`）放宽至 `-1.2 m <= terrainY - dilatedWaterSurfaceY <= 0.4 m` 且 `flowSpeed >= 0.75 m/s`，在急流溪谷中自然点缀出水礁石。离岸 `3.5 ~ 18 m` 注入毛细湿度增益 $\Delta m = 0.32 \exp(-d_{\text{shore}} / 10)$，提升溪畔蕨类与灌木密度。
+   [稀疏植物群落](../rendering-and-world.md)的中心与伴生植株均要求 `terrainY - dilatedWaterSurfaceY >= 0.08 m`。按根部所在点的有符号岸距，蕨类至少退到陆侧 5 米，灌木至少 3.5 米。河湖浅水带只放圆石，主石和伴石分别检查：石心距岸小于 3.2 米，相对水面低于 0.46 米，包围盒顶部至少露出水面 0.18 米。陆地岩石的中心距岸至少为 3.2 米加上水平包围盒的半对角线长。离岸 `3.5 ~ 18 m` 注入毛细湿度增益 $\Delta m = 0.32 \exp(-d_{\text{shore}} / 10)$。
 3. **实时 GPU 几何草海亚像素硬剔除（[grass-compute.ts](../../packages/engine/src/rendering/foliage/grass-compute.ts) & [foliage-direct-instancing.ts](../../packages/engine/src/rendering/foliage/foliage-direct-instancing.ts)）**：
    将草海高度采样纹理 `hTex` 从单通道 `R32Float` 升级为双通道 `RG32Float`（`R = terrainY, G = dilatedWaterSurfaceY`）。Compute 线程对每根间距 `0.31 m` 的候选草簇现场计算 `aboveWaterM = wy - waterY`：
    - `aboveWaterM < 0.08 m` 时存活概率直接归零（**水下 0 草叶**）；

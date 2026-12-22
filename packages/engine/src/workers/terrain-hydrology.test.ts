@@ -21,6 +21,7 @@ import {
   evaluateCompositeRiverbankFraction,
 } from './terrain-hydrology-solvers';
 import { bilinearSampleField, generateTerrainSnapshot } from './terrain-noise';
+import { rockShape } from './rock-shapes';
 import {
   generateEcosystemPlacements,
   getDefaultVegetationProfile,
@@ -461,7 +462,7 @@ describe('terrain-hydrology', () => {
     expect(visitedWet[targetIdx]).toBe(1);
   });
 
-  it('enforces underwater zero-foliage rules for trees and sparse species 0..3', () => {
+  it('keeps ferns and shrubs back from the shore and leaves the tops of shallow rocks exposed', () => {
     const snap = getBaseSnap();
     const eco = generateEcosystemPlacements(baseRecipe, snap, getDefaultVegetationProfile());
     const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = snap.domain;
@@ -494,15 +495,60 @@ describe('terrain-hydrology', () => {
       expect(w.shoreDist).toBeGreaterThanOrEqual(1.99);
     }
 
+    let emergingRockCount = 0;
+    let largeRockCount = 0;
+    let alpineRockCount = 0;
+    let hillsideRockCount = 0;
+    const shoreRocks: { x: number; z: number; span: number }[] = [];
+    const rockForms = new Set<number>();
     for (let i = 0; i < eco.sparseCount; i++) {
       const x = eco.sparseFoliage[i * SPARSE_STRIDE] ?? 0;
       const y = eco.sparseFoliage[i * SPARSE_STRIDE + 1] ?? 0;
       const z = eco.sparseFoliage[i * SPARSE_STRIDE + 2] ?? 0;
       const sp = eco.sparseFoliage[i * SPARSE_STRIDE + 6] ?? 0;
       const w = sampleWaterAt(x, z);
-      if (sp < 4) {
+      if (sp !== 4) {
         expect(y - w.waterY).toBeGreaterThanOrEqual(0.07);
+        if (sp === 1) expect(w.shoreDist).toBeGreaterThanOrEqual(4.99);
+        if (sp === 0) expect(w.shoreDist).toBeGreaterThanOrEqual(3.49);
+      } else {
+        const variant = eco.sparseFoliage[i * SPARSE_STRIDE + 7] ?? -1;
+        const shape = rockShape(variant);
+        const [hx, hy, hz] = shape.halfSizeM;
+        const scale = eco.sparseFoliage[i * SPARSE_STRIDE + 4] ?? 0;
+        const heightScale = eco.sparseFoliage[i * SPARSE_STRIDE + 5] ?? 0;
+        rockForms.add(variant);
+        if (shape.form === 'rounded') {
+          expect(Math.abs(w.shoreDist)).toBeLessThan(3.21);
+          shoreRocks.push({ x, z, span: 2 * Math.max(hx, hz) * scale });
+        } else {
+          expect(w.shoreDist - Math.hypot(hx, hz) * scale).toBeGreaterThan(3.19);
+          if (y >= 96) alpineRockCount++;
+          else if (y >= 5) {
+            const col = Math.round(((x - originX) * (samplesX - 1)) / extentX);
+            const row = Math.round(((z - originZ) * (samplesZ - 1)) / extentZ);
+            if ((snap.normals513[(row * samplesX + col) * 3 + 1] ?? 1) < Math.cos(Math.PI / 10))
+              hillsideRockCount++;
+          }
+        }
+        if (Math.max(hx, hz) * scale > 3) largeRockCount++;
+        if (y < w.waterY) {
+          expect(y + hy * heightScale - w.waterY).toBeGreaterThan(0.16);
+          emergingRockCount++;
+        }
       }
     }
+    expect(rockForms.size).toBeGreaterThan(6);
+    expect(largeRockCount).toBeGreaterThan(0);
+    expect(emergingRockCount).toBeGreaterThan(0);
+    expect(shoreRocks.some((rock) => rock.span > 4)).toBe(true);
+    const clustered = shoreRocks.filter((rock) =>
+      shoreRocks.some(
+        (other) => rock !== other && Math.hypot(rock.x - other.x, rock.z - other.z) < 6,
+      ),
+    );
+    expect(clustered.length).toBeGreaterThan(shoreRocks.length * 0.8);
+    expect(hillsideRockCount).toBeGreaterThan(shoreRocks.length * 3);
+    expect(alpineRockCount).toBeGreaterThan(0);
   }, 15_000);
 });
