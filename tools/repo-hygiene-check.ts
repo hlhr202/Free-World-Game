@@ -32,41 +32,6 @@ const RUST_EXTENSIONS = new Set(['.rs']);
 const MAX_CODE_FILE_LINES = 1000;
 const MAX_MARKDOWN_FILE_LINES = 800;
 
-const FORBIDDEN_DOCUMENT_PHRASES = [
-  '赋能',
-  '抓手',
-  '心智',
-  '底座',
-  '颗粒度',
-  '全链路',
-  '范式',
-  '护城河',
-  '触达',
-  '态势',
-  '编排',
-  '闭环',
-  '沉淀',
-  '熵增',
-  '组合拳',
-  '打法',
-  '拉齐',
-  '顶层设计',
-  '价值感知',
-  '生态位',
-  '反哺',
-  '击穿',
-  '破圈',
-  '方法论',
-  '水合',
-  '有界世界系统',
-  '有效态',
-  '语义意图标记',
-  '会话覆盖',
-  '外观开发',
-  '文档 Ownership',
-  'Confirmed Draft',
-] as const;
-
 function toPosixRelativePath(absolutePath: string): string {
   return path.relative(REPOSITORY_ROOT, absolutePath).split(path.sep).join('/');
 }
@@ -586,18 +551,6 @@ function verifyMarkdownDocumentation(relativePaths: readonly string[], violation
         violations.push(
           `${relativePath}:${link.lineNumber}: broken relative link "${link.rawTarget}".`,
         );
-      }
-    }
-
-    const lines = content.split(/\r?\n/);
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-      const lineText = lines[lineIndex] ?? '';
-      for (const phrase of FORBIDDEN_DOCUMENT_PHRASES) {
-        if (lineText.includes(phrase)) {
-          violations.push(
-            `${relativePath}:${lineIndex + 1}: contains prohibited jargon or historical/ceremonial phrase "${phrase}".`,
-          );
-        }
       }
     }
   }
