@@ -104,25 +104,28 @@ function minDistToConstraints(
 ): number {
   let best = Infinity;
   for (const constraint of constraints) {
-    const pts = constraint.pointsXzM;
-    const r = constraint.radiusM;
-    const firstPt = pts[0];
-    if (!firstPt) continue;
-    if (pts.length === 1) {
-      best = Math.min(best, Math.hypot(wx - firstPt[0], wz - firstPt[1]) - r);
+    const nodes = constraint.nodes;
+    const firstNode = nodes[0];
+    if (!firstNode) continue;
+    if (nodes.length === 1) {
+      best = Math.min(
+        best,
+        Math.hypot(wx - firstNode.xzM[0], wz - firstNode.xzM[1]) - firstNode.halfWidthM,
+      );
     } else {
-      for (let j = 0; j < pts.length - 1; j++) {
-        const ptA = pts[j];
-        const ptB = pts[j + 1];
-        if (!ptA || !ptB) continue;
-        const [ax, az] = ptA;
-        const [bx, bz] = ptB;
+      for (let j = 0; j < nodes.length - 1; j++) {
+        const nodeA = nodes[j];
+        const nodeB = nodes[j + 1];
+        if (!nodeA || !nodeB) continue;
+        const [ax, az] = nodeA.xzM;
+        const [bx, bz] = nodeB.xzM;
         const sx = bx - ax;
         const sz = bz - az;
         const l2 = sx * sx + sz * sz;
         const t =
           l2 <= 1e-12 ? 0 : Math.max(0, Math.min(1, ((wx - ax) * sx + (wz - az) * sz) / l2));
-        best = Math.min(best, Math.hypot(wx - (ax + sx * t), wz - (az + sz * t)) - r);
+        const halfWidthM = nodeA.halfWidthM + (nodeB.halfWidthM - nodeA.halfWidthM) * t;
+        best = Math.min(best, Math.hypot(wx - (ax + sx * t), wz - (az + sz * t)) - halfWidthM);
       }
     }
   }
@@ -318,7 +321,7 @@ export function generateEcosystemPlacements(
     );
     const spacingM = Math.max(
       5.5,
-      Math.sqrt(10000 / Math.max(1, treeLayer.value.layers[0]?.densityPerHectare ?? 180)),
+      Math.sqrt(10000 / Math.max(1, treeLayer.value.layers[0]?.densityPerHectare ?? 90)),
     );
     const cellsX = Math.floor((extentX - edgeMargin * 2) / spacingM);
     const cellsZ = Math.floor((extentZ - edgeMargin * 2) / spacingM);
@@ -435,7 +438,7 @@ export function generateEcosystemPlacements(
       sparseLayer.intent.ecology,
       0,
       SPARSE_FOLIAGE_CAP,
-      (v3) => v3 % 4,
+      (v3) => v3 % 3,
       sparseOut,
     );
   }

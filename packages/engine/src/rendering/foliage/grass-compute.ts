@@ -3,6 +3,7 @@ import * as tsl from 'three/tsl';
 import type { VegetationProfile } from '@free-world/shared';
 import { shouldAvoidIndirectDraws } from '../gpu-diagnostics';
 import type { ResolvedQualityPolicy } from '../quality';
+import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 import {
   buildFoliageFieldTextures,
   createPlaceholderFoliageTextures,
@@ -315,13 +316,14 @@ export class GrassSystem {
   private terrainMaxY = 250;
   private terrainReady = false;
   private terrainRevision = 0;
-  private lastScatterSignature = '';
+  private readonly lastScatterState = new Float64Array(36).fill(Number.NaN);
   private lastDensityScale = 1.0;
   private lastCullDist = GRASS_MAX_CULL_DISTANCE_M;
   private disposed = false;
 
   constructor(options?: { avoidIndirect?: boolean | undefined }) {
     this.group.name = 'DenseGrassSystem';
+    this.group.matrixAutoUpdate = false;
     this.avoidIndirect = options?.avoidIndirect ?? shouldAvoidIndirectDraws();
     this.templateBanks = [
       buildGrassTemplateBank(0),
@@ -364,6 +366,7 @@ export class GrassSystem {
       const mesh = new THREE.Mesh(geo, this.materials[i].material);
       mesh.name = `grass_lod_${i}`;
       mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
       mesh.receiveShadow = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
@@ -396,6 +399,8 @@ export class GrassSystem {
       indAtom,
       instBufs,
     );
+    tagRenderStageResource(this.resetCompute, RENDER_STAGES.grassCullCompute);
+    tagRenderStageResource(this.scatterCompute, RENDER_STAGES.grassCullCompute);
   }
 
   applyTerrainData(data: GrassTerrainInput): void {
@@ -420,7 +425,7 @@ export class GrassSystem {
     }
     this.terrainReady = true;
     this.terrainRevision++;
-    this.lastScatterSignature = '';
+    this.lastScatterState[0] = Number.NaN;
   }
 
   applyVegetationProfile(profile: VegetationProfile): void {
@@ -497,27 +502,38 @@ export class GrassSystem {
       });
     }
     this.materials[0].update(elapsedSec, fx, fz);
-    const scatterSignature = [
-      this.terrainRevision,
-      fx.toFixed(4),
-      fy.toFixed(4),
-      fz.toFixed(4),
-      this.lastCullDist.toFixed(3),
-      this.uDensityParams.value.x.toFixed(4),
-      this.uDensityParams.value.y.toFixed(4),
-      this.uDensityParams.value.w.toFixed(4),
-      this.uEcologyBounds.value.x.toFixed(4),
-      this.uEcologyBounds.value.y.toFixed(4),
-      this.uEcologyBounds.value.w.toFixed(4),
-      ...this.uPlanes.map(
-        (plane) =>
-          `${plane.value.x.toFixed(5)},${plane.value.y.toFixed(5)},${plane.value.z.toFixed(5)},${plane.value.w.toFixed(3)}`,
-      ),
-    ].join('|');
-    if (scatterSignature !== this.lastScatterSignature) {
-      this.lastScatterSignature = scatterSignature;
-      void renderer.compute(this.resetCompute);
-      void renderer.compute(this.scatterCompute);
+    const prevState = this.lastScatterState;
+    let scatterDirty = false;
+    const checkSlot = (idx: number, nextVal: number, eps: number): void => {
+      const prevVal = prevState[idx] ?? Number.NaN;
+      if (!Number.isFinite(prevVal) || Math.abs(prevVal - nextVal) > eps) {
+        prevState[idx] = nextVal;
+        scatterDirty = true;
+      }
+    };
+    checkSlot(0, this.terrainRevision, 0);
+    checkSlot(1, fx, 1e-4);
+    checkSlot(2, fy, 1e-4);
+    checkSlot(3, fz, 1e-4);
+    checkSlot(4, this.lastCullDist, 1e-3);
+    checkSlot(5, this.uDensityParams.value.x, 1e-4);
+    checkSlot(6, this.uDensityParams.value.y, 1e-4);
+    checkSlot(7, this.uDensityParams.value.w, 1e-4);
+    checkSlot(8, this.uEcologyBounds.value.x, 1e-4);
+    checkSlot(9, this.uEcologyBounds.value.y, 1e-4);
+    checkSlot(10, this.uEcologyBounds.value.w, 1e-4);
+    for (let i = 0; i < 6; i++) {
+      const pv = this.uPlanes[i]?.value;
+      if (pv) {
+        const base = 11 + i * 4;
+        checkSlot(base, pv.x, 1e-5);
+        checkSlot(base + 1, pv.y, 1e-5);
+        checkSlot(base + 2, pv.z, 1e-5);
+        checkSlot(base + 3, pv.w, 1e-3);
+      }
+    }
+    if (scatterDirty) {
+      void renderer.compute([this.resetCompute, this.scatterCompute]);
     }
   }
 

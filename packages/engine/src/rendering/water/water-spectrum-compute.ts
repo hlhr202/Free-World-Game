@@ -40,6 +40,7 @@ import {
 } from 'three/webgpu';
 import type { VegetationProfile } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
+import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 
 export const WATER_GRAVITY_MPS2 = 9.80665;
 export const WATER_PRIMARY_CASCADE_SIZE_M = 73.0;
@@ -578,10 +579,15 @@ export class WaterSpectrumCompute {
     this.uTimeChoppiness.value.x = elapsedSeconds;
     this.uTimeChoppiness.value.y = this.windState.choppiness;
 
-    for (const cascade of [this.primaryPipeline, this.chopPipeline]) {
-      void renderer.compute(cascade.horizontalCompute, [1, cascade.resolution, 1]);
-      void renderer.compute(cascade.verticalCompute, [1, cascade.resolution, 1]);
-    }
+    void renderer.compute(
+      [
+        this.primaryPipeline.horizontalCompute,
+        this.primaryPipeline.verticalCompute,
+        this.chopPipeline.horizontalCompute,
+        this.chopPipeline.verticalCompute,
+      ],
+      [1, this.primaryPipeline.resolution, 1],
+    );
   }
 
   private uploadInitialSpectra(resolution: number): void {
@@ -632,6 +638,10 @@ export class WaterSpectrumCompute {
       initialH0: chopH0,
       uTimeChoppiness: this.uTimeChoppiness,
     });
+    for (const cascade of [this.primaryPipeline, this.chopPipeline]) {
+      tagRenderStageResource(cascade.horizontalCompute, RENDER_STAGES.waterSpectrumCompute);
+      tagRenderStageResource(cascade.verticalCompute, RENDER_STAGES.waterSpectrumCompute);
+    }
     this.primaryDispNode.value = this.primaryPipeline.displacementTexture;
     this.primarySlopeNode.value = this.primaryPipeline.slopeFoamTexture;
     this.chopDispNode.value = this.chopPipeline.displacementTexture;

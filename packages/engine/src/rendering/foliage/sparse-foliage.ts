@@ -47,11 +47,19 @@ export type SparseFamilyId = (typeof SPARSE_SPECIES_ORDER)[number];
 const VARIANT_COUNT = 6;
 const SPARSE_STRIDE = 8;
 const ROCK_SHADOW_DIST_SQ = 64 * 64;
-const ROCK_FAR_CULL_DIST_SQ = 220 * 220;
+const ROCK_FAR_CULL_RADIUS_M = 220;
+const ROCK_FAR_CULL_DIST_SQ = ROCK_FAR_CULL_RADIUS_M * ROCK_FAR_CULL_RADIUS_M;
 const FOLIAGE_NEAR_DIST_SQ = 34 * 34;
-const FOLIAGE_FAR_DIST_SQ = 96 * 96;
+const FOLIAGE_FAR_CULL_RADIUS_M = 96;
+const FOLIAGE_FAR_DIST_SQ = FOLIAGE_FAR_CULL_RADIUS_M * FOLIAGE_FAR_CULL_RADIUS_M;
+const SPARSE_GRID_CELL_SIZE_M = 64;
+const SPARSE_GRID_CELL_OFFSET = 512;
 const REBIN_MOVE_SQ = 2.5 * 2.5;
 const REBIN_COS_THRESH = 0.994;
+
+function packSparseCellKey(cellX: number, cellZ: number): number {
+  return ((cellX + SPARSE_GRID_CELL_OFFSET) << 12) | ((cellZ + SPARSE_GRID_CELL_OFFSET) & 0xfff);
+}
 
 const ABOVE_GRASS_SPECIES_SCALE_BOOST: Readonly<Record<number, readonly [number, number]>> = {
   0: [1.28, 1.42],
@@ -105,6 +113,7 @@ export class SparseFoliageSystem {
   private readonly wildflowers = new WildflowerSystem();
   private readonly families: FamilyResources[] = [];
   private readonly rockMetadata: RockInstanceMetadata[] = [];
+  private readonly variantSpatialGrids = new WeakMap<PrototypeVariant, Map<number, number[]>>();
   private readonly uWind = uniform(
     new Vector4(Math.cos(0.66), Math.sin(0.66), 0.42, 0.16 * Math.PI * 2),
   );
@@ -129,6 +138,7 @@ export class SparseFoliageSystem {
   constructor() {
     this.group = new Group();
     this.group.name = 'SparseFoliageSystem';
+    this.group.matrixAutoUpdate = false;
     this.group.add(this.wildflowers.group);
   }
 
@@ -303,6 +313,8 @@ export class SparseFoliageSystem {
         variant.farInstancedMesh = null;
         variant.matrices.length = 0;
         variant.positions.length = 0;
+        const gridMap = new Map<number, number[]>();
+        this.variantSpatialGrids.set(variant, gridMap);
 
         const indices = buckets[sp * VARIANT_COUNT + vr];
         if (!indices || indices.length === 0) continue;
@@ -321,8 +333,19 @@ export class SparseFoliageSystem {
           quat.setFromAxisAngle(up, yaw);
           scale.set(sXZ, sY, sXZ);
           mat4.compose(pos, quat, scale);
+          const localVariantIdx = variant.positions.length;
           variant.matrices.push(mat4.clone());
           variant.positions.push(new Vector3(x, y, z));
+          const cellKey = packSparseCellKey(
+            Math.floor(x / SPARSE_GRID_CELL_SIZE_M),
+            Math.floor(z / SPARSE_GRID_CELL_SIZE_M),
+          );
+          let cellBucket = gridMap.get(cellKey);
+          if (!cellBucket) {
+            cellBucket = [];
+            gridMap.set(cellKey, cellBucket);
+          }
+          cellBucket.push(localVariantIdx);
 
           if (fam.isRock) {
             const [hx, hy, hz] = [
@@ -344,6 +367,7 @@ export class SparseFoliageSystem {
         nearMesh.castShadow = fam.isRock;
         nearMesh.receiveShadow = true;
         nearMesh.frustumCulled = false;
+        nearMesh.matrixAutoUpdate = false;
 
         const farMesh = new InstancedMesh(
           variant.midGeometry ?? variant.geometry,
@@ -354,6 +378,7 @@ export class SparseFoliageSystem {
         farMesh.castShadow = false;
         farMesh.receiveShadow = true;
         farMesh.frustumCulled = false;
+        farMesh.matrixAutoUpdate = false;
 
         this.group.add(nearMesh, farMesh);
         variant.instancedMesh = nearMesh;
@@ -378,40 +403,64 @@ export class SparseFoliageSystem {
 
     for (const fam of this.families) {
       const nearSq = fam.isRock ? ROCK_SHADOW_DIST_SQ : FOLIAGE_NEAR_DIST_SQ;
+      const farRadiusM = fam.isRock ? ROCK_FAR_CULL_RADIUS_M : FOLIAGE_FAR_CULL_RADIUS_M;
       const farSq = fam.isRock ? ROCK_FAR_CULL_DIST_SQ : FOLIAGE_FAR_DIST_SQ;
       const guardR = fam.isRock ? 8.0 : 3.5;
+      const minCellX = Math.floor((camPos.x - farRadiusM) / SPARSE_GRID_CELL_SIZE_M);
+      const maxCellX = Math.floor((camPos.x + farRadiusM) / SPARSE_GRID_CELL_SIZE_M);
+      const minCellZ = Math.floor((camPos.z - farRadiusM) / SPARSE_GRID_CELL_SIZE_M);
+      const maxCellZ = Math.floor((camPos.z + farRadiusM) / SPARSE_GRID_CELL_SIZE_M);
 
       for (const v of fam.variants) {
         if (!v.instancedMesh || !v.farInstancedMesh) continue;
         const limit = fam.isRock ? v.positions.length : Math.floor(v.positions.length * ratio);
+        const gridMap = this.variantSpatialGrids.get(v);
         let [nearCnt, farCnt] = [0, 0];
 
-        for (let i = 0; i < limit; i++) {
-          const p = v.positions[i];
-          const matrix = v.matrices[i];
-          if (!p || !matrix) continue;
-          const dSq = p.distanceToSquared(camPos);
-          if (dSq > farSq) continue;
-          const keepOffscreenRockShadowCaster = fam.isRock && dSq <= nearSq;
-          if (keepOffscreenRockShadowCaster) {
-            v.instancedMesh.setMatrixAt(nearCnt++, matrix);
-            continue;
+        if (gridMap && limit > 0) {
+          for (let cz = minCellZ; cz <= maxCellZ; cz++) {
+            for (let cx = minCellX; cx <= maxCellX; cx++) {
+              const cellIndices = gridMap.get(packSparseCellKey(cx, cz));
+              if (!cellIndices) continue;
+              for (let k = 0; k < cellIndices.length; k++) {
+                const i = cellIndices[k];
+                if (i === undefined || i >= limit) continue;
+                const p = v.positions[i];
+                const matrix = v.matrices[i];
+                if (!p || !matrix) continue;
+                const dSq = p.distanceToSquared(camPos);
+                if (dSq > farSq) continue;
+                const keepOffscreenRockShadowCaster = fam.isRock && dSq <= nearSq;
+                if (keepOffscreenRockShadowCaster) {
+                  v.instancedMesh.setMatrixAt(nearCnt++, matrix);
+                  continue;
+                }
+                if (camera) {
+                  this.testSphere.center.copy(p);
+                  this.testSphere.radius = guardR;
+                  if (!this.frustum.intersectsSphere(this.testSphere)) continue;
+                }
+                if (dSq <= nearSq) v.instancedMesh.setMatrixAt(nearCnt++, matrix);
+                else v.farInstancedMesh.setMatrixAt(farCnt++, matrix);
+              }
+            }
           }
-          if (camera) {
-            this.testSphere.center.copy(p);
-            this.testSphere.radius = guardR;
-            if (!this.frustum.intersectsSphere(this.testSphere)) continue;
-          }
-          if (dSq <= nearSq) v.instancedMesh.setMatrixAt(nearCnt++, matrix);
-          else v.farInstancedMesh.setMatrixAt(farCnt++, matrix);
         }
 
         v.instancedMesh.count = nearCnt;
         v.instancedMesh.visible = nearCnt > 0;
-        if (nearCnt > 0) v.instancedMesh.instanceMatrix.needsUpdate = true;
+        if (nearCnt > 0) {
+          v.instancedMesh.instanceMatrix.clearUpdateRanges();
+          v.instancedMesh.instanceMatrix.addUpdateRange(0, nearCnt * 16);
+          v.instancedMesh.instanceMatrix.needsUpdate = true;
+        }
         v.farInstancedMesh.count = farCnt;
         v.farInstancedMesh.visible = farCnt > 0;
-        if (farCnt > 0) v.farInstancedMesh.instanceMatrix.needsUpdate = true;
+        if (farCnt > 0) {
+          v.farInstancedMesh.instanceMatrix.clearUpdateRanges();
+          v.farInstancedMesh.instanceMatrix.addUpdateRange(0, farCnt * 16);
+          v.farInstancedMesh.instanceMatrix.needsUpdate = true;
+        }
       }
     }
   }
@@ -420,6 +469,7 @@ export class SparseFoliageSystem {
     const w = profile.wind;
     const rad = (w.directionDegrees * Math.PI) / 180;
     this.uWind.value.set(Math.cos(rad), Math.sin(rad), w.strength, w.frequencyHz * Math.PI * 2);
+    this.wildflowers.applyVegetationProfile(profile);
   }
 
   setCloudShadowNode(_nodeOrFn: CloudShadowNodeInput): void {}
@@ -456,7 +506,7 @@ export class SparseFoliageSystem {
   getRockMetadata = (): readonly RockInstanceMetadata[] => this.rockMetadata;
 
   getDiagnostics(): SparseFoliageDiagnostics {
-    let meshBatchCount = this.wildflowers.group.visible ? 3 : 0;
+    let meshBatchCount = this.wildflowers.getMeshBatchCount();
     for (const fam of this.families) {
       for (const v of fam.variants) {
         if (v.instancedMesh?.visible && v.instancedMesh.count > 0) meshBatchCount++;

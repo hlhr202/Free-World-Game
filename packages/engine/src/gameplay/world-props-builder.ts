@@ -131,6 +131,8 @@ function tagSubtreeForPicking(root: Object3D, nodeId: string, rootInstanceId: st
   root.traverse((obj) => {
     obj.userData['instanceId'] = nodeId;
     obj.userData['levelInstanceId'] = rootInstanceId;
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
     const m = obj as Mesh;
     if (m.isMesh) {
       m.castShadow = true;
@@ -158,6 +160,8 @@ function fitModelToExtents(
   clone.position.set(-center.x * sx, -center.y * sy, -center.z * sz);
   tagSubtreeForPicking(clone, nodeId, rootInstanceId);
   wrapper.add(clone);
+  wrapper.updateMatrix();
+  wrapper.matrixAutoUpdate = false;
   return wrapper;
 }
 
@@ -191,6 +195,8 @@ export function buildPropNodeHierarchy(
       const mesh = new Mesh(buildPrimitiveGeometry(body.mesh), mat);
       mesh.castShadow = body.mesh.kind !== 'Plane';
       mesh.receiveShadow = true;
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
       mesh.userData['proceduralOwned'] = true;
       mesh.userData['instanceId'] = nodeId;
       mesh.userData['levelInstanceId'] = ctx.rootInstanceId;
@@ -258,6 +264,8 @@ export function buildPropNodeHierarchy(
       child.transform.rotation.w,
     );
     childGroup.scale.set(...child.transform.scale);
+    childGroup.updateMatrix();
+    childGroup.matrixAutoUpdate = false;
     childGroup.userData['instanceId'] = `${nodeId}/${child.id}`;
     childGroup.userData['levelInstanceId'] = ctx.rootInstanceId;
     parentGroup.add(childGroup);

@@ -222,20 +222,36 @@ const entries: ReadonlyArray<readonly [string, FieldMeta]> = [
     ]),
   ],
   [
-    'recipes.*.constraints.*.pointsXzM',
-    grp('路径控制点坐标', T_RD, '可在 3D 视口直接拖拽的地面 X/Z 路径点序列'),
+    'recipes.*.constraints.*.nodes',
+    grp('路径三维控制点', T_RD, '可在 3D 视口直接拖拽的坐标、高程与路面半宽节点序列'),
   ],
   [
-    'recipes.*.constraints.*.radiusM',
-    num('路面半宽', T_RD, '道路中心线向两侧平整的半宽距离', 0.5, 100, 0.5, 'm'),
+    'recipes.*.constraints.*.nodes.*.xzM',
+    vec('节点地面坐标', T_RD, '道路或场地控制点的世界 X/Z 坐标', 'vec2', 1, 'm'),
+  ],
+  [
+    'recipes.*.constraints.*.nodes.*.elevationM',
+    num('节点目标高程', T_RD, '该控制点处路面锁定的绝对海拔高度', -200, 600, 0.2, 'm'),
+  ],
+  [
+    'recipes.*.constraints.*.nodes.*.halfWidthM',
+    num('节点路面半宽', T_RD, '该控制点处中心线向两侧平整的半宽距离', 0.5, 120, 0.5, 'm'),
   ],
   [
     'recipes.*.constraints.*.blendM',
-    num('边坡过渡宽度', T_RD, '路肩与周围自然地形平滑衔接的坡宽', 0, 100, 0.5, 'm'),
+    num('路肩融合宽度', T_RD, '路肩材质与微高程衔接自然地形的过渡宽度', 0, 80, 0.5, 'm'),
   ],
   [
-    'recipes.*.constraints.*.targetHeightM',
-    num('目标海拔高度', T_RD, '路面或平整场地锁定的海拔高度', -100, 500, 0.2, 'm'),
+    'recipes.*.constraints.*.cutSlopeRatio',
+    sld('挖方切坡坡比', T_RD, '道路切入山坡时的挖方安息角水平放坡比例', 0.5, 8, 0.1),
+  ],
+  [
+    'recipes.*.constraints.*.fillSlopeRatio',
+    sld('填方路堤坡比', T_RD, '道路高于地面时的填方路基放坡比例', 0.5, 8, 0.1),
+  ],
+  [
+    'recipes.*.constraints.*.roundingM',
+    sld('坡肩圆角宽度', T_RD, '柔化切坡坡顶与坡脚生硬折线的松弛宽度', 0, 40, 0.5, 'm'),
   ],
   [
     'recipes.*.budgets.maxErosionIterations',
@@ -252,7 +268,19 @@ const entries: ReadonlyArray<readonly [string, FieldMeta]> = [
   ],
   [
     'recipes.*.ocean.airWallHalfExtentM',
-    sld('远海空气墙半宽', T_WT, '限制角色、敌人与投射物不越出高度场边界的半宽', 160, 792, 4, 'm'),
+    sld('远海空气墙半宽', T_WT, '限制角色、敌人与投射物不越出高度场边界的半宽', 160, 1272, 4, 'm'),
+  ],
+  [
+    'recipes.*.ocean.coastlinePointsXzM',
+    grp('海岸线控制点', T_WT, '闭合环岛海岸线的世界 X/Z 控制点序列'),
+  ],
+  [
+    'recipes.*.ocean.coastlineMicroPerturbM',
+    sld('岸线自然微扰', T_WT, '叠加在海岸线样条上的自然微凹凸幅度', 0, 45, 0.5, 'm'),
+  ],
+  [
+    'recipes.*.ocean.coastalLowlandWidthM',
+    sld('滨海缓坡平原宽', T_WT, '山脉向海岸线平滑衰减形成的山前平原带宽', 40, 600, 5, 'm'),
   ],
   [
     'recipes.*.ocean.coastalBeachWidthM',
@@ -357,7 +385,15 @@ const entries: ReadonlyArray<readonly [string, FieldMeta]> = [
   ],
   [
     'recipes.*.waterBodies.*.bankBlendM',
-    sld('河岸边坡过渡宽', T_WT, '河道外缘衔接两侧山坡的缓坡宽度', 0.5, 50, 0.5, 'm'),
+    sld('河岸边坡过渡宽', T_WT, '河道外缘衔接两侧山坡的缓坡宽度', 0.5, 80, 0.5, 'm'),
+  ],
+  [
+    'recipes.*.waterBodies.*.bankSlopeRatio',
+    sld('河岸缓坡坡比', T_WT, '河道切坡衔接两侧山地的水平放坡比例', 1.2, 8, 0.1),
+  ],
+  [
+    'recipes.*.waterBodies.*.alluvialFanScale',
+    sld('入海冲积扇规模', T_WT, '河流汇入海洋或湖泊时扇形三角洲的淤积倍率', 0, 2.5, 0.05),
   ],
   [
     'recipes.*.waterBodies.*.flowSpeedScale',

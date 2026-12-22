@@ -7,7 +7,8 @@ export type StudioInspectorTab = 'node' | 'terrain' | 'combat';
 export type StudioBottomTab = 'assets' | 'console' | 'profiler';
 export type ViewportToolMode = 'hand' | 'translate' | 'rotate' | 'scale' | 'spline';
 
-export type WaterHandlePart = 'center' | 'elevation' | 'widthLeft' | 'widthRight';
+export type SplineHandlePart = 'center' | 'elevation' | 'widthLeft' | 'widthRight';
+export type WaterHandlePart = SplineHandlePart;
 
 export type WaterCreationMode =
   | null
@@ -27,7 +28,12 @@ export interface WaterConfluenceSnapInfo {
 export type StudioSelection =
   | { kind: 'instances'; ids: string[]; primaryId: string }
   | { kind: 'group'; groupId: string }
-  | { kind: 'constraint'; constraintIndex: number; pointIndex?: number | undefined }
+  | {
+      kind: 'constraint';
+      constraintIndex: number;
+      pointIndex?: number | undefined;
+      handlePart?: SplineHandlePart | undefined;
+    }
   | {
       kind: 'mountainChain';
       operatorIndex: number;
@@ -40,6 +46,7 @@ export type StudioSelection =
       pointIndex?: number | undefined;
       handlePart?: WaterHandlePart | undefined;
     }
+  | { kind: 'coastline'; pointIndex?: number | undefined }
   | { kind: 'world'; section: 'terrain' | 'water' | 'combat' | 'sky' }
   | null;
 

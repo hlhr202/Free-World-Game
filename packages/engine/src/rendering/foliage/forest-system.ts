@@ -3,6 +3,7 @@ import * as tsl from 'three/tsl';
 import type { AssetRegistry } from '../../core/asset-registry';
 import { shouldAvoidIndirectDraws } from '../gpu-diagnostics';
 import type { ResolvedQualityPolicy } from '../quality';
+import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 import { CASCADE_SHADOW_LAYER_BASE, MAX_SHADOW_CASCADES } from '../shadow-layers';
 import { toInstancedGeometry } from './foliage-direct-instancing';
 import {
@@ -219,6 +220,7 @@ export class ForestSystem {
   private readonly materials: TreeStandardNodeMaterial[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly meshes: THREE.Mesh[] = [];
+  private readonly shadowCascadeGroups: readonly THREE.Group[];
   private readonly directBatches: DirectTreeBatch[] = [];
   private loaded = false;
   private treeCount = 0;
@@ -235,6 +237,14 @@ export class ForestSystem {
 
   constructor(options?: { avoidIndirect?: boolean | undefined }) {
     this.group.name = 'ForestSystem';
+    this.group.matrixAutoUpdate = false;
+    this.shadowCascadeGroups = Array.from({ length: MAX_SHADOW_CASCADES }, (_, cascadeIdx) => {
+      const cascadeGroup = new THREE.Group();
+      cascadeGroup.name = `ForestShadowCascade_${cascadeIdx}`;
+      cascadeGroup.matrixAutoUpdate = false;
+      this.group.add(cascadeGroup);
+      return cascadeGroup;
+    });
     this.avoidIndirect = options?.avoidIndirect ?? shouldAvoidIndirectDraws();
     const slotCount = this.avoidIndirect
       ? (2 + MAX_SHADOW_CASCADES) * TREE_RESIDENT_CAP
@@ -332,6 +342,8 @@ export class ForestSystem {
         indAtom,
         lodBuf,
       });
+      tagRenderStageResource(this.resetCompute, RENDER_STAGES.forestCullCompute);
+      tagRenderStageResource(this.cullCompute, RENDER_STAGES.forestCullCompute);
     }
   }
 
@@ -392,7 +404,7 @@ export class ForestSystem {
         const sd = TOTAL_DRAWS + (c * TREE_VARIANT_COUNT + v) * 2;
         const layer = CASCADE_SHADOW_LAYER_BASE + c;
         if (p.trunk)
-          this.addMesh(`tree_shd_c${c}_v${v}_t`, p.trunk, sb, sd, 'trunk', bA, bN, true, layer);
+          this.addMesh(`tree_shd_c${c}_v${v}_t`, p.trunk, sb, sd, 'trunk', bA, bN, true, layer, c);
         if (p.foliage)
           this.addMesh(
             `tree_shd_c${c}_v${v}_f`,
@@ -404,6 +416,7 @@ export class ForestSystem {
             lN,
             true,
             layer,
+            c,
           );
       }
       const impGlb = glbs[3];
@@ -426,6 +439,7 @@ export class ForestSystem {
     nr: THREE.Texture,
     castShadow: boolean,
     layer: number,
+    shadowCascadeIndex?: number,
   ): void {
     const mat = buildTreeMaterial(bIdx, TREE_RESIDENT_CAP, role, alb, nr, this.bag);
     this.materials.push(mat);
@@ -449,13 +463,18 @@ export class ForestSystem {
     mesh.name = name;
     mesh.layers.set(layer);
     mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = layer === 0;
     if (instGeo) {
       mesh.visible = false;
       this.directBatches.push({ mesh, instGeo, mat, bucketIdx: bIdx });
     }
-    this.group.add(mesh);
+    const parentGroup =
+      shadowCascadeIndex !== undefined
+        ? (this.shadowCascadeGroups[shadowCascadeIndex] ?? this.group)
+        : this.group;
+    parentGroup.add(mesh);
     this.meshes.push(mesh);
   }
 
@@ -492,6 +511,13 @@ export class ForestSystem {
     if (this.disposed) return;
     this.group.visible = policy.trees.enabled && this.loaded && this.treeCount > 0;
     if (!this.group.visible) return;
+    const activeShadowCascades = sunVisibility > 0.01 ? policy.shadows.cascades : 0;
+    for (let c = 0; c < MAX_SHADOW_CASCADES; c++) {
+      const cascadeGroup = this.shadowCascadeGroups[c];
+      if (cascadeGroup) {
+        cascadeGroup.visible = c < activeShadowCascades;
+      }
+    }
     if (sunDirection && this.bag.sunDir) {
       this.bag.sunDir.value.set(
         sunDirection.x,
@@ -540,8 +566,7 @@ export class ForestSystem {
         this.frustum.planes,
       );
     } else if (this.resetCompute && this.cullCompute) {
-      void renderer.compute(this.resetCompute);
-      void renderer.compute(this.cullCompute);
+      void renderer.compute([this.resetCompute, this.cullCompute]);
     }
   }
 
@@ -564,6 +589,6 @@ export class ForestSystem {
     this.cullCompute?.dispose();
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
-    for (const mesh of this.meshes) this.group.remove(mesh);
+    for (const mesh of this.meshes) mesh.removeFromParent();
   }
 }

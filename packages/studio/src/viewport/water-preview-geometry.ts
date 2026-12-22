@@ -549,3 +549,209 @@ export function computePointsBoundingSphere(
   const radius = Math.max(10, Math.hypot(maxX - minX, maxZ - minZ) * 0.58);
   return { center: new Vector3(cx, getY(cx, cz), cz), radius };
 }
+
+export interface PreviewConstraintNode {
+  readonly xzM: readonly [number, number];
+  readonly elevationM: number;
+  readonly halfWidthM: number;
+}
+
+export interface SampledConstraintPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly tx: number;
+  readonly tz: number;
+  readonly halfWidthM: number;
+}
+
+type QuadTuple = readonly [number, number, number, number];
+
+function catmullRomCentripetalQuadSegment(
+  p0: QuadTuple,
+  p1: QuadTuple,
+  p2: QuadTuple,
+  p3: QuadTuple,
+  tNorm: number,
+): [number, number, number, number] {
+  const alpha = 0.5;
+  const distPow = (a: QuadTuple, b: QuadTuple): number => {
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return Math.pow(Math.max(d, 1e-4), alpha);
+  };
+  const t0 = 0;
+  const t1 = t0 + distPow(p0, p1);
+  const t2 = t1 + distPow(p1, p2);
+  const t3 = t2 + distPow(p2, p3);
+  const t = t1 + (t2 - t1) * tNorm;
+
+  const lerpQuad = (
+    a: QuadTuple,
+    b: QuadTuple,
+    ta: number,
+    tb: number,
+  ): [number, number, number, number] => {
+    const denom = tb - ta;
+    if (Math.abs(denom) < 1e-6) return [a[0], a[1], a[2], a[3]];
+    const w0 = (tb - t) / denom;
+    const w1 = (t - ta) / denom;
+    return [
+      a[0] * w0 + b[0] * w1,
+      a[1] * w0 + b[1] * w1,
+      a[2] * w0 + b[2] * w1,
+      a[3] * w0 + b[3] * w1,
+    ];
+  };
+
+  const a1 = lerpQuad(p0, p1, t0, t1);
+  const a2 = lerpQuad(p1, p2, t1, t2);
+  const a3 = lerpQuad(p2, p3, t2, t3);
+  const b1 = lerpQuad(a1, a2, t0, t2);
+  const b2 = lerpQuad(a2, a3, t1, t3);
+  return lerpQuad(b1, b2, t1, t2);
+}
+
+export function sampleConstraintRibbonCurve(
+  nodes: ReadonlyArray<PreviewConstraintNode>,
+  subdivisionsPerSegment = 10,
+): SampledConstraintPoint[] {
+  const count = nodes.length;
+  if (count < 2) return [];
+
+  const quads: Array<[number, number, number, number]> = nodes.map((n) => [
+    n.xzM[0],
+    n.xzM[1],
+    n.elevationM,
+    n.halfWidthM,
+  ]);
+  const dense: Array<[number, number, number, number]> = [];
+
+  if (count === 2) {
+    const a = quads[0];
+    const b = quads[1];
+    if (!a || !b) return [];
+    for (let s = 0; s <= subdivisionsPerSegment; s += 1) {
+      const f = s / subdivisionsPerSegment;
+      dense.push([
+        a[0] + (b[0] - a[0]) * f,
+        a[1] + (b[1] - a[1]) * f,
+        a[2] + (b[2] - a[2]) * f,
+        a[3] + (b[3] - a[3]) * f,
+      ]);
+    }
+  } else {
+    const getQuad = (idx: number): QuadTuple => {
+      if (idx < 0) {
+        const p0 = quads[0] ?? [0, 0, 0, 4];
+        const p1 = quads[1] ?? p0;
+        return [p0[0] * 2 - p1[0], p0[1] * 2 - p1[1], p0[2] * 2 - p1[2], p0[3]];
+      }
+      if (idx >= count) {
+        const pn = quads[count - 1] ?? [0, 0, 0, 4];
+        const pm = quads[count - 2] ?? pn;
+        return [pn[0] * 2 - pm[0], pn[1] * 2 - pm[1], pn[2] * 2 - pm[2], pn[3]];
+      }
+      return quads[idx] ?? [0, 0, 0, 4];
+    };
+
+    const segCount = count - 1;
+    for (let seg = 0; seg < segCount; seg += 1) {
+      const p0 = getQuad(seg - 1);
+      const p1 = getQuad(seg);
+      const p2 = getQuad(seg + 1);
+      const p3 = getQuad(seg + 2);
+      const maxStep = seg === segCount - 1 ? subdivisionsPerSegment : subdivisionsPerSegment - 1;
+      for (let s = 0; s <= maxStep; s += 1) {
+        dense.push(catmullRomCentripetalQuadSegment(p0, p1, p2, p3, s / subdivisionsPerSegment));
+      }
+    }
+  }
+
+  const out: SampledConstraintPoint[] = [];
+  for (let i = 0; i < dense.length; i += 1) {
+    const cur = dense[i];
+    if (!cur) continue;
+    const prev = dense[Math.max(0, i - 1)] ?? cur;
+    const next = dense[Math.min(dense.length - 1, i + 1)] ?? cur;
+    const dx = next[0] - prev[0];
+    const dz = next[1] - prev[1];
+    const len = Math.hypot(dx, dz) || 1;
+    out.push({
+      x: cur[0],
+      y: cur[2],
+      z: cur[1],
+      tx: dx / len,
+      tz: dz / len,
+      halfWidthM: Math.max(0.5, cur[3]),
+    });
+  }
+  return out;
+}
+
+export function buildConstraintRibbonPreviewGeometry(
+  samples: ReadonlyArray<SampledConstraintPoint>,
+  yLiftM = 0.14,
+): BufferGeometry | null {
+  if (samples.length < 2) return null;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i];
+    if (!s) continue;
+    const nx = -s.tz;
+    const nz = s.tx;
+    const y = s.y + yLiftM;
+    positions.push(s.x + nx * s.halfWidthM, y, s.z + nz * s.halfWidthM);
+    positions.push(s.x - nx * s.halfWidthM, y, s.z - nz * s.halfWidthM);
+    if (i < samples.length - 1) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2);
+      indices.push(base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+export function buildCoastlineRibbonPreviewGeometry(
+  pointsXzM: ReadonlyArray<readonly [number, number]>,
+  seaLevelM: number,
+  halfBandWidthM = 18,
+  yLiftM = 0.25,
+): BufferGeometry | null {
+  const ring = sampleCentripetalCatmullRom(pointsXzM, true, 8);
+  const count = ring.length;
+  if (count < 4) return null;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const y = seaLevelM + yLiftM;
+
+  for (let i = 0; i < count; i += 1) {
+    const prev = ring[(i - 1 + count) % count];
+    const curr = ring[i];
+    const next = ring[(i + 1) % count];
+    if (!prev || !curr || !next) continue;
+    const dx = next[0] - prev[0];
+    const dz = next[1] - prev[1];
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = -dz / len;
+    const nz = dx / len;
+    positions.push(curr[0] + nx * halfBandWidthM, y, curr[1] + nz * halfBandWidthM);
+    positions.push(curr[0] - nx * halfBandWidthM, y, curr[1] - nz * halfBandWidthM);
+    const currBase = i * 2;
+    const nextBase = ((i + 1) % count) * 2;
+    indices.push(currBase, currBase + 1, nextBase);
+    indices.push(currBase + 1, nextBase + 1, nextBase);
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}

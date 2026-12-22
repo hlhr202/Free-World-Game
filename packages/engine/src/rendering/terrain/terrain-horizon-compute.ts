@@ -35,6 +35,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import type { TerrainMaterial as TerrainMaterialConfig } from '@free-world/shared';
+import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 import type { TexVec4 } from './terrain-hex-sampling';
 
 export function toRgba8FromBuffer(
@@ -80,9 +81,19 @@ export function synthesizeMacroRgba8(
   semanticRgba: Uint8Array,
   sampleCount: number,
   cfg: TerrainMaterialConfig,
+  sedimentRgba?: Uint8Array,
 ): Uint8Array {
   const out = new Uint8Array(sampleCount * 4);
-  const { grass: g0, dirt: d0, rock: r0, damp: m0 } = cfg.macroSurface;
+  const {
+    grass: g0,
+    dirt: d0,
+    rock: r0,
+    damp: m0,
+    coastalSand: s0,
+    riverPebble: p0,
+    siltMud: u0,
+  } = cfg.macroSurface;
+  const hasSediment = sedimentRgba !== undefined && sedimentRgba.length >= sampleCount * 4;
   for (let i = 0; i < sampleCount; i++) {
     const o = i * 4;
     const [wg, wd, wr, ww] = [
@@ -92,17 +103,35 @@ export function synthesizeMacroRgba8(
       (semanticRgba[o + 3] ?? 0) / 255,
     ];
     const inv = 1 / Math.max(wg + wd + wr + ww, 1e-4);
+    const sedBlend = hasSediment ? (sedimentRgba[o + 3] ?? 0) / 255 : 0;
+    const ws = hasSediment ? (sedimentRgba[o] ?? 0) / 255 : 0;
+    const wp = hasSediment ? (sedimentRgba[o + 1] ?? 0) / 255 : 0;
+    const wu = hasSediment ? (sedimentRgba[o + 2] ?? 0) / 255 : 0;
+    const sedInv = sedBlend > 1e-4 ? 1 / Math.max(ws + wp + wu, 1e-4) : 0;
     for (const channel of [0, 1, 2] as const) {
-      const lin =
+      const baseLin =
         (wg * g0.colorLinear[channel] +
           wd * d0.colorLinear[channel] +
           wr * r0.colorLinear[channel] +
           ww * m0.colorLinear[channel]) *
         inv;
+      const sedLin =
+        sedBlend > 1e-4
+          ? (ws * s0.colorLinear[channel] +
+              wp * p0.colorLinear[channel] +
+              wu * u0.colorLinear[channel]) *
+            sedInv
+          : baseLin;
+      const lin = baseLin + (sedLin - baseLin) * sedBlend;
       out[o + channel] = linearToSrgbByte(lin);
     }
-    const rough =
+    const baseRough =
       (wg * g0.roughness + wd * d0.roughness + wr * r0.roughness + ww * m0.roughness) * inv;
+    const sedRough =
+      sedBlend > 1e-4
+        ? (ws * s0.roughness + wp * p0.roughness + wu * u0.roughness) * sedInv
+        : baseRough;
+    const rough = baseRough + (sedRough - baseRough) * sedBlend;
     out[o + 3] = Math.round(Math.min(1, Math.max(0, rough)) * 255);
   }
   return out;
@@ -209,6 +238,7 @@ export class TerrainHorizonShadowCompute {
     });
 
     this.computeNode = computeKernel(kernel(), [WORKGROUP_XY, WORKGROUP_XY, 1]);
+    tagRenderStageResource(this.computeNode, RENDER_STAGES.terrainHorizonCompute);
   }
 
   markTerrainUpdated(

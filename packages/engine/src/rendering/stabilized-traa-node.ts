@@ -47,6 +47,7 @@ import {
   type Texture,
   type WebGPURenderer,
 } from 'three/webgpu';
+import { RENDER_STAGES, tagRenderStageResource } from './render-stage-profiler';
 
 const REC709_LUMA_WEIGHTS = [0.2126, 0.7152, 0.0722] as const;
 const MAX_COMPRESSED_LUMA = 0.9995;
@@ -177,7 +178,7 @@ class StabilizedResolveTextureNode extends TextureNode {
 
 export class StabilizedTraaNode extends Node<'vec4'> {
   readonly isTRAANode = true as const;
-  readonly renderTarget: RenderTarget;
+  renderTarget: RenderTarget;
 
   beautyNode: TextureNode;
   depthNode: TextureNode;
@@ -197,11 +198,15 @@ export class StabilizedTraaNode extends Node<'vec4'> {
   private readonly currentCameraWorldMatrix = new Matrix4();
   private readonly currentCameraProjectionMatrixInverse = new Matrix4();
   private hasPreviousCameraMatrices = false;
+  private writeToTargetA = true;
 
-  private readonly historyRenderTarget: RenderTarget;
+  private readonly resolveTargetA: RenderTarget;
+  private readonly resolveTargetB: RenderTarget;
+  private readonly historyDepthTarget: RenderTarget;
   private readonly resolveMaterial: NodeMaterial;
   private readonly resolveQuadMesh: QuadMesh;
   private readonly outputTextureNode: TextureNode;
+  private readonly historyColorNode: TextureNode;
   private readonly previousDepthNode: TextureNode;
 
   constructor(
@@ -219,29 +224,39 @@ export class StabilizedTraaNode extends Node<'vec4'> {
 
     const historyDepthTexture = new DepthTexture(1, 1);
     historyDepthTexture.name = 'StabilizedTraaNode.historyDepth';
-    this.historyRenderTarget = new RenderTarget(1, 1, {
+    this.historyDepthTarget = new RenderTarget(1, 1, {
       depthBuffer: false,
       type: HalfFloatType,
       minFilter: LinearFilter,
       magFilter: LinearFilter,
       depthTexture: historyDepthTexture,
     });
-    this.historyRenderTarget.texture.name = 'StabilizedTraaNode.historyColor';
 
-    this.renderTarget = new RenderTarget(1, 1, {
+    const colorTargetOptions = {
       depthBuffer: false,
       type: HalfFloatType,
       minFilter: LinearFilter,
       magFilter: LinearFilter,
-    });
-    this.renderTarget.texture.name = 'StabilizedTraaNode.resolveColor';
+    };
+    this.resolveTargetA = new RenderTarget(1, 1, colorTargetOptions);
+    this.resolveTargetA.texture.name = 'StabilizedTraaNode.resolveColorA';
+    this.resolveTargetB = new RenderTarget(1, 1, colorTargetOptions);
+    this.resolveTargetB.texture.name = 'StabilizedTraaNode.resolveColorB';
+    this.renderTarget = this.resolveTargetA;
+
+    tagRenderStageResource(this.historyDepthTarget, RENDER_STAGES.traa);
+    tagRenderStageResource(this.resolveTargetA, RENDER_STAGES.traa);
+    tagRenderStageResource(this.resolveTargetB, RENDER_STAGES.traa);
 
     this.resolveMaterial = new NodeMaterial();
     this.resolveMaterial.name = 'StabilizedTraa.resolve';
     this.resolveQuadMesh = new QuadMesh(this.resolveMaterial);
     this.resolveQuadMesh.name = 'StabilizedTRAA';
 
-    this.outputTextureNode = new StabilizedResolveTextureNode(this, this.renderTarget.texture);
+    this.outputTextureNode = new StabilizedResolveTextureNode(this, this.resolveTargetA.texture);
+    this.outputTextureNode.mergeable = false;
+    this.historyColorNode = texture(this.resolveTargetB.texture);
+    this.historyColorNode.mergeable = false;
     this.previousDepthNode = texture(historyDepthTexture);
   }
 
@@ -252,8 +267,9 @@ export class StabilizedTraaNode extends Node<'vec4'> {
   setSize(width: number, height: number): void {
     const safeWidth = Math.max(1, width);
     const safeHeight = Math.max(1, height);
-    this.historyRenderTarget.setSize(safeWidth, safeHeight);
-    this.renderTarget.setSize(safeWidth, safeHeight);
+    this.historyDepthTarget.setSize(safeWidth, safeHeight);
+    this.resolveTargetA.setSize(safeWidth, safeHeight);
+    this.resolveTargetB.setSize(safeWidth, safeHeight);
     this.resolutionUniform.value.set(safeWidth, safeHeight);
   }
 
@@ -319,27 +335,33 @@ export class StabilizedTraaNode extends Node<'vec4'> {
 
     savedRendererState = RendererUtils.resetRendererState(renderer, savedRendererState);
 
+    const activeResolveTarget = this.writeToTargetA ? this.resolveTargetA : this.resolveTargetB;
+    const historyColorTarget = this.writeToTargetA ? this.resolveTargetB : this.resolveTargetA;
+
     const dimensionsChanged =
-      this.historyRenderTarget.width !== width || this.historyRenderTarget.height !== height;
+      this.resolveTargetA.width !== width || this.resolveTargetA.height !== height;
     if (dimensionsChanged) {
       this.setSize(width, height);
-      renderer.copyTextureToTexture(beautyTexture, this.historyRenderTarget.texture);
+      renderer.copyTextureToTexture(beautyTexture, historyColorTarget.texture);
     }
 
-    renderer.setRenderTarget(this.renderTarget);
+    this.historyColorNode.value = historyColorTarget.texture;
+    renderer.setRenderTarget(activeResolveTarget);
     this.resolveQuadMesh.render(renderer);
     renderer.setRenderTarget(null);
 
-    renderer.copyTextureToTexture(this.renderTarget.texture, this.historyRenderTarget.texture);
+    this.renderTarget = activeResolveTarget;
+    this.outputTextureNode.value = activeResolveTarget.texture;
+    this.writeToTargetA = !this.writeToTargetA;
 
     const drawingSize = renderer.getDrawingBufferSize(drawingBufferSizeScratch);
-    const historyDepthTexture = this.historyRenderTarget.depthTexture;
+    const historyDepthTexture = this.historyDepthTarget.depthTexture;
     const currentDepthTexture = this.depthNode.value;
     if (
       historyDepthTexture &&
       currentDepthTexture &&
-      this.historyRenderTarget.width === drawingSize.width &&
-      this.historyRenderTarget.height === drawingSize.height
+      this.historyDepthTarget.width === drawingSize.width &&
+      this.historyDepthTarget.height === drawingSize.height
     ) {
       renderer.copyTextureToTexture(currentDepthTexture, historyDepthTexture);
     }
@@ -353,14 +375,14 @@ export class StabilizedTraaNode extends Node<'vec4'> {
     this.velocityNode.build(builder);
     this.beautyNode.build(builder);
 
-    const historyDepthTexture = this.historyRenderTarget.depthTexture;
+    const historyDepthTexture = this.historyDepthTarget.depthTexture;
     const sourceDepthTexture = this.depthNode.value;
     if (historyDepthTexture && sourceDepthTexture instanceof DepthTexture) {
       historyDepthTexture.format = sourceDepthTexture.format;
       historyDepthTexture.type = sourceDepthTexture.type;
     }
 
-    const historyColorNode = texture(this.historyRenderTarget.texture);
+    const historyColorNode = this.historyColorNode;
     const isOrthographic = this.camera instanceof OrthographicCamera;
     const reversedDepthBuffer = Boolean(
       (builder.renderer as { readonly reversedDepthBuffer?: boolean }).reversedDepthBuffer,
@@ -513,8 +535,9 @@ export class StabilizedTraaNode extends Node<'vec4'> {
 
   override dispose(): void {
     super.dispose();
-    this.historyRenderTarget.dispose();
-    this.renderTarget.dispose();
+    this.historyDepthTarget.dispose();
+    this.resolveTargetA.dispose();
+    this.resolveTargetB.dispose();
     this.resolveMaterial.dispose();
   }
 }

@@ -1,0 +1,120 @@
+{
+  "schema_epoch": 2,
+  "contract_version": "vegetation-artifact-envelope-v1",
+  "family_id": "meadow_flower_accent_v1",
+  "family_type": "GroundCover",
+  "fingerprint": "d4911cb935f3ad22302c8754e8d117fb64a02417064e7554fe539ea07ddea333",
+  "provenance": {
+    "generator_script": "tools/asset-pipeline/bake_generated_meadow_flowers.py",
+    "license": "Project-Originated-Procedural-Free-Commercial",
+    "builder_revision": "procedural-meadow-wildflower-baker-v1-schema-epoch-2",
+    "artifact_fingerprint": "d4911cb935f3ad22302c8754e8d117fb64a02417064e7554fe539ea07ddea333"
+  },
+  "artifacts": [
+    {
+      "path": "prototypes/variant_01-mid.glb",
+      "byte_length": 7964,
+      "sha256": "a5e8c3f2e29736c467e122a97bfe6162337c7508496059105897bd6cae41e8da"
+    },
+    {
+      "path": "prototypes/variant_01-near.glb",
+      "byte_length": 14844,
+      "sha256": "194ece32b9005ef0ff787e9557edcb17f6ff9e5bfe5b24e43a712dc59999bd29"
+    },
+    {
+      "path": "prototypes/variant_02-mid.glb",
+      "byte_length": 8276,
+      "sha256": "6d8b308cbf1094c208c13042221f5ba2a92b91f398ff71df22bf08881a9d7655"
+    },
+    {
+      "path": "prototypes/variant_02-near.glb",
+      "byte_length": 15696,
+      "sha256": "dbe2b65269cce503c37f5d55e8be8dd95d720bd6d5c245a05abcf28914bf4df3"
+    },
+    {
+      "path": "prototypes/variant_03-mid.glb",
+      "byte_length": 6856,
+      "sha256": "55fe738c62604359648efff09d086a879c2c39b13218f02f5982e788d7c6cf0b"
+    },
+    {
+      "path": "prototypes/variant_03-near.glb",
+      "byte_length": 12828,
+      "sha256": "6efa95bbc9ac2199336159e1686e0841164c6053353be966c6c8fa77491013ba"
+    },
+    {
+      "path": "prototypes/variant_04-mid.glb",
+      "byte_length": 7960,
+      "sha256": "d275dde56b6242ea8d60c1f61dcc94560c87e983fbb1e5af90a2e407fc9164b7"
+    },
+    {
+      "path": "prototypes/variant_04-near.glb",
+      "byte_length": 15156,
+      "sha256": "30d2c91c0f4012aa71ebebfb52fd57c43462be7a5750e8d27103315dbc651b05"
+    },
+    {
+      "path": "prototypes/variant_05-mid.glb",
+      "byte_length": 7964,
+      "sha256": "db497b7258ec440b4a0fa7cc34c071f86954d6579b58433606d63fb4575f4227"
+    },
+    {
+      "path": "prototypes/variant_05-near.glb",
+      "byte_length": 14220,
+      "sha256": "a775801c6479b58c6edab9567dbe59c8a4f1aa1b5d29a01e1dce4ea766db90a4"
+    },
+    {
+      "path": "prototypes/variant_06-mid.glb",
+      "byte_length": 8828,
+      "sha256": "063bcf31c7bebcc22e570a83896f033ccb5f5d8df11035bc1f0812810d2bf1fd"
+    },
+    {
+      "path": "prototypes/variant_06-near.glb",
+      "byte_length": 17160,
+      "sha256": "33f2b9a7d83429177e5b226a2154e0419c020566e9f758407bc543ed78ae6735"
+    },
+    {
+      "path": "texture-toolchain-report.json",
+      "byte_length": 1210,
+      "sha256": "d7e4a39e6bc4f60ffd60ca9364a32ed47f2b9d5c18f06b5080343d0ea9a99ac4"
+    },
+    {
+      "path": "textures/atlas_albedo.ktx2",
+      "byte_length": 136773,
+      "sha256": "b0b740179890a4882fa5408c417bb6dfce2125e42cf1bbbbbeb0341a8ac0949d"
+    },
+    {
+      "path": "textures/atlas_normal_roughness.ktx2",
+      "byte_length": 104290,
+      "sha256": "9ff6869c3670bd733893c68ffdb23379cae3a8b17d6f4a7f1de5a6fd4a727208"
+    }
+  ],
+  "payload": {
+    "GroundCover": {
+      "prototype_paths": [
+        "prototypes/variant_01-mid.glb",
+        "prototypes/variant_01-near.glb",
+        "prototypes/variant_02-mid.glb",
+        "prototypes/variant_02-near.glb",
+        "prototypes/variant_03-mid.glb",
+        "prototypes/variant_03-near.glb",
+        "prototypes/variant_04-mid.glb",
+        "prototypes/variant_04-near.glb",
+        "prototypes/variant_05-mid.glb",
+        "prototypes/variant_05-near.glb",
+        "prototypes/variant_06-mid.glb",
+        "prototypes/variant_06-near.glb"
+      ],
+      "texture_paths": ["textures/atlas_albedo.ktx2", "textures/atlas_normal_roughness.ktx2"],
+      "alpha_masked": true,
+      "full_mip_alpha_coverage": true,
+      "wind_attribute": "_GROUND_WIND",
+      "uv_blossom_partition_min_v": 0.55
+    }
+  },
+  "qualification": {
+    "status": "Qualified",
+    "manifest_schema": true,
+    "closed_world_inventory": true,
+    "family_payload": true,
+    "actual_load": true
+  }
+}

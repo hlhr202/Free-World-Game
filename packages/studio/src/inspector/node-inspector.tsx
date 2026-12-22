@@ -98,7 +98,8 @@ export function NodeInspector({
   if (
     selection.kind === 'constraint' ||
     selection.kind === 'mountainChain' ||
-    selection.kind === 'waterBody'
+    selection.kind === 'waterBody' ||
+    selection.kind === 'coastline'
   ) {
     return (
       <SplineInspector

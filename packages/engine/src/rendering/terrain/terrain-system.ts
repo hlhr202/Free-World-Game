@@ -50,7 +50,13 @@ import {
   toRgba8FromBuffer,
 } from './terrain-horizon-compute';
 
-export const MAX_TERRAIN_PATCH_POOL = 288;
+export const MAX_TERRAIN_PATCH_POOL = 1024;
+export const SEDIMENT_PREVIEW_MAX_DIMENSION_PX = 256;
+
+export type TerrainTextureAssetSource = Pick<
+  AssetRegistry,
+  'loadProgressiveKtx2' | 'releaseTexture'
+>;
 
 export interface TerrainWorkerResponseLike {
   heights513: Float32Array;
@@ -93,8 +99,8 @@ export class TerrainSystem {
   private readonly selector: CdlodQuadtreeSelector;
   private readonly horizonCompute: TerrainHorizonShadowCompute;
   private readonly instancedGeo: InstancedBufferGeometry;
-  private readonly rectAttr: InstancedBufferAttribute;
-  private readonly paramsAttr: InstancedBufferAttribute;
+  private rectAttr: InstancedBufferAttribute;
+  private paramsAttr: InstancedBufferAttribute;
   private readonly instancedMesh: Mesh;
   private readonly firstPatchParams = new Vector4(104, 160, 0, 0);
   private readonly firstPatchRect = new Vector4(0, 0, 25, 0);
@@ -117,12 +123,18 @@ export class TerrainSystem {
   private waterPresetTexture: DataTexture | null = null;
   private sedimentTexture: DataTexture | null = null;
   private lastSelection: CdlodSelectionResult | null = null;
+  private lastUploadedPatchCount = -1;
   private csmFadeEnabled = true;
   private shadowCasterBounds: CdlodShadowCasterBounds | null = null;
   private textureLoadGeneration = 0;
   private activeAlbedoArrayTexture: CompressedTexture | null = null;
   private activeNormalArrayTexture: CompressedTexture | null = null;
-  private pendingRetiredTextures: Array<{ assets: AssetRegistry; texture: CompressedTexture }> = [];
+  private activeSedimentAlbedoArrayTexture: CompressedTexture | null = null;
+  private activeSedimentNormalArrayTexture: CompressedTexture | null = null;
+  private pendingRetiredTextures: Array<{
+    assets: TerrainTextureAssetSource;
+    texture: CompressedTexture;
+  }> = [];
   private streamUpgradeAbort: AbortController | null = null;
   private backgroundUpgradePromise: Promise<void> = Promise.resolve();
   private disposed = false;
@@ -135,6 +147,7 @@ export class TerrainSystem {
       options?.materialConfig ?? DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default;
     this.group = new Group();
     this.group.name = 'TerrainSystem';
+    this.group.matrixAutoUpdate = false;
 
     this.geometries = buildAllStitchedPatchGeometries();
     this.materialHandle = createTerrainMaterial(this.materialConfig);
@@ -169,7 +182,14 @@ export class TerrainSystem {
     this.instancedGeo.setAttribute('aCdlodRect', this.rectAttr);
     this.instancedGeo.setAttribute('aCdlodParams', this.paramsAttr);
     this.instancedGeo.instanceCount = 0;
-    this.instancedGeo.boundingSphere = new Sphere(new ThreeVector3(0, 80, 0), 2400);
+    this.instancedGeo.boundingSphere = new Sphere(
+      new ThreeVector3(
+        this.domainOrigin[0] + this.domainExtent[0] * 0.5,
+        80,
+        this.domainOrigin[1] + this.domainExtent[1] * 0.5,
+      ),
+      Math.hypot(this.domainExtent[0], this.domainExtent[1]),
+    );
 
     this.instancedMesh = new Mesh(this.instancedGeo, this.materialHandle.material);
     this.instancedMesh.name = 'cdlod_instanced_terrain';
@@ -184,7 +204,7 @@ export class TerrainSystem {
   }
 
   async loadTextures(
-    assets: AssetRegistry,
+    assets: TerrainTextureAssetSource,
     materialConfig: TerrainMaterialConfig = this.materialConfig,
   ): Promise<void> {
     if (this.disposed) return;
@@ -195,6 +215,8 @@ export class TerrainSystem {
 
     const albedoPath = `/assets/${materialConfig.textures.albedoArrayPath}`;
     const normalPath = `/assets/${materialConfig.textures.normalRoughnessArrayPath}`;
+    const sedimentAlbedoPath = `/assets/${materialConfig.textures.sedimentAlbedoArrayPath}`;
+    const sedimentNormalPath = `/assets/${materialConfig.textures.sedimentNormalRoughnessArrayPath}`;
 
     const albedoStream = assets.loadProgressiveKtx2(albedoPath, {
       colorSpace: SRGBColorSpace,
@@ -206,26 +228,49 @@ export class TerrainSystem {
       previewMaxDimensionPx: DEFAULT_TERRAIN_PREVIEW_MAX_DIMENSION_PX,
       signal: upgradeAbort.signal,
     });
+    const sedimentAlbedoStream = assets.loadProgressiveKtx2(sedimentAlbedoPath, {
+      colorSpace: SRGBColorSpace,
+      previewMaxDimensionPx: SEDIMENT_PREVIEW_MAX_DIMENSION_PX,
+      signal: upgradeAbort.signal,
+    });
+    const sedimentNormalStream = assets.loadProgressiveKtx2(sedimentNormalPath, {
+      colorSpace: NoColorSpace,
+      previewMaxDimensionPx: SEDIMENT_PREVIEW_MAX_DIMENSION_PX,
+      signal: upgradeAbort.signal,
+    });
 
-    const [initialAlbedo, initialNormal] = await Promise.all([
-      albedoStream.initialTexturePromise,
-      normalStream.initialTexturePromise,
-    ]);
+    const [initialAlbedo, initialNormal, initialSedimentAlbedo, initialSedimentNormal] =
+      await Promise.all([
+        albedoStream.initialTexturePromise,
+        normalStream.initialTexturePromise,
+        sedimentAlbedoStream.initialTexturePromise,
+        sedimentNormalStream.initialTexturePromise,
+      ]);
 
     if (this.disposed || generation !== this.textureLoadGeneration) {
       assets.releaseTexture(initialAlbedo);
       assets.releaseTexture(initialNormal);
+      assets.releaseTexture(initialSedimentAlbedo);
+      assets.releaseTexture(initialSedimentNormal);
       return;
     }
 
     this.swapArrayTextures(assets, initialAlbedo, initialNormal);
+    this.swapSedimentArrayTextures(assets, initialSedimentAlbedo, initialSedimentNormal);
 
     this.backgroundUpgradePromise = Promise.all([
       albedoStream.highResolutionUpgradePromise,
       normalStream.highResolutionUpgradePromise,
+      sedimentAlbedoStream.highResolutionUpgradePromise,
+      sedimentNormalStream.highResolutionUpgradePromise,
     ])
-      .then(([upgradedAlbedo, upgradedNormal]) => {
-        if (!upgradedAlbedo && !upgradedNormal) {
+      .then(([upgradedAlbedo, upgradedNormal, upgradedSedimentAlbedo, upgradedSedimentNormal]) => {
+        if (
+          !upgradedAlbedo &&
+          !upgradedNormal &&
+          !upgradedSedimentAlbedo &&
+          !upgradedSedimentNormal
+        ) {
           return;
         }
         if (
@@ -235,13 +280,24 @@ export class TerrainSystem {
         ) {
           if (upgradedAlbedo) assets.releaseTexture(upgradedAlbedo);
           if (upgradedNormal) assets.releaseTexture(upgradedNormal);
+          if (upgradedSedimentAlbedo) assets.releaseTexture(upgradedSedimentAlbedo);
+          if (upgradedSedimentNormal) assets.releaseTexture(upgradedSedimentNormal);
           return;
         }
-        this.swapArrayTextures(
-          assets,
-          upgradedAlbedo ?? initialAlbedo,
-          upgradedNormal ?? initialNormal,
-        );
+        if (upgradedAlbedo || upgradedNormal) {
+          this.swapArrayTextures(
+            assets,
+            upgradedAlbedo ?? initialAlbedo,
+            upgradedNormal ?? initialNormal,
+          );
+        }
+        if (upgradedSedimentAlbedo || upgradedSedimentNormal) {
+          this.swapSedimentArrayTextures(
+            assets,
+            upgradedSedimentAlbedo ?? initialSedimentAlbedo,
+            upgradedSedimentNormal ?? initialSedimentNormal,
+          );
+        }
       })
       .catch((err) => {
         if (!this.disposed && !upgradeAbort.signal.aborted) {
@@ -255,7 +311,7 @@ export class TerrainSystem {
   }
 
   private swapArrayTextures(
-    assets: AssetRegistry,
+    assets: TerrainTextureAssetSource,
     nextAlbedo: CompressedTexture,
     nextNormal: CompressedTexture,
   ): void {
@@ -272,13 +328,33 @@ export class TerrainSystem {
     }
   }
 
+  private swapSedimentArrayTextures(
+    assets: TerrainTextureAssetSource,
+    nextAlbedo: CompressedTexture,
+    nextNormal: CompressedTexture,
+  ): void {
+    const prevAlbedo = this.activeSedimentAlbedoArrayTexture;
+    const prevNormal = this.activeSedimentNormalArrayTexture;
+    this.activeSedimentAlbedoArrayTexture = nextAlbedo;
+    this.activeSedimentNormalArrayTexture = nextNormal;
+    this.materialHandle.setSedimentArrayTextures(nextAlbedo, nextNormal);
+    if (prevAlbedo && prevAlbedo !== nextAlbedo) {
+      this.pendingRetiredTextures.push({ assets, texture: prevAlbedo });
+    }
+    if (prevNormal && prevNormal !== nextNormal) {
+      this.pendingRetiredTextures.push({ assets, texture: prevNormal });
+    }
+  }
+
   private flushRetiredTextures(): void {
     if (this.pendingRetiredTextures.length === 0) return;
     const retired = this.pendingRetiredTextures.splice(0, this.pendingRetiredTextures.length);
     for (const entry of retired) {
       if (
         entry.texture !== this.activeAlbedoArrayTexture &&
-        entry.texture !== this.activeNormalArrayTexture
+        entry.texture !== this.activeNormalArrayTexture &&
+        entry.texture !== this.activeSedimentAlbedoArrayTexture &&
+        entry.texture !== this.activeSedimentNormalArrayTexture
       ) {
         entry.assets.releaseTexture(entry.texture);
       }
@@ -316,6 +392,14 @@ export class TerrainSystem {
       this.domainExtent[1],
     );
     this.materialHandle.uniforms.heightGrid.set(samples, samples, quads, worldStep);
+    this.instancedGeo.boundingSphere = new Sphere(
+      new ThreeVector3(
+        this.domainOrigin[0] + this.domainExtent[0] * 0.5,
+        80,
+        this.domainOrigin[1] + this.domainExtent[1] * 0.5,
+      ),
+      Math.hypot(this.domainExtent[0], this.domainExtent[1]),
+    );
 
     this.uploadHeightTexture(this.heights513, samples);
     if (this.heightTexture) {
@@ -375,9 +459,16 @@ export class TerrainSystem {
     }
     this.uploadRgbaTexture('semantic', semData, samples);
 
+    const sedimentData =
+      response.sediment513 && response.sediment513.length >= sampleCount * 4
+        ? new Uint8Array(response.sediment513)
+        : new Uint8Array(sampleCount * 4);
+    this.sediment513 = sedimentData;
+    this.uploadRgbaTexture('sediment', sedimentData, samples);
+
     const macroData = response.macro513
       ? toRgba8FromBuffer(response.macro513, sampleCount, [46, 79, 26, 219])
-      : synthesizeMacroRgba8(semData, sampleCount, this.materialConfig);
+      : synthesizeMacroRgba8(semData, sampleCount, this.materialConfig, sedimentData);
     this.uploadRgbaTexture('macro', macroData, samples);
 
     let vegData: Uint8Array;
@@ -417,13 +508,6 @@ export class TerrainSystem {
           })();
     this.waterPreset513 = waterPresetData;
     this.uploadRgbaTexture('waterPreset', waterPresetData, samples);
-
-    const sedimentData =
-      response.sediment513 && response.sediment513.length >= sampleCount * 4
-        ? new Uint8Array(response.sediment513)
-        : new Uint8Array(sampleCount * 4);
-    this.sediment513 = sedimentData;
-    this.uploadRgbaTexture('sediment', sedimentData, samples);
 
     this.materialHandle.uniforms.farShadowParams.z = 1.0;
 
@@ -516,28 +600,58 @@ export class TerrainSystem {
     });
     this.lastSelection = selection;
 
-    const count = Math.min(selection.patches.length, this.rectAttr.count);
+    this.ensurePatchPoolCapacity(selection.patches.length);
+    const count = selection.patches.length;
     const rects = this.rectAttr.array as Float32Array;
     const params = this.paramsAttr.array as Float32Array;
+    let rectDirty = count !== this.lastUploadedPatchCount;
+    let paramsDirty = rectDirty;
     for (let i = 0; i < count; i++) {
       const patch = selection.patches[i];
       if (!patch) break;
       const o = i * 4;
-      rects[o] = patch.originXZ[0];
-      rects[o + 1] = patch.originXZ[1];
-      rects[o + 2] = patch.sizeM;
-      rects[o + 3] = 0;
-      params[o] = patch.morphStart;
-      params[o + 1] = patch.morphEnd;
-      params[o + 2] = patch.lodLevel;
-      params[o + 3] = patch.edgeMask;
+      const r0 = patch.originXZ[0];
+      const r1 = patch.originXZ[1];
+      const r2 = patch.sizeM;
+      if (rects[o] !== r0 || rects[o + 1] !== r1 || rects[o + 2] !== r2 || rects[o + 3] !== 0) {
+        rects[o] = r0;
+        rects[o + 1] = r1;
+        rects[o + 2] = r2;
+        rects[o + 3] = 0;
+        rectDirty = true;
+      }
+      const p0 = patch.morphStart;
+      const p1 = patch.morphEnd;
+      const p2 = patch.lodLevel;
+      const p3 = patch.edgeMask;
+      if (
+        params[o] !== p0 ||
+        params[o + 1] !== p1 ||
+        params[o + 2] !== p2 ||
+        params[o + 3] !== p3
+      ) {
+        params[o] = p0;
+        params[o + 1] = p1;
+        params[o + 2] = p2;
+        params[o + 3] = p3;
+        paramsDirty = true;
+      }
     }
+    this.lastUploadedPatchCount = count;
     this.instancedGeo.instanceCount = count;
     this.instancedMesh.visible = count > 0;
     const firstPatch = selection.patches[0];
     if (count > 0 && firstPatch) {
-      this.rectAttr.needsUpdate = true;
-      this.paramsAttr.needsUpdate = true;
+      if (rectDirty) {
+        this.rectAttr.clearUpdateRanges();
+        this.rectAttr.addUpdateRange(0, count * 4);
+        this.rectAttr.needsUpdate = true;
+      }
+      if (paramsDirty) {
+        this.paramsAttr.clearUpdateRanges();
+        this.paramsAttr.addUpdateRange(0, count * 4);
+        this.paramsAttr.needsUpdate = true;
+      }
       this.firstPatchRect.set(firstPatch.originXZ[0], firstPatch.originXZ[1], firstPatch.sizeM, 0);
       this.firstPatchParams.set(
         firstPatch.morphStart,
@@ -548,6 +662,21 @@ export class TerrainSystem {
     }
 
     return selection;
+  }
+
+  private ensurePatchPoolCapacity(requiredPatchCount: number): void {
+    if (requiredPatchCount <= this.rectAttr.count) return;
+    let nextCapacity = Math.max(16, this.rectAttr.count);
+    while (nextCapacity < requiredPatchCount) {
+      nextCapacity *= 2;
+    }
+    this.rectAttr.dispatchEvent({ type: 'dispose' });
+    this.paramsAttr.dispatchEvent({ type: 'dispose' });
+    this.rectAttr = new InstancedBufferAttribute(new Float32Array(nextCapacity * 4), 4);
+    this.paramsAttr = new InstancedBufferAttribute(new Float32Array(nextCapacity * 4), 4);
+    this.instancedGeo.setAttribute('aCdlodRect', this.rectAttr);
+    this.instancedGeo.setAttribute('aCdlodParams', this.paramsAttr);
+    this.lastUploadedPatchCount = -1;
   }
 
   getDiagnostics = (): CdlodSelectionDiagnostics | null => this.lastSelection?.diagnostics ?? null;
@@ -561,6 +690,8 @@ export class TerrainSystem {
     this.flushRetiredTextures();
     this.activeAlbedoArrayTexture = null;
     this.activeNormalArrayTexture = null;
+    this.activeSedimentAlbedoArrayTexture = null;
+    this.activeSedimentNormalArrayTexture = null;
     this.instancedGeo.dispose();
     for (const geo of this.geometries) geo.dispose();
     this.horizonCompute.dispose();

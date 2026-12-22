@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Scene } from 'three/webgpu';
+import { PerspectiveCamera, Quaternion, Scene, Vector3, Vector4 } from 'three/webgpu';
 import { createDocumentStore } from '@free-world/shared';
 import { describe, expect, it } from 'vite-plus/test';
 import type { TerrainHotRebuildController } from '../core/terrain-hot-rebuild';
@@ -11,6 +11,7 @@ import {
   type EngineHostTerrainPort,
   type EngineHostViewportElementLike,
 } from './engine-host';
+import { lookAtQuaternion } from './engine-host-types';
 
 class MockViewportElement implements EngineHostViewportElementLike<MockViewportElement> {
   readonly tagName: string;
@@ -356,6 +357,43 @@ describe('EngineHost unified control interface', () => {
     expect(harness.host.isWadingHeatmapEnabled()).toBe(true);
     const traced = harness.host.traceSpringRiverValley(12, -8);
     expect(traced).toHaveLength(2);
+
+    harness.host.dispose();
+  });
+
+  it('builds WebGPU [0, 1] NDC orthographic projection and non-degenerate vertical nadir lookAt quaternion in edit mode', () => {
+    const harness = setupEngineHostHarness();
+    harness.host.setStudioOpen(true);
+
+    const nadirQuat = lookAtQuaternion([120, 1400, -80], [120, 0, -80]);
+    const quatNorm = Math.hypot(nadirQuat[0], nadirQuat[1], nadirQuat[2], nadirQuat[3]);
+    expect(quatNorm).toBeCloseTo(1, 5);
+    const forward = new Vector3(0, 0, -1).applyQuaternion(
+      new Quaternion(nadirQuat[0], nadirQuat[1], nadirQuat[2], nadirQuat[3]),
+    );
+    expect(forward.x).toBeCloseTo(0, 5);
+    expect(forward.y).toBeCloseTo(-1, 5);
+    expect(forward.z).toBeCloseTo(0, 5);
+
+    harness.host.setEditorCameraPose({
+      position: [120, 1400, -80],
+      quaternion: nadirQuat,
+      orthographic: true,
+      orthoHalfHeight: 640,
+      target: [120, 0, -80],
+    });
+
+    const nearClip = new Vector4(0, 0, -harness.camera.near, 1).applyMatrix4(
+      harness.camera.projectionMatrix,
+    );
+    const midClip = new Vector4(0, 0, -1400, 1).applyMatrix4(harness.camera.projectionMatrix);
+    const farClip = new Vector4(0, 0, -harness.camera.far, 1).applyMatrix4(
+      harness.camera.projectionMatrix,
+    );
+    expect(nearClip.z / nearClip.w).toBeCloseTo(0, 5);
+    expect(midClip.z / midClip.w).toBeGreaterThan(0);
+    expect(midClip.z / midClip.w).toBeLessThan(1);
+    expect(farClip.z / farClip.w).toBeCloseTo(1, 5);
 
     harness.host.dispose();
   });

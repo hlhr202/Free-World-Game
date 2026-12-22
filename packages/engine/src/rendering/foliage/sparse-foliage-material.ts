@@ -111,9 +111,11 @@ const SECONDARY_STEM_HANDOFF_RANGE_M = [35.5, 44.0] as const;
 const SPARSE_DERIVATIVE_ALPHA_SCALE = 8.0;
 const SPARSE_MAX_DERIVATIVE_ALPHA_BOOST = 0.55;
 const SPARSE_ALPHA_CUTOFF = 0.38;
-const WILDFLOWER_DERIVATIVE_ALPHA_SCALE = 10.0;
-const WILDFLOWER_MAX_DERIVATIVE_ALPHA_BOOST = 0.72;
-const WILDFLOWER_ALPHA_CUTOFF = 0.28;
+const WILDFLOWER_DERIVATIVE_ALPHA_SCALE = 9.0;
+const WILDFLOWER_MAX_DERIVATIVE_ALPHA_BOOST = 0.52;
+const WILDFLOWER_MIP_BOOST_DISTANCE_RANGE_M = [8.0, 28.0] as const;
+export const WILDFLOWER_ALPHA_CUTOFF = 0.42;
+export const WILDFLOWER_BLOSSOM_UV_PARTITION_V = 0.55;
 const SPARSE_MIN_ROUGHNESS = 0.46;
 const SPARSE_MAX_ROUGHNESS = 0.96;
 const SPARSE_VARIANCE_ROUGHNESS_GAIN = 0.72;
@@ -406,7 +408,7 @@ export function createWildflowerClusterMaterial(
     const [wx, wy, wz, yaw] = [d0.x, d0.y, d0.z, d0.w];
     const [sXZ, sY, palette, seedPhase] = [d1.x, d1.y, d1.z, d1.w];
     let secondaryStemFade: Node<'float'> = float(1.0);
-    if (ringTag === 1 && uFocusTrack) {
+    if (ringTag === 2 && uFocusTrack) {
       const fXZ = writeVaryings ? uFocusTrack.xy : uFocusTrack.zw;
       const fDist = tsl.length(vec2(wx, wz).sub(fXZ));
       secondaryStemFade = select(
@@ -424,28 +426,35 @@ export function createWildflowerClusterMaterial(
     const rx = lx.mul(cy).add(lz.mul(sy));
     const rz = lz.mul(cy).sub(lx.mul(sy));
     const phase = wx.mul(uWind.x).add(wz.mul(uWind.y)).mul(0.48).add(seedPhase).add(meta.y);
-    const gust = float(0.75).add(sin(timeNode.mul(0.7).add(seedPhase)).mul(0.28));
-    const sway = sin(timeNode.mul(uWind.w).add(phase))
+    const gust = float(0.76).add(sin(timeNode.mul(0.72).add(seedPhase)).mul(0.26));
+    const hNorm = clamp(meta.w, 0.0, 1.0);
+    const cantileverBend = hNorm.mul(hNorm).mul(mix(float(0.78), float(1.14), meta.x));
+    const primarySway = sin(timeNode.mul(uWind.w).add(phase))
       .mul(uWind.z)
-      .mul(0.36)
+      .mul(0.32)
       .mul(gust)
-      .mul(meta.x)
+      .mul(cantileverBend)
       .mul(secondaryStemFade);
+    const crossFlutter = sin(timeNode.mul(uWind.w.mul(2.3)).add(phase.mul(1.7)))
+      .mul(uWind.z)
+      .mul(0.055)
+      .mul(cantileverBend)
+      .mul(secondaryStemFade);
+    const dispX = uWind.x.mul(primarySway).sub(uWind.y.mul(crossFlutter));
+    const dispZ = uWind.y.mul(primarySway).add(uWind.x.mul(crossFlutter));
+    const horizDispSq = dispX.mul(dispX).add(dispZ.mul(dispZ));
+    const cantileverDip = horizDispSq.div(max(float(0.35), ly.mul(1.8)));
     if (writeVaryings) {
       vUv.assign(uv());
       vPal.assign(tsl.fract(palette.add(tsl.fract(meta.z).mul(0.08))));
-      vTint.assign(mix(float(0.9), float(1.12), tsl.fract(seedPhase.mul(0.3183))));
-      vHgt.assign(meta.w);
+      vTint.assign(mix(float(0.92), float(1.1), tsl.fract(seedPhase.mul(0.3183))));
+      vHgt.assign(hNorm);
       const ln = tsl.normalLocal;
       const wnx = ln.x.mul(cy).add(ln.z.mul(sy));
       const wnz = ln.z.mul(cy).sub(ln.x.mul(sy));
-      vWN.assign(normalize(vec3(wnx, ln.y.add(meta.w.mul(0.55)), wnz)));
+      vWN.assign(normalize(vec3(wnx, ln.y.add(hNorm.mul(0.38)), wnz)));
     }
-    return vec3(
-      wx.add(rx).add(uWind.x.mul(sway)),
-      wy.add(ly).sub(sway.abs().mul(0.12)),
-      wz.add(rz).add(uWind.y.mul(sway)),
-    );
+    return vec3(wx.add(rx).add(dispX), wy.add(ly).sub(cantileverDip), wz.add(rz).add(dispZ));
   };
 
   const evalGuardedPos = (timeNode: Node<'float'>, srcPos: Node<'vec3'>, writeVaryings: boolean) =>
@@ -463,38 +472,45 @@ export function createWildflowerClusterMaterial(
 
   const alb = texture(albedoTex, vUv);
   const nr = texture(normRoughTex, vUv);
-  const greenExcess = alb.g.sub(max(alb.r, alb.b));
-  const nonGreenPetalTexelMask = float(1.0).sub(smoothstep(-0.015, 0.065, greenExcess));
-  const petalCrownMask = nonGreenPetalTexelMask.mul(smoothstep(0.42, 0.62, vHgt));
+  const petalRegionMask = smoothstep(
+    WILDFLOWER_BLOSSOM_UV_PARTITION_V - 0.015,
+    WILDFLOWER_BLOSSOM_UV_PARTITION_V + 0.015,
+    vUv.y,
+  );
+  const stamenRegionMask = smoothstep(0.66, 0.68, vUv.x)
+    .mul(smoothstep(0.555, 0.575, vUv.y))
+    .mul(float(1.0).sub(smoothstep(0.845, 0.865, vUv.y)));
 
   const leafLum = dot(alb.rgb, vec3(0.2126, 0.7152, 0.0722));
-  const stemLeafCol = mix(vec3(leafLum), alb.rgb, 0.9)
-    .mul(vec3(0.86, 0.98, 0.78))
-    .mul(mix(0.76, 1.06, vHgt));
+  const stemLeafCol = mix(vec3(leafLum), alb.rgb, 0.94)
+    .mul(vec3(0.94, 1.06, 0.76))
+    .mul(mix(0.74, 1.08, vHgt));
 
-  const petalLum = clamp(dot(alb.rgb, vec3(0.38, 0.5, 0.12)), 0.08, 1.0);
-  const petalTone = mix(float(0.62), float(1.18), sqrt(petalLum));
-  const throatMask = clamp(alb.r.sub(alb.g).mul(2.8), 0.0, 0.85);
+  const petalLum = clamp(dot(alb.rgb, vec3(0.38, 0.5, 0.12)), 0.12, 1.0);
+  const petalTone = mix(float(0.68), float(1.16), sqrt(petalLum));
+  const throatMask = clamp(alb.r.sub(alb.b).mul(2.1), 0.0, 0.82);
 
-  const palGold = vec3(1.16, 0.8, 0.06).mul(petalTone);
-  const palIvory = mix(vec3(1.04, 1.0, 0.9).mul(petalTone), vec3(1.08, 0.72, 0.08), throatMask);
+  const palGold = vec3(1.12, 0.8, 0.08).mul(petalTone);
+  const palIvory = mix(vec3(1.04, 1.01, 0.92).mul(petalTone), vec3(1.06, 0.74, 0.1), throatMask);
   const palViolet = mix(
-    vec3(0.42, 0.32, 1.08).mul(petalTone),
-    vec3(1.0, 0.82, 0.22),
-    throatMask.mul(0.75),
+    vec3(0.46, 0.36, 1.04).mul(petalTone),
+    vec3(1.0, 0.82, 0.24),
+    throatMask.mul(0.72),
   );
   const palCoral = mix(
-    vec3(1.14, 0.34, 0.13).mul(petalTone),
-    vec3(1.06, 0.78, 0.12),
+    vec3(1.1, 0.36, 0.18).mul(petalTone),
+    vec3(1.06, 0.78, 0.14),
     throatMask.mul(0.65),
   );
-  const blossomCol = select(
+  const petalDyeCol = select(
     vPal.lessThan(0.3),
     palGold,
     select(vPal.lessThan(0.56), palIvory, select(vPal.lessThan(0.8), palViolet, palCoral)),
   ).mul(vTint);
+  const stamenCol = alb.rgb.mul(vec3(1.08, 0.95, 0.68)).mul(vTint);
+  const blossomCol = mix(petalDyeCol, stamenCol, stamenRegionMask);
 
-  const finalRgb = mix(stemLeafCol, blossomCol, petalCrownMask);
+  const finalRgb = mix(stemLeafCol, blossomCol, petalRegionMask);
   const backfaceSafeNormal = normalize(
     vec3(
       vWN.x.mul(tsl.faceDirection),
@@ -520,20 +536,30 @@ export function createWildflowerClusterMaterial(
     0.0,
     SPARSE_CANOPY_NORMAL_MAX_BLEND,
   );
-  const canopyBlend = max(petalCrownMask.mul(0.42), wildflowerSubpixelBlend);
+  const canopyBlend = max(petalRegionMask.mul(0.34), wildflowerSubpixelBlend);
   const worldN = normalize(mix(backfaceSafeNormal, vec3(0, 1, 0), canopyBlend));
   const viewN = transformNormalByViewMatrix(worldN, tsl.cameraViewMatrix).normalize();
+  const distantMipBoostWeight = smoothstep(
+    WILDFLOWER_MIP_BOOST_DISTANCE_RANGE_M[0],
+    WILDFLOWER_MIP_BOOST_DISTANCE_RANGE_M[1],
+    cameraDistanceMeters,
+  );
   const derivativeBoostedMipAlpha = computeMipPreservedAlphaCoverage(
     alb.a,
     vUv,
     WILDFLOWER_DERIVATIVE_ALPHA_SCALE,
     WILDFLOWER_MAX_DERIVATIVE_ALPHA_BOOST,
   );
+  const distanceGatedAlpha = mix(alb.a, derivativeBoostedMipAlpha, distantMipBoostWeight);
   const normalVariance = computeScreenSpaceNormalVariance(viewN);
   const distantRoughnessBoost = smoothstep(12.0, 56.0, cameraDistanceMeters).mul(
     SPARSE_DISTANCE_ROUGHNESS_MAX_BOOST,
   );
-  const baseRough = mix(clamp(nr.a, 0.52, 0.92), float(0.48), petalCrownMask);
+  const baseRough = mix(
+    clamp(nr.a, 0.52, 0.88),
+    mix(float(0.46), float(0.76), stamenRegionMask),
+    petalRegionMask,
+  );
   mat.colorNode = vec4(finalRgb, alb.a);
   mat.normalNode = viewN;
   mat.roughnessNode = applyNormalVarianceRoughnessAa({
@@ -546,13 +572,13 @@ export function createWildflowerClusterMaterial(
     distanceBoost: distantRoughnessBoost,
   });
   mat.aoNode = mix(
-    mix(float(0.52), float(0.7), wildflowerSubpixelBlend),
+    mix(float(0.56), float(0.72), wildflowerSubpixelBlend),
     float(1.0),
-    smoothstep(0.05, 0.55, vHgt),
+    smoothstep(0.05, 0.52, vHgt),
   );
-  mat.maskNode = derivativeBoostedMipAlpha.greaterThanEqual(WILDFLOWER_ALPHA_CUTOFF);
-  mat.transmissionStrength = 0.58;
-  mat.bladeHeightNode = mix(vHgt.mul(0.55), float(1.0), petalCrownMask);
+  mat.maskNode = distanceGatedAlpha.greaterThanEqual(WILDFLOWER_ALPHA_CUTOFF);
+  mat.transmissionStrength = 0.62;
+  mat.bladeHeightNode = mix(vHgt.mul(0.65), float(1.0), petalRegionMask);
   mat.normalVarianceNode = normalVariance;
   mat.cameraDistanceNode = cameraDistanceMeters;
   return mat;

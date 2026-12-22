@@ -147,23 +147,34 @@ export function unwrapCloudSampleableTextureNode(input: Node): TextureNode {
   throw new Error('Expected a TextureNode or swizzled TextureNode channel.');
 }
 
-export function evalCloudSelfShadowTSL(
-  u: CloudRaymarchUniforms,
-  tex: CloudTextures,
-  pos: N3,
+export function buildCloudShadowConeOffsetsTSL(
   sunDir: N3,
   sunTan: N3,
   sunBitan: N3,
+): readonly N3[] {
+  return CLOUD_SHADOW_CONE_OFFSETS.map(([ox, oy], c) =>
+    sunDir
+      .mul(0.9984909)
+      .add(sunTan.mul(ox).add(sunBitan.mul(oy)).mul(0.054917))
+      .mul((c + 0.5) * 750.0)
+      .toVar(),
+  );
+}
+
+export function evalCloudSelfShadowTSL(
+  u: CloudRaymarchUniforms,
+  tex: CloudTextures,
+  relPos: N3,
+  coneStepOffsets: readonly N3[],
   planetR: NF,
   thickness: NF,
 ): NF {
   const optD = float(0.0).toVar();
   const invW = u.invScalesDetail.x;
   const invS = u.invScalesDetail.y;
-  for (const [c, [ox, oy]] of CLOUD_SHADOW_CONE_OFFSETS.entries()) {
+  for (const [c, coneOffset] of coneStepOffsets.entries()) {
     If(float(c).lessThan(u.windShearContrastSteps.w), () => {
-      const cDir = sunDir.mul(0.9984909).add(sunTan.mul(ox).add(sunBitan.mul(oy)).mul(0.054917));
-      const sRel = pos.add(cDir.mul((c + 0.5) * 750.0)).sub(u.planetOriginRadius.xyz);
+      const sRel = relPos.add(coneOffset);
       const sAlt = length(sRel).sub(planetR);
       const sH = sAlt.sub(u.layerBoundsPolicy.x).div(thickness);
       If(sH.greaterThan(0.0).and(sH.lessThan(1.0)), () => {
@@ -195,7 +206,8 @@ export function evalCloudSelfShadowTSL(
 export function buildCloudTemporalMaterial(
   u: CloudRaymarchUniforms,
   raymarchTarget: RenderTarget,
-  historyTarget: RenderTarget,
+  histColorTex: TextureNode,
+  histMetaTex: TextureNode,
   velocityNode: TextureNode | Node<'vec2'> | null,
 ): NodeMaterial {
   const mat = new NodeMaterial();
@@ -204,8 +216,6 @@ export function buildCloudTemporalMaterial(
   const metaOut = property('vec4');
   const curColorTex = texture<'vec4'>(raymarchTarget.textures[0]);
   const curMetaTex = texture<'vec4'>(raymarchTarget.textures[1]);
-  const histColorTex = texture<'vec4'>(historyTarget.textures[0]);
-  const histMetaTex = texture<'vec4'>(historyTarget.textures[1]);
   const velocityTex = velocityNode ? unwrapCloudSampleableTextureNode(velocityNode) : null;
 
   const temporalFn = Fn(() => {
@@ -225,14 +235,17 @@ export function buildCloudTemporalMaterial(
     const accumW = float(0).toVar();
 
     for (const [ox, oy] of NEIGHBORS_3X3) {
-      const np = ivec2(clamp(centerPixF.add(vec2(ox, oy)), vec2(0.0), maxPixF));
-      const nMeta = textureLoad(curMetaTex, np, int(0));
+      const isCenterTap = ox === 0 && oy === 0;
+      const np = isCenterTap
+        ? centerPix
+        : ivec2(clamp(centerPixF.add(vec2(ox, oy)), vec2(0.0), maxPixF));
+      const nMeta = isCenterTap ? cMeta : textureLoad(curMetaTex, np, int(0));
       If(nMeta.z.greaterThan(0.5), () => {
-        const nCol = textureLoad(curColorTex, np, int(0));
+        const nCol = isCenterTap ? cCol : textureLoad(curColorTex, np, int(0));
         m1.addAssign(nCol);
         m2.addAssign(nCol.mul(nCol));
         nCount.addAssign(1.0);
-        const w = float(ox === 0 && oy === 0 ? 4.0 : ox === 0 || oy === 0 ? 2.0 : 1.0);
+        const w = float(isCenterTap ? 4.0 : ox === 0 || oy === 0 ? 2.0 : 1.0);
         accumCol.addAssign(nCol.mul(w));
         If(nMeta.r.greaterThan(0.0).and(nMeta.r.lessThan(500.0)), () => {
           accumDepth.addAssign(nMeta.r.mul(w));
@@ -273,14 +286,19 @@ export function buildCloudTemporalMaterial(
     const resolvedCol = currentCol.toVar();
 
     If(
-      u.temporalParams.x.greaterThan(0.5).and(u.temporalParams.y.greaterThan(0.0)).and(hasAccum),
+      u.temporalParams.x
+        .greaterThan(0.5)
+        .and(u.temporalParams.y.greaterThan(0.0))
+        .and(hasAccum)
+        .and(m1.a.greaterThan(0.0001)),
       () => {
-        const viewPt = getViewPosition(uvNode, float(0.5), u.viewFromClip);
-        const worldDir = normalize(u.worldFromView.mul(vec4(normalize(viewPt), 0)).xyz);
+        const viewNearPt = getViewPosition(uvNode, float(0.0), u.viewFromClip);
+        const viewMidPt = getViewPosition(uvNode, float(0.5), u.viewFromClip);
+        const worldOrigin = u.worldFromView.mul(vec4(viewNearPt, 1.0)).xyz;
+        const worldDir = normalize(u.worldFromView.mul(vec4(viewMidPt.sub(viewNearPt), 0.0)).xyz);
         const distM = select(hasValidDepth, currentDepthKm.mul(1000.0), float(50000.0));
-        const worldPos = u.worldFromView
-          .mul(vec4(0, 0, 0, 1))
-          .xyz.add(worldDir.mul(distM))
+        const worldPos = worldOrigin
+          .add(worldDir.mul(distM))
           .sub(vec3(u.blueNoiseWindDt.z, 0.0, u.blueNoiseWindDt.w));
         const prevClip = u.prevClipFromWorld.mul(vec4(worldPos, 1.0));
         If(prevClip.w.greaterThan(0.0001), () => {

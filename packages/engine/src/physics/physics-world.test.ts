@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import {
   COLLISION_GROUPS,
   PhysicsWorld,
+  WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M,
+  clampWorldBoundaryHalfExtentM,
   computeTrunkPoolDiff,
   makeInteractionGroups,
   transposeHeightsRowMajorToRapierColMajor,
@@ -87,6 +89,16 @@ describe('physics-world pure helpers & collision groups', () => {
     );
     expect(cappedDiff.desiredIndices).toHaveLength(64);
     expect(cappedDiff.addIndices).toHaveLength(8);
+  });
+
+  it('clamps air-wall half-extent dynamically from terrain domain half-extent minus 8m', () => {
+    expect(WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M).toBe(1248.0);
+    expect(clampWorldBoundaryHalfExtentM(1248.0, 1280.0)).toBe(1248.0);
+    expect(clampWorldBoundaryHalfExtentM(1400.0, 1280.0)).toBe(1272.0);
+    expect(clampWorldBoundaryHalfExtentM(1200.0, 800.0)).toBe(792.0);
+    expect(clampWorldBoundaryHalfExtentM(1900.0, 2048.0)).toBe(1900.0);
+    expect(clampWorldBoundaryHalfExtentM(2200.0, 2048.0)).toBe(2040.0);
+    expect(clampWorldBoundaryHalfExtentM(4.0, 1280.0)).toBe(16.0);
   });
 });
 

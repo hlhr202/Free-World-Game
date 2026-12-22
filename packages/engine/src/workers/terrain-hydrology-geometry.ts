@@ -1,5 +1,12 @@
 import type { OceanConfig, RiverNode, WaterOpticalPresetId } from '@free-world/shared';
-import { clamp, clamp01, smoothstep, type TerrainDomainBounds } from './terrain-noise';
+import type { TerrainDomainBounds } from './terrain-noise';
+
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smoothstep = (e0: number, e1: number, v: number): number => {
+  const t = e0 === e1 ? (v < e0 ? 0 : 1) : clamp01((v - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
 
 export const DRY_NO_WATER_SURFACE_Y = -10000.0;
 const DILATION_PASS_COUNT = 8;
@@ -65,7 +72,7 @@ export function waterPresetIdToChannel(preset: WaterOpticalPresetId): number {
   return PRESET_CHANNEL_MAP[preset];
 }
 
-function catmullRomCentripetalPoint(
+export function catmullRomCentripetalPoint(
   p0: readonly [number, number],
   p1: readonly [number, number],
   p2: readonly [number, number],
@@ -153,72 +160,6 @@ export function signedDistanceToClosedPolygon(
   }
   const dist = Math.sqrt(minDistSq);
   return inside ? -dist : dist;
-}
-
-export interface PolygonPrincipalAxis {
-  centroidX: number;
-  centroidZ: number;
-  axisX: number;
-  axisZ: number;
-  minProjM: number;
-  maxProjM: number;
-  approxRadiusM: number;
-}
-
-export function computePolygonPrincipalAxis(
-  polygon: readonly (readonly [number, number])[],
-): PolygonPrincipalAxis {
-  let cx = 0;
-  let cz = 0;
-  for (const pt of polygon) {
-    cx += pt[0];
-    cz += pt[1];
-  }
-  const invN = 1 / Math.max(1, polygon.length);
-  cx *= invN;
-  cz *= invN;
-
-  let cxx = 0;
-  let czz = 0;
-  let cxz = 0;
-  let avgR = 0;
-  for (const pt of polygon) {
-    const dx = pt[0] - cx;
-    const dz = pt[1] - cz;
-    cxx += dx * dx;
-    czz += dz * dz;
-    cxz += dx * dz;
-    avgR += Math.hypot(dx, dz);
-  }
-  avgR *= invN;
-  const angle = 0.5 * Math.atan2(2 * cxz, cxx - czz);
-  let axisX = Math.cos(angle);
-  let axisZ = Math.sin(angle);
-  if (axisZ < 0) {
-    axisX = -axisX;
-    axisZ = -axisZ;
-  }
-
-  let minProjM = Infinity;
-  let maxProjM = -Infinity;
-  for (const pt of polygon) {
-    const proj = (pt[0] - cx) * axisX + (pt[1] - cz) * axisZ;
-    if (proj < minProjM) minProjM = proj;
-    if (proj > maxProjM) maxProjM = proj;
-  }
-  if (!Number.isFinite(minProjM) || !Number.isFinite(maxProjM)) {
-    minProjM = -2;
-    maxProjM = 2;
-  }
-  return {
-    centroidX: cx,
-    centroidZ: cz,
-    axisX,
-    axisZ,
-    minProjM,
-    maxProjM,
-    approxRadiusM: Math.max(2.0, avgR),
-  };
 }
 
 export function computePolygonBounds(
@@ -414,6 +355,8 @@ export function pointToAabbDistSq(
   return dx * dx + dz * dz;
 }
 
+export const MAX_RIVER_BANK_REACH_M = 180.0;
+
 export function queryClosestRiverSample(
   wx: number,
   wz: number,
@@ -432,10 +375,15 @@ export function queryClosestRiverSample(
   for (const chunk of chunks) {
     const chunkReachM =
       chunk.maxHalfWidthM * 1.55 +
-      Math.max(bankBlendM, Math.max(0, baseH - (chunk.minWaterY + 0.16)) * canyonSlopeRatio) +
-      2.0;
+      Math.min(
+        MAX_RIVER_BANK_REACH_M,
+        Math.max(bankBlendM, Math.max(0, baseH - (chunk.minWaterY + 0.16)) * canyonSlopeRatio),
+      ) +
+      4.0;
     const limitSq = Math.min(bestDistSq, chunkReachM * chunkReachM);
-    if (pointToAabbDistSq(wx, wz, chunk.minX, chunk.minZ, chunk.maxX, chunk.maxZ) >= limitSq) {
+    const adx = wx < chunk.minX ? chunk.minX - wx : wx > chunk.maxX ? wx - chunk.maxX : 0;
+    const adz = wz < chunk.minZ ? chunk.minZ - wz : wz > chunk.maxZ ? wz - chunk.maxZ : 0;
+    if (adx * adx + adz * adz >= limitSq) {
       continue;
     }
     for (let i = chunk.startIdx; i < chunk.endIdx; i++) {
@@ -489,18 +437,23 @@ function edt1D(
   v: Int32Array,
   z: Float32Array,
 ): void {
-  let k = 0;
-  v[0] = 0;
-  z[0] = -Infinity;
-  z[1] = Infinity;
-  for (let q = 1; q < n; q++) {
-    const fq = input[q] ?? 1e12;
+  let k = -1;
+  for (let q = 0; q < n; q++) {
+    const fq = input[q] as number;
+    if (fq >= 1e11) continue;
+    if (k < 0) {
+      k = 0;
+      v[0] = q;
+      z[0] = -Infinity;
+      z[1] = Infinity;
+      continue;
+    }
     let s = 0;
     while (true) {
-      const vk = v[k] ?? 0;
-      const fvk = input[vk] ?? 1e12;
+      const vk = v[k] as number;
+      const fvk = input[vk] as number;
       s = (fq + q * q - (fvk + vk * vk)) / (2 * q - 2 * vk);
-      if (s <= (z[k] ?? -Infinity) && k > 0) {
+      if (s <= (z[k] as number) && k > 0) {
         k--;
       } else {
         break;
@@ -511,12 +464,16 @@ function edt1D(
     z[k] = s;
     z[k + 1] = Infinity;
   }
+  if (k < 0) {
+    output.fill(1e12, 0, n);
+    return;
+  }
   k = 0;
   for (let q = 0; q < n; q++) {
-    while ((z[k + 1] ?? Infinity) < q) k++;
-    const vk = v[k] ?? 0;
+    while ((z[k + 1] as number) < q) k++;
+    const vk = v[k] as number;
     const d = q - vk;
-    output[q] = d * d + (input[vk] ?? 1e12);
+    output[q] = d * d + (input[vk] as number);
   }
 }
 
@@ -527,9 +484,10 @@ export function computeExactEuclideanDistanceGrid(
   sz: number,
 ): Float32Array {
   const inf = 1e12;
-  const distSq = new Float32Array(sx * sz);
-  for (let i = 0; i < sx * sz; i++) {
-    distSq[i] = (mask[i] ?? 0) === targetValue ? 0 : inf;
+  const total = sx * sz;
+  const distSq = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    distSq[i] = (mask[i] as number) === targetValue ? 0 : inf;
   }
   const maxDim = Math.max(sx, sz);
   const fBuf = new Float32Array(maxDim);
@@ -539,64 +497,20 @@ export function computeExactEuclideanDistanceGrid(
 
   for (let z = 0; z < sz; z++) {
     const row = z * sx;
-    for (let x = 0; x < sx; x++) fBuf[x] = distSq[row + x] ?? inf;
+    for (let x = 0; x < sx; x++) fBuf[x] = distSq[row + x] as number;
     edt1D(fBuf, dBuf, sx, vBuf, zBuf);
-    for (let x = 0; x < sx; x++) distSq[row + x] = dBuf[x] ?? inf;
+    for (let x = 0; x < sx; x++) distSq[row + x] = dBuf[x] as number;
   }
 
   for (let x = 0; x < sx; x++) {
-    for (let z = 0; z < sz; z++) fBuf[z] = distSq[z * sx + x] ?? inf;
+    for (let z = 0; z < sz; z++) fBuf[z] = distSq[z * sx + x] as number;
     edt1D(fBuf, dBuf, sz, vBuf, zBuf);
-    for (let z = 0; z < sz; z++) distSq[z * sx + x] = Math.sqrt(Math.max(0, dBuf[z] ?? 0));
-  }
-  return distSq;
-}
-
-function pointToSegmentDistSq(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): number {
-  const sx = bx - ax;
-  const sz = bz - az;
-  const l2 = sx * sx + sz * sz;
-  const t = l2 <= 1e-12 ? 0 : clamp01(((px - ax) * sx + (pz - az) * sz) / l2);
-  const dx = px - (ax + sx * t);
-  const dz = pz - (az + sz * t);
-  return dx * dx + dz * dz;
-}
-
-export function ramerDouglasPeucker(
-  points: readonly (readonly [number, number])[],
-  epsilonM: number,
-): Array<[number, number]> {
-  if (points.length <= 2) return points.map((p) => [p[0], p[1]]);
-  const first = points[0];
-  const last = points[points.length - 1];
-  if (!first || !last) return [];
-  let maxDistSq = -1;
-  let splitIndex = 0;
-  for (let i = 1; i < points.length - 1; i++) {
-    const pt = points[i];
-    if (!pt) continue;
-    const dSq = pointToSegmentDistSq(pt[0], pt[1], first[0], first[1], last[0], last[1]);
-    if (dSq > maxDistSq) {
-      maxDistSq = dSq;
-      splitIndex = i;
+    for (let z = 0; z < sz; z++) {
+      const val = dBuf[z] as number;
+      distSq[z * sx + x] = val > 0 ? Math.sqrt(val) : 0;
     }
   }
-  if (maxDistSq > epsilonM * epsilonM) {
-    const left = ramerDouglasPeucker(points.slice(0, splitIndex + 1), epsilonM);
-    const right = ramerDouglasPeucker(points.slice(splitIndex), epsilonM);
-    return [...left.slice(0, -1), ...right];
-  }
-  return [
-    [first[0], first[1]],
-    [last[0], last[1]],
-  ];
+  return distSq;
 }
 
 export function floodBorderConnectedOcean(
@@ -653,6 +567,7 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
   riverInfluenceMask: Float32Array;
   lakeInfluenceMask: Float32Array;
   deltaFanMask: Float32Array;
+  deltaFanZone?: Float32Array | undefined;
   ocean: OceanConfig;
   domain: TerrainDomainBounds;
 }): DilatedHydrologyOutputs {
@@ -665,6 +580,7 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
     riverInfluenceMask,
     lakeInfluenceMask,
     deltaFanMask,
+    deltaFanZone,
     ocean,
     domain,
   } = params;
@@ -704,16 +620,10 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
   const curVz = flowVz;
   const curPreset = presetWeights;
 
-  const neighborOffsets: ReadonlyArray<readonly [number, number, number]> = [
-    [-1, 0, 1.0],
-    [1, 0, 1.0],
-    [0, -1, 1.0],
-    [0, 1, 1.0],
-    [-1, -1, Math.SQRT1_2],
-    [1, -1, Math.SQRT1_2],
-    [-1, 1, Math.SQRT1_2],
-    [1, 1, Math.SQRT1_2],
-  ];
+  const invSqr2 = Math.SQRT1_2;
+  const offDx = new Int8Array([-1, 1, 0, 0, -1, 1, -1, 1]);
+  const offDz = new Int8Array([0, 0, -1, 1, -1, -1, 1, 1]);
+  const offW = new Float32Array([1, 1, 1, 1, invSqr2, invSqr2, invSqr2, invSqr2]);
 
   const queuedMask = new Uint8Array(count);
   let frontier = new Int32Array(count);
@@ -724,15 +634,19 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
     const zC = z * sx;
     for (let x = 0; x < sx; x++) {
       const idx = zC + x;
-      if ((validMask[idx] ?? 0) === 0) continue;
-      for (const [oxN, ozN] of neighborOffsets) {
-        const nx = x + oxN;
-        const nz = z + ozN;
-        if (nx < 0 || nx >= sx || nz < 0 || nz >= sz) continue;
-        const nIdx = nz * sx + nx;
-        if ((validMask[nIdx] ?? 0) === 1 || (queuedMask[nIdx] ?? 0) === 1) continue;
-        queuedMask[nIdx] = 1;
-        frontier[frontierLen++] = nIdx;
+      if ((validMask[idx] as number) === 1) continue;
+      const hasWetNeighbor =
+        (x > 0 && (validMask[idx - 1] as number) === 1) ||
+        (x + 1 < sx && (validMask[idx + 1] as number) === 1) ||
+        (z > 0 && (validMask[idx - sx] as number) === 1) ||
+        (z + 1 < sz && (validMask[idx + sx] as number) === 1) ||
+        (x > 0 && z > 0 && (validMask[idx - sx - 1] as number) === 1) ||
+        (x + 1 < sx && z > 0 && (validMask[idx - sx + 1] as number) === 1) ||
+        (x > 0 && z + 1 < sz && (validMask[idx + sx - 1] as number) === 1) ||
+        (x + 1 < sx && z + 1 < sz && (validMask[idx + sx + 1] as number) === 1);
+      if (hasWetNeighbor) {
+        queuedMask[idx] = 1;
+        frontier[frontierLen++] = idx;
       }
     }
   }
@@ -749,8 +663,8 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
   for (let pass = 0; pass < DILATION_PASS_COUNT && frontierLen > 0; pass++) {
     let acceptedLen = 0;
     for (let f = 0; f < frontierLen; f++) {
-      const idx = frontier[f] ?? 0;
-      if ((validMask[idx] ?? 0) === 1) continue;
+      const idx = frontier[f] as number;
+      if ((validMask[idx] as number) === 1) continue;
       const x = idx % sx;
       const z = (idx - x) / sx;
       let wSum = 0;
@@ -761,47 +675,40 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
       let p1 = 0;
       let p2 = 0;
       let p3 = 0;
-      for (const [oxN, ozN, weight] of neighborOffsets) {
-        const nx = x + oxN;
-        const nz = z + ozN;
+      for (let d = 0; d < 8; d++) {
+        const nx = x + (offDx[d] as number);
+        const nz = z + (offDz[d] as number);
         if (nx < 0 || nx >= sx || nz < 0 || nz >= sz) continue;
         const nIdx = nz * sx + nx;
-        if ((validMask[nIdx] ?? 0) === 0) continue;
+        if ((validMask[nIdx] as number) === 0) continue;
+        const weight = offW[d] as number;
         wSum += weight;
-        ySum += (curWaterY[nIdx] ?? 0) * weight;
-        vxSum += (curVx[nIdx] ?? 0) * weight;
-        vzSum += (curVz[nIdx] ?? 0) * weight;
-        p0 += (curPreset[nIdx * 4] ?? 0) * weight;
-        p1 += (curPreset[nIdx * 4 + 1] ?? 0) * weight;
-        p2 += (curPreset[nIdx * 4 + 2] ?? 0) * weight;
-        p3 += (curPreset[nIdx * 4 + 3] ?? 0) * weight;
+        ySum += (curWaterY[nIdx] as number) * weight;
+        vxSum += (curVx[nIdx] as number) * weight;
+        vzSum += (curVz[nIdx] as number) * weight;
+        const n4 = nIdx * 4;
+        p0 += (curPreset[n4] as number) * weight;
+        p1 += (curPreset[n4 + 1] as number) * weight;
+        p2 += (curPreset[n4 + 2] as number) * weight;
+        p3 += (curPreset[n4 + 3] as number) * weight;
       }
       if (wSum > 0) {
-        const avgWaterY = ySum / wSum;
-        const cellH = heights[idx] ?? 0;
-        const cellShoreDistM = shoreSignedDist[idx] ?? MAX_SHORE_SIGNED_DIST_M;
-        if (cellH >= avgWaterY) {
+        const invW = 1 / wSum;
+        const avgWaterY = ySum * invW;
+        const cellH = heights[idx] as number;
+        const cellShoreDistM = shoreSignedDist[idx] as number;
+        if (cellH >= avgWaterY || cellShoreDistM <= 14.0) {
           accIdx[acceptedLen] = idx;
-          accY[acceptedLen] = avgWaterY;
-          accVx[acceptedLen] = (vxSum / wSum) * 0.88;
-          accVz[acceptedLen] = (vzSum / wSum) * 0.88;
-          accP0[acceptedLen] = p0 / wSum;
-          accP1[acceptedLen] = p1 / wSum;
-          accP2[acceptedLen] = p2 / wSum;
-          accP3[acceptedLen] = p3 / wSum;
-          acceptedLen++;
-        } else if (cellShoreDistM <= 14.0) {
-          accIdx[acceptedLen] = idx;
-          accY[acceptedLen] = Math.min(
-            avgWaterY,
-            cellH - 0.02 - 0.22 * Math.max(0, cellShoreDistM),
-          );
-          accVx[acceptedLen] = (vxSum / wSum) * 0.88;
-          accVz[acceptedLen] = (vzSum / wSum) * 0.88;
-          accP0[acceptedLen] = p0 / wSum;
-          accP1[acceptedLen] = p1 / wSum;
-          accP2[acceptedLen] = p2 / wSum;
-          accP3[acceptedLen] = p3 / wSum;
+          accY[acceptedLen] =
+            cellH >= avgWaterY
+              ? avgWaterY
+              : Math.min(avgWaterY, cellH - 0.02 - 0.22 * Math.max(0, cellShoreDistM));
+          accVx[acceptedLen] = vxSum * invW * 0.88;
+          accVz[acceptedLen] = vzSum * invW * 0.88;
+          accP0[acceptedLen] = p0 * invW;
+          accP1[acceptedLen] = p1 * invW;
+          accP2[acceptedLen] = p2 * invW;
+          accP3[acceptedLen] = p3 * invW;
           acceptedLen++;
         }
       }
@@ -809,28 +716,28 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
 
     let nextFrontierLen = 0;
     for (let a = 0; a < acceptedLen; a++) {
-      const idx = accIdx[a] ?? 0;
+      const idx = accIdx[a] as number;
       validMask[idx] = 1;
-      curWaterY[idx] = accY[a] ?? DRY_NO_WATER_SURFACE_Y;
-      curVx[idx] = accVx[a] ?? 0;
-      curVz[idx] = accVz[a] ?? 0;
+      curWaterY[idx] = accY[a] as number;
+      curVx[idx] = accVx[a] as number;
+      curVz[idx] = accVz[a] as number;
       const o4 = idx * 4;
-      curPreset[o4] = accP0[a] ?? 0;
-      curPreset[o4 + 1] = accP1[a] ?? 0;
-      curPreset[o4 + 2] = accP2[a] ?? 0;
-      curPreset[o4 + 3] = accP3[a] ?? 0;
+      curPreset[o4] = accP0[a] as number;
+      curPreset[o4 + 1] = accP1[a] as number;
+      curPreset[o4 + 2] = accP2[a] as number;
+      curPreset[o4 + 3] = accP3[a] as number;
     }
     if (pass + 1 < DILATION_PASS_COUNT) {
       for (let a = 0; a < acceptedLen; a++) {
-        const idx = accIdx[a] ?? 0;
+        const idx = accIdx[a] as number;
         const x = idx % sx;
         const z = (idx - x) / sx;
-        for (const [oxN, ozN] of neighborOffsets) {
-          const nx = x + oxN;
-          const nz = z + ozN;
+        for (let d = 0; d < 8; d++) {
+          const nx = x + (offDx[d] as number);
+          const nz = z + (offDz[d] as number);
           if (nx < 0 || nx >= sx || nz < 0 || nz >= sz) continue;
           const nIdx = nz * sx + nx;
-          if ((validMask[nIdx] ?? 0) === 1 || (queuedMask[nIdx] ?? 0) === 1) continue;
+          if ((validMask[nIdx] as number) === 1 || (queuedMask[nIdx] as number) === 1) continue;
           queuedMask[nIdx] = 1;
           nextFrontier[nextFrontierLen++] = nIdx;
         }
@@ -849,106 +756,168 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
   const defaultOceanCh = waterPresetIdToChannel(ocean.opticalPreset);
   const coastalBeachW = Math.max(4.0, ocean.coastalBeachWidthM);
 
+  const inv2Dx = 1 / (2 * dxM);
+  const inv2Dz = 1 / (2 * dzM);
+  const radToDeg = 180 / Math.PI;
+  const baseMaxSedDistM = Math.max(coastalBeachW, 18.0);
+  const fanMaxSedDistM = Math.max(coastalBeachW, 56.0);
+
   for (let z = 0; z < sz; z++) {
-    const zP = Math.max(0, z - 1) * sx;
+    const zP = (z > 0 ? z - 1 : 0) * sx;
     const zC = z * sx;
-    const zN = Math.min(sz - 1, z + 1) * sx;
+    const zN = (z + 1 < sz ? z + 1 : sz - 1) * sx;
     for (let x = 0; x < sx; x++) {
       const idx = zC + x;
       const o4 = idx * 4;
-      const vx = curVx[idx] ?? 0;
-      const vz = curVz[idx] ?? 0;
-      const wy = curWaterY[idx] ?? DRY_NO_WATER_SURFACE_Y;
-      const h = heights[idx] ?? 0;
-      const hL = heights[zC + Math.max(0, x - 1)] ?? h;
-      const hR = heights[zC + Math.min(sx - 1, x + 1)] ?? h;
-      const hU = heights[zP + x] ?? h;
-      const hD = heights[zN + x] ?? h;
-      const slope = Math.hypot((hR - hL) / (2 * dxM), (hD - hU) / (2 * dzM));
+      const vx = curVx[idx] as number;
+      const vz = curVz[idx] as number;
+      const wy = curWaterY[idx] as number;
+      const h = heights[idx] as number;
 
-      let sd = shoreSignedDist[idx] ?? MAX_SHORE_SIGNED_DIST_M;
-      const isWet = (wetMask513[idx] ?? 0) === 1;
-      if (isWet && (distToDryCells[idx] ?? 99) <= 1.5) {
-        const subCellM = clamp((wy - h) / Math.max(0.18, slope), 0.12, cellM);
-        const absRaw = Math.abs(sd);
-        sd = -Math.max(0.12, Math.min(absRaw, subCellM * 0.72 + absRaw * 0.28));
-      } else if (
-        !isWet &&
-        (distToWetCells[idx] ?? 99) <= 1.5 &&
-        wy > DRY_NO_WATER_SURFACE_Y + 1.0
-      ) {
-        const subCellM = clamp((h - wy) / Math.max(0.18, slope), 0.12, cellM);
-        sd = Math.max(0.12, Math.min(sd, subCellM * 0.72 + sd * 0.28));
+      let sd = shoreSignedDist[idx] as number;
+      const isWet = (wetMask513[idx] as number) === 1;
+      const needSubCell =
+        (isWet && (distToDryCells[idx] as number) <= 1.5) ||
+        (!isWet && (distToWetCells[idx] as number) <= 1.5 && wy > DRY_NO_WATER_SURFACE_Y + 1.0);
+      const deltaFan = deltaFanMask[idx] as number;
+      const maxSedDistM = deltaFan > 0.05 ? fanMaxSedDistM : baseMaxSedDistM;
+      const needSed = ((validMask[idx] as number) === 1 || deltaFan > 0.08) && sd <= maxSedDistM;
+
+      let slope = 0;
+      if (needSubCell || needSed) {
+        const hL = heights[zC + (x > 0 ? x - 1 : 0)] as number;
+        const hR = heights[zC + (x + 1 < sx ? x + 1 : sx - 1)] as number;
+        const hU = heights[zP + x] as number;
+        const hD = heights[zN + x] as number;
+        const gdx = (hR - hL) * inv2Dx;
+        const gdz = (hD - hU) * inv2Dz;
+        slope = Math.sqrt(gdx * gdx + gdz * gdz);
+        if (needSubCell) {
+          const subCellM = clamp(Math.abs(wy - h) / Math.max(0.18, slope), 0.12, cellM);
+          const absRaw = Math.abs(sd);
+          const refined = Math.max(0.12, Math.min(absRaw, subCellM * 0.72 + absRaw * 0.28));
+          sd = isWet ? -refined : refined;
+          shoreSignedDist[idx] = sd;
+        }
       }
-      shoreSignedDist[idx] = sd;
 
       waterField513[o4] = vx;
       waterField513[o4 + 1] = vz;
       waterField513[o4 + 2] = wy;
       waterField513[o4 + 3] = sd;
 
-      const pw0 = curPreset[o4] ?? 0;
-      const pw1 = curPreset[o4 + 1] ?? 0;
-      const pw2 = curPreset[o4 + 2] ?? 0;
-      const pw3 = curPreset[o4 + 3] ?? 0;
+      const pw0 = curPreset[o4] as number;
+      const pw1 = curPreset[o4 + 1] as number;
+      const pw2 = curPreset[o4 + 2] as number;
+      const pw3 = curPreset[o4 + 3] as number;
       const pSum = pw0 + pw1 + pw2 + pw3;
       if (pSum > 1e-5) {
-        waterPreset513[o4] = Math.round((pw0 / pSum) * 255);
-        waterPreset513[o4 + 1] = Math.round((pw1 / pSum) * 255);
-        waterPreset513[o4 + 2] = Math.round((pw2 / pSum) * 255);
-        waterPreset513[o4 + 3] = Math.round((pw3 / pSum) * 255);
+        const invP = 255 / pSum;
+        waterPreset513[o4] = Math.round(pw0 * invP);
+        waterPreset513[o4 + 1] = Math.round(pw1 * invP);
+        waterPreset513[o4 + 2] = Math.round(pw2 * invP);
+        waterPreset513[o4 + 3] = Math.round(pw3 * invP);
       } else {
         waterPreset513[o4 + defaultOceanCh] = 255;
       }
 
       if (sd > 0 && sd < 24.0) {
-        const rampIn = smoothstep(0.5, 3.5, sd);
-        const rampOut = 1.0 - smoothstep(18.0, 24.0, sd);
-        capillaryMoisture513[idx] = 0.32 * Math.exp(-sd / 10.0) * rampIn * rampOut;
+        capillaryMoisture513[idx] =
+          0.32 *
+          Math.exp(-sd * 0.1) *
+          smoothstep(0.5, 3.5, sd) *
+          (1.0 - smoothstep(18.0, 24.0, sd));
       }
 
-      if ((validMask[idx] ?? 0) === 0 || sd > Math.max(coastalBeachW, 18.0)) continue;
+      if (!needSed) continue;
 
-      const slopeDeg = Math.atan(slope) * (180 / Math.PI);
-      const depthM = wy - h;
+      const riverBand = riverInfluenceMask[idx] as number;
+      const lakeBand = lakeInfluenceMask[idx] as number;
+      if (
+        isWet &&
+        sd < -24.0 &&
+        deltaFan <= 1e-4 &&
+        riverBand <= 1e-4 &&
+        lakeBand <= 1e-4 &&
+        wy - h > 6.0 &&
+        vx * vx + vz * vz <= 0.02
+      ) {
+        if (slope <= 0.286) {
+          sediment513[o4] = 0;
+          sediment513[o4 + 1] = 0;
+          sediment513[o4 + 2] = 255;
+          sediment513[o4 + 3] = 255;
+        } else {
+          const deepSlopeDeg = Math.atan(slope) * radToDeg;
+          const deepCliff = 1.0 - smoothstep(20.0, 29.0, deepSlopeDeg);
+          const deepSilt = (1.0 - smoothstep(16.0, 28.0, deepSlopeDeg)) * deepCliff;
+          if (deepSilt > 0.01) {
+            sediment513[o4] = 0;
+            sediment513[o4 + 1] = 0;
+            sediment513[o4 + 2] = 255;
+            sediment513[o4 + 3] = Math.round(deepSilt * 255);
+          }
+        }
+        continue;
+      }
+
+      const fanRadial = deltaFanZone ? (deltaFanZone[idx] as number) : 0;
+      const slopeDeg = Math.atan(slope) * radToDeg;
+      const depthM = wy > DRY_NO_WATER_SURFACE_Y + 1.0 ? wy - h : -Math.max(0, h - ocean.seaLevelM);
       const aboveWaterM = -depthM;
-      const flowSpeed = Math.hypot(vx, vz);
-      const riverBand = riverInfluenceMask[idx] ?? 0;
-      const lakeBand = lakeInfluenceMask[idx] ?? 0;
-      const deltaFan = deltaFanMask[idx] ?? 0;
+      const flowSpeed = Math.sqrt(vx * vx + vz * vz);
 
       const cliffRockMask = 1.0 - smoothstep(20.0, 29.0, slopeDeg);
       const beachSlopeMask = 1.0 - smoothstep(11.5, 19.5, slopeDeg);
-      const shoreVertEnvelope = 1.0 - smoothstep(0.35, 2.9, aboveWaterM);
+      const shoreVertEnvelope = 1.0 - smoothstep(0.45, 3.2, aboveWaterM);
       const oceanBandReach = ocean.enabled ? 1.0 - smoothstep(0, coastalBeachW, sd) : 0.0;
       const shoreReach = Math.max(
         oceanBandReach,
         lakeBand * (1.0 - smoothstep(0, 12.5, sd)),
-        riverBand * (1.0 - smoothstep(0, 8.5, sd)),
-        deltaFan * 0.92,
+        riverBand * (1.0 - smoothstep(0, 10.5, sd)),
+        deltaFan * 0.96,
       );
+
+      const fanPebbleBoost =
+        deltaFan *
+        Math.max(
+          (1.0 - smoothstep(0.2, 0.54, fanRadial)) * (1.0 - smoothstep(1.6, 3.2, depthM)),
+          smoothstep(0.28, 0.62, flowSpeed) * (1.0 - smoothstep(0.55, 0.85, fanRadial)),
+        );
+      const fanSandBoost =
+        deltaFan *
+        smoothstep(0.24, 0.46, fanRadial) *
+        (1.0 - smoothstep(0.74, 0.92, fanRadial)) *
+        (1.0 - smoothstep(0.95, 1.9, depthM)) *
+        (1.0 - smoothstep(0.48, 0.96, flowSpeed));
+      const fanSiltBoost =
+        deltaFan *
+        smoothstep(0.68, 0.86, fanRadial) *
+        smoothstep(0.75, 1.7, depthM) *
+        (1.0 - smoothstep(0.32, 0.72, flowSpeed));
 
       const sandScore =
         beachSlopeMask *
-        (1.0 - smoothstep(0.2, 0.58, flowSpeed)) *
-        (1.0 - smoothstep(1.4, 3.0, depthM)) *
         shoreVertEnvelope *
-        Math.max(oceanBandReach, lakeBand * 0.95, deltaFan * 0.88);
-
+        Math.max(
+          (1.0 - smoothstep(0.2, 0.58, flowSpeed)) *
+            (1.0 - smoothstep(1.4, 3.0, depthM)) *
+            Math.max(oceanBandReach, lakeBand * 0.95),
+          fanSandBoost * 1.35,
+        );
       const pebbleScore =
         cliffRockMask *
         shoreVertEnvelope *
         Math.max(
           smoothstep(0.22, 0.52, flowSpeed),
           riverBand * (1.0 - smoothstep(2.2, 4.2, depthM)),
-          deltaFan * smoothstep(0.18, 0.55, flowSpeed) * (1.0 - smoothstep(1.2, 2.8, depthM)),
+          fanPebbleBoost * 1.45,
         );
-
       const siltScore =
         (1.0 - smoothstep(16.0, 28.0, slopeDeg)) *
         Math.max(
           smoothstep(1.15, 2.5, depthM) * (1.0 - smoothstep(0.16, 0.36, flowSpeed)),
-          deltaFan * smoothstep(0.55, 2.1, depthM) * (1.0 - smoothstep(0.32, 0.72, flowSpeed)),
+          fanSiltBoost * 1.5,
         );
 
       const rawSum = sandScore + pebbleScore + siltScore;
@@ -960,9 +929,10 @@ export function finalizeDilatedWaterAndSedimentFields(params: {
       );
 
       if (totalBlend > 0.01 && rawSum > 1e-5) {
-        sediment513[o4] = Math.round((sandScore / rawSum) * 255);
-        sediment513[o4 + 1] = Math.round((pebbleScore / rawSum) * 255);
-        sediment513[o4 + 2] = Math.round((siltScore / rawSum) * 255);
+        const invRaw = 255 / rawSum;
+        sediment513[o4] = Math.round(sandScore * invRaw);
+        sediment513[o4 + 1] = Math.round(pebbleScore * invRaw);
+        sediment513[o4 + 2] = Math.round(siltScore * invRaw);
         sediment513[o4 + 3] = Math.round(totalBlend * 255);
       }
     }

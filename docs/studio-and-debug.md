@@ -34,8 +34,8 @@
 2. **工作台四大区域**（`packages/studio/src/`）：
    - `workbench/`：顶部菜单栏、主工具栏、`Ctrl/Cmd+K` 全局命令搜索与可拖拽缩放的四向停靠面板布局。
    - `hierarchy/`：支持文件夹分组、多选、显示/隐藏、防误选锁定、重命名、复制与右键菜单的场景层级树。
-   - `viewport/`：对齐 Unity / Cocos Creator 的环绕/平移/飞行漫游控制器（快捷键见 [keymap.md](./keymap.md)）、变换坐标轴、右上角方向盒、自适应地面网格、选中包围盒线框，以及直接在 3D 地面拖拽修改道路/平整区/山脉走势与海洋湖河水系的双速路径手柄（[spline-handles.ts](../packages/studio/src/viewport/spline-handles.ts)、[water/gameplay-and-studio.md](./water/gameplay-and-studio.md)）。
-   - `inspector/` 与 `assets/`：按领域组织的中文属性检查器（节点变换、地形道路与水文湖河、天空与光照、角色涉水与战斗手感）及工具栏「涉水渡口热力图」开关；底部资源面板支持浏览预制体及 `models/` 目录下的外部 glTF/GLB 模型，并直接拖入 3D 视口射线贴地放置。
+   - `viewport/`：对齐 Unity / Cocos Creator 的环绕/平移/飞行漫游控制器（快捷键见 [keymap.md](./keymap.md)）、变换坐标轴、右上角方向盒、自适应地面网格、选中包围盒线框，以及直接在 3D 视口拖拽修改道路/平整区、山脉走势与海洋海岸/内陆湖河的双速路径手柄（[spline-handles.ts](../packages/studio/src/viewport/spline-handles.ts)、[spline-mutations.ts](../packages/studio/src/viewport/spline-mutations.ts)）。其中道路与场地约束节点支持平面位置球、垂直高程拖拽手柄、左右半宽侧翼手柄、`Alt + 点击线段` 插入中点以及拖拽期 3D 可变宽路面网格带即时预览；水系与海岸线手柄详见 [water/gameplay-and-studio.md](./water/gameplay-and-studio.md)。
+   - `inspector/`、`assets/` 与 `bottom-dock/`：按领域组织的中文属性检查器，包含节点变换、三维路径节点检查器（[spline-inspector.tsx](../packages/studio/src/inspector/spline-inspector.tsx)，支持逐节点坐标/高程/半宽与单点/全线「贴合当前地形高程」、挖填边坡比与圆角宽度）、地形水文湖河、天空与体积云面板（[terrain-sky-panel.tsx](../packages/studio/src/inspector/terrain-sky-panel.tsx)，含 24 小时时间轴、体积云噪声与当前关键帧的「月光照度 / 月相盈亏 / 月亮高度角」实时调节）、角色涉水与战斗手感，以及工具栏「涉水渡口热力图」开关；底部停靠区提供资源面板（浏览预制体及 `models/` 下外部 glTF/GLB 模型并拖入 3D 视口射线贴地放置）、日志控制台与实时「性能监控」面板（[profiler-panel.tsx](../packages/studio/src/bottom-dock/profiler-panel.tsx)，展示逐阶段 GPU 硬件时间戳 / CPU 编码延迟排行、未归类 Pass 告警与峰值重置，采集架构见 [rendering-and-world.md](./rendering-and-world.md)）。
 
 ---
 
@@ -55,6 +55,6 @@
 Coding Agent 在修改渲染、物理、战斗或编辑器交互后，可通过以下接口读取运行态指标、下发控制指令并抓取真实 WebGPU 画面：
 
 - `GET /__debug/health`：查看调试服务运行模式、最新快照时间戳与待执行命令队列长度。
-- `GET /__debug/snapshot?waitMs=2000`：读取引擎实时上报的 `SceneRuntimeSnapshot`（含画质档位、地形分块与缝合指标、太阳高度角与地平线可见度、体积云覆盖率、草海/森林/稀疏植被实例统计、水体与涉水诊断字段 `water`（[water/rendering-and-waves.md](./water/rendering-and-waves.md)）、玩家与敌人战斗状态及帧耗时）。
-- `POST /__debug/command`：向浏览器运行实例下发调试指令并可选等待执行结果（`?waitMs=3000`），如切换时间/天气/画质、传送角色（`teleportPlayer`）、开关涉水热力图（`setWadingHeatmap`）、开关 Studio 编辑模式、重置遭遇战及触发截图采样。
+- `GET /__debug/snapshot?waitMs=2000`：读取引擎实时上报的 `SceneRuntimeSnapshot`（含画质档位、地形分块与缝合指标、太阳高度角与地平线可见度、体积云覆盖率、草海/森林/稀疏植被实例统计、水体与涉水诊断字段 `water`（[water/rendering-and-waves.md](./water/rendering-and-waves.md)）、逐阶段 CPU/GPU 渲染延迟快照 `renderProfile` 与设备断开诊断 `deviceLost`（[rendering-and-world.md](./rendering-and-world.md)）、玩家与敌人战斗状态及帧耗时）。
+- `POST /__debug/command`：向浏览器运行实例下发调试指令并可选等待执行结果（`?waitMs=3000`），如切换时间/天气/画质、传送角色（`teleportPlayer`）、开关涉水热力图（`setWadingHeatmap`）、重置渲染阶段延迟峰值（`resetRenderProfilePeaks`）、开关 Studio 编辑模式、重置遭遇战及触发截图采样。
 - `GET /__debug/screenshot`：获取最近一次由 WebGPU 画布采集上传的真实 PNG 画面字节流，供视觉与渲染回归核验。

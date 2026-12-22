@@ -166,6 +166,9 @@ test.describe('WebGPU M1-M6 Runtime Acceptance', () => {
     await page.keyboard.press('KeyN');
     await page.waitForFunction(() => window.__SCENE_STATE__?.activeAnchor === 'night');
     await page.waitForTimeout(1700);
+    const nightState = await readSceneState(page);
+    expect(nightState.activeAnchor).toBe('night');
+    expect(nightState.water?.oceanEnabled).toBe(true);
     await saveOptionalScreenshot(page, '04-night-moon.png');
 
     await page.keyboard.press('KeyN');

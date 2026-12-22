@@ -1,5 +1,3 @@
-import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import type BloomNode from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import type FXAANode from 'three/addons/tsl/display/FXAANode.js';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
@@ -9,11 +7,11 @@ import type SSRNode from 'three/addons/tsl/display/SSRNode.js';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
 import {
   Fn,
+  If,
   abs,
   clamp,
   convertToTexture,
   dot,
-  exp,
   float,
   floor,
   isBackgroundDepth,
@@ -29,6 +27,7 @@ import {
   screenUV,
   select,
   smoothstep,
+  sqrt,
   texture,
   uniform,
   vec2,
@@ -44,8 +43,10 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import type { CelestialLightingState } from './atmosphere/time-of-day';
+import { physicalBloom, type PhysicalBloomNode } from './physical-bloom-node';
 import type { ResolvedQualityPolicy } from './quality';
 import { computeExposureFromEv100, type PipelineMrtNodes } from './render-pipeline';
+import { RENDER_STAGES, registerRenderStageOwner } from './render-stage-profiler';
 import { stabilizedTraa, type StabilizedTraaNode } from './stabilized-traa-node';
 
 const REC709_LUMA_R = 0.2126;
@@ -57,7 +58,6 @@ const MAX_VALID_SSGI_RADIANCE = 16.0;
 const MAX_VALID_SSR_RADIANCE = 32.0;
 const SSGI_WORLD_RADIUS_METERS = 6.0;
 const HALF_RES_BILATERAL_DEPTH_SHARPNESS = 120.0;
-const HALF_RES_BILATERAL_NORMAL_POWER = 1.5;
 const HALF_RES_BILATERAL_NORMAL_FLOOR = 0.22;
 const HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS = 1.5;
 const HALF_RES_BILATERAL_MIN_LINEAR_DEPTH_M = 0.25;
@@ -136,14 +136,7 @@ function computeHalfResBilateralTapWeight(params: {
     cameraNearNode,
     cameraFarNode,
   } = params;
-  const halfFullPixelUv = vec2(0.5).div(screenSize);
-  const depthTopLeft = depthTexture.sample(
-    clamp(sampleUv.sub(halfFullPixelUv), vec2(0.001), vec2(0.999)),
-  ).r;
-  const depthBottomRight = depthTexture.sample(
-    clamp(sampleUv.add(halfFullPixelUv), vec2(0.001), vec2(0.999)),
-  ).r;
-  const representativeRawDepth = min(depthTopLeft, depthBottomRight);
+  const representativeRawDepth = depthTexture.sample(sampleUv).r;
   const isForeground = isBackgroundDepth(representativeRawDepth).not();
   const sampleLinearDepthMeters = abs(
     perspectiveDepthToViewZ(representativeRawDepth, cameraNearNode, cameraFarNode),
@@ -151,12 +144,16 @@ function computeHalfResBilateralTapWeight(params: {
   const relativeDepthDiff = abs(sampleLinearDepthMeters.sub(centerLinearDepthMeters)).div(
     max(centerLinearDepthMeters, float(HALF_RES_BILATERAL_MIN_LINEAR_DEPTH_M)),
   );
-  const depthWeight = exp(
-    relativeDepthDiff.mul(relativeDepthDiff).mul(float(-HALF_RES_BILATERAL_DEPTH_SHARPNESS)),
+  const scaledDepthExponent = relativeDepthDiff
+    .mul(relativeDepthDiff)
+    .mul(float(HALF_RES_BILATERAL_DEPTH_SHARPNESS));
+  const depthWeight = float(1.0).div(
+    float(1.0).add(scaledDepthExponent).add(scaledDepthExponent.mul(scaledDepthExponent).mul(0.5)),
   );
   const sampleNormal = safeNormalizeViewNormal(normalTexture.sample(sampleUv).xyz);
   const normalAlignment = clamp(dot(centerNormal, sampleNormal), 0.0, 1.0);
-  const normalWeight = pow(normalAlignment, HALF_RES_BILATERAL_NORMAL_POWER)
+  const normalWeight = normalAlignment
+    .mul(sqrt(normalAlignment))
     .mul(1.0 - HALF_RES_BILATERAL_NORMAL_FLOOR)
     .add(HALF_RES_BILATERAL_NORMAL_FLOOR);
   const weight = select(isForeground, spatialWeight.mul(depthWeight).mul(normalWeight), float(0.0));
@@ -336,10 +333,10 @@ export class PostProcessingSystem {
   private activeSsgiNode: SSGINode | null = null;
   private activeSsrNode: SSRNode | null = null;
   private activeTraaNode: StabilizedTraaNode | null = null;
-  private activeBloomNode: BloomNode | null = null;
+  private activeBloomNode: PhysicalBloomNode | null = null;
   private disposed = false;
 
-  getActiveBloomNode(): BloomNode | null {
+  getActiveBloomNode(): PhysicalBloomNode | null {
     return this.activeBloomNode;
   }
 
@@ -362,7 +359,7 @@ export class PostProcessingSystem {
 
     let aoNode: Node<'float'> | null = null;
     let giNode: Node<'vec3'> | null = null;
-    let ssrNode: Node<'vec4'> | null = null;
+    let ssrNode: TextureNode | null = null;
 
     if (quality.gi.mode === 'ssgi') {
       const ssgiPass = ssgi(colorNode, mrt.depthNode, mrt.normalNode, camera as PerspectiveCamera);
@@ -375,6 +372,7 @@ export class PostProcessingSystem {
       ssgiPass.useLinearThickness.value = true;
       ssgiPass.aoIntensity.value = 1.0;
       ssgiPass.giIntensity.value = 2.0;
+      registerRenderStageOwner(ssgiPass, RENDER_STAGES.giAo);
       this.activeSsgiNode = ssgiPass;
 
       const filteredGiAo = denoiseHalfResSsgi(
@@ -403,6 +401,7 @@ export class PostProcessingSystem {
       horizonBitmaskGtaoPass.useLinearThickness.value = true;
       horizonBitmaskGtaoPass.aoIntensity.value = 1.0;
       horizonBitmaskGtaoPass.giIntensity.value = 0.0;
+      registerRenderStageOwner(horizonBitmaskGtaoPass, RENDER_STAGES.giAo);
       this.activeSsgiNode = horizonBitmaskGtaoPass;
 
       aoNode = denoiseHalfResAo(
@@ -440,6 +439,7 @@ export class PostProcessingSystem {
       if (!quality.ssr.stochastic && ssrInternals._blurRenderTarget) {
         ssrInternals._blurRenderTarget.texture.mipmaps = [];
       }
+      registerRenderStageOwner(ssrPass, RENDER_STAGES.ssr);
       this.activeSsrNode = ssrPass;
 
       ssrNode =
@@ -450,38 +450,49 @@ export class PostProcessingSystem {
 
     return Fn(() => {
       const isBg = isBackgroundDepth(mrt.depthNode.r);
-      let lit: Node<'vec3'> = colorNode.rgb;
+      const outRgb = colorNode.rgb.toVar();
 
-      if (aoNode && giNode) {
-        const exposureNormalizedGiFloor = float(SSGI_MAX_ADDITIVE_EXPOSED_FLOOR).div(
-          max(this.uExposure, float(SSGI_FLOOR_EXPOSURE_DENOM_MIN)),
-        );
-        const safeGi = min(giNode, lit.mul(0.85).add(vec3(exposureNormalizedGiFloor)));
-        lit = lit.mul(aoNode).add(safeGi);
-      } else if (aoNode) {
-        lit = lit.mul(aoNode);
-      }
+      If(isBg.not(), () => {
+        const litVar = outRgb.toVar();
 
-      if (ssrNode) {
-        const roughFade = float(1.0).sub(
-          smoothstep(
-            this.uSsrMaxRoughness.mul(0.5),
-            this.uSsrMaxRoughness,
-            mrt.metalRoughnessNode.g,
-          ),
-        );
-        const surfaceEligibilityMask = quality.ssr.stochastic
-          ? roughFade
-          : roughFade.mul(smoothstep(0.0, SSR_NON_METAL_MASK_RANGE, mrt.metalRoughnessNode.r));
-        const finiteSsrRgb = sanitizeFiniteNonNegativeRgb(ssrNode.rgb, MAX_VALID_SSR_RADIANCE);
-        const ssrLum = dot(finiteSsrRgb, vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B));
-        const karisClampedSsr = finiteSsrRgb.div(
-          float(1.0).add(ssrLum.mul(KARIS_SSR_LUMA_DAMPING)),
-        );
-        lit = lit.add(karisClampedSsr.mul(surfaceEligibilityMask));
-      }
+        if (aoNode && giNode) {
+          const exposureNormalizedGiFloor = float(SSGI_MAX_ADDITIVE_EXPOSED_FLOOR).div(
+            max(this.uExposure, float(SSGI_FLOOR_EXPOSURE_DENOM_MIN)),
+          );
+          const safeGi = min(giNode, litVar.mul(0.85).add(vec3(exposureNormalizedGiFloor)));
+          litVar.assign(litVar.mul(aoNode).add(safeGi));
+        } else if (aoNode) {
+          litVar.assign(litVar.mul(aoNode));
+        }
 
-      return vec4(select(isBg, colorNode.rgb, lit), colorNode.a);
+        if (ssrNode) {
+          const roughFade = float(1.0).sub(
+            smoothstep(
+              this.uSsrMaxRoughness.mul(0.5),
+              this.uSsrMaxRoughness,
+              mrt.metalRoughnessNode.g,
+            ),
+          );
+          const surfaceEligibilityMask = quality.ssr.stochastic
+            ? roughFade
+            : roughFade.mul(smoothstep(0.0, SSR_NON_METAL_MASK_RANGE, mrt.metalRoughnessNode.r));
+          If(surfaceEligibilityMask.greaterThan(0.0001), () => {
+            const finiteSsrRgb = sanitizeFiniteNonNegativeRgb(
+              ssrNode.level(float(0)).rgb,
+              MAX_VALID_SSR_RADIANCE,
+            );
+            const ssrLum = dot(finiteSsrRgb, vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B));
+            const karisClampedSsr = finiteSsrRgb.div(
+              float(1.0).add(ssrLum.mul(KARIS_SSR_LUMA_DAMPING)),
+            );
+            litVar.addAssign(karisClampedSsr.mul(surfaceEligibilityMask));
+          });
+        }
+
+        outRgb.assign(litVar);
+      });
+
+      return vec4(outRgb, colorNode.a);
     })();
   };
 
@@ -502,10 +513,12 @@ export class PostProcessingSystem {
       traaPass.useSubpixelCorrection = false;
       traaPass.depthThreshold = TRAA_DISOCCLUSION_DEPTH_THRESHOLD;
       traaPass.edgeDepthDiff = TRAA_EDGE_DEPTH_DIFFERENCE;
+      registerRenderStageOwner(traaPass, RENDER_STAGES.traa);
       this.activeTraaNode = traaPass;
       current = traaPass;
     } else if (quality.post.bloom || quality.post.antiAliasing === 'fxaa') {
       current = convertToTexture(current);
+      registerRenderStageOwner(current, RENDER_STAGES.finalOutput);
     }
 
     if (quality.post.bloom) {
@@ -538,8 +551,9 @@ export class PostProcessingSystem {
           frozenPreBloomSource.a,
         );
       })();
-      const bloomPass = bloom(bloomInput, this.uBloomStrength, 0.46, 0.0);
+      const bloomPass = physicalBloom(bloomInput, this.uBloomStrength, 0.46);
       bloomPass.setResolutionScale(0.5);
+      registerRenderStageOwner(bloomPass, RENDER_STAGES.bloom);
       this.activeBloomNode = bloomPass;
       current = vec4(frozenPreBloomSource.rgb.add(bloomPass.rgb), frozenPreBloomSource.a);
     }
@@ -584,7 +598,9 @@ export class PostProcessingSystem {
     const displayOut = renderOutput(current, renderer.toneMapping, renderer.outputColorSpace);
 
     if (quality.post.antiAliasing === 'fxaa' || quality.post.antiAliasing === 'traa') {
-      return fxaa(displayOut) as FXAANode & Node<'vec4'>;
+      const fxaaPass = fxaa(displayOut) as FXAANode & Node<'vec4'>;
+      registerRenderStageOwner(fxaaPass, RENDER_STAGES.finalOutput);
+      return fxaaPass;
     }
 
     return displayOut;

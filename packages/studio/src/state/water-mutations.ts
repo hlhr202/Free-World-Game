@@ -1,4 +1,5 @@
 import {
+  DEFAULT_OCEAN_CONFIG,
   DEFAULT_SHOWCASE_WATER_BODIES,
   type DocumentStore,
   type IslandWaterBody,
@@ -161,7 +162,9 @@ export function createRiverWaterBody(
     nodes: rawNodes,
     minHydraulicSlope: 0.0025,
     incisionDepthM: 0.85,
-    bankBlendM: 8.0,
+    bankBlendM: 24.0,
+    bankSlopeRatio: 3.4,
+    alluvialFanScale: 1.0,
     flowSpeedScale: 1.0,
     opticalPreset: 'MountainStream',
     opticalOverride: null,
@@ -321,6 +324,41 @@ export function restoreShowcaseWaterBodies(store: DocumentStore): void {
   );
 }
 
+export function resetOceanCoastlineToDefault(store: DocumentStore): void {
+  updateActiveOceanConfig(
+    store,
+    (ocean) => {
+      ocean.coastlinePointsXzM = structuredClone(DEFAULT_OCEAN_CONFIG.coastlinePointsXzM);
+    },
+    '重置默认海岸线',
+  );
+}
+
+export function insertCoastlineMidpoint(
+  store: DocumentStore,
+  segmentIndex: number,
+  pointXz: readonly [number, number],
+): number {
+  const { recipeKey, recipe } = getActiveTerrainRecipeEntry(store);
+  if (!recipe || recipe.ocean.coastlinePointsXzM.length < 4) return -1;
+  const rx = roundNum(pointXz[0], 1);
+  const rz = roundNum(pointXz[1], 1);
+  const insertIndex = Math.max(
+    0,
+    Math.min(recipe.ocean.coastlinePointsXzM.length, segmentIndex + 1),
+  );
+  store.getState().updateDraft(
+    'terrainRecipe',
+    (draft) => {
+      const target = draft.recipes[recipeKey]?.ocean;
+      if (!target) return;
+      target.coastlinePointsXzM.splice(insertIndex, 0, [rx, rz]);
+    },
+    '插入海岸线线段中点',
+  );
+  return insertIndex;
+}
+
 export function insertWaterBodyMidpoint(
   store: DocumentStore,
   waterBodyId: string,
@@ -388,8 +426,9 @@ export function detectRiverConfluenceAtPoint(
 
   if (recipe.ocean.enabled) {
     const groundY = sampleHeight(x, z);
-    const radialDist = Math.hypot(x, z);
-    if (groundY <= recipe.ocean.seaLevelM + 0.6 || radialDist >= 705) {
+    const coastRing = sampleCentripetalCatmullRom(recipe.ocean.coastlinePointsXzM, true, 6);
+    const outsideCoastline = coastRing.length >= 3 && !pointInPolygonXz(x, z, coastRing);
+    if (groundY <= recipe.ocean.seaLevelM + 0.6 || outsideCoastline) {
       return {
         targetName: '环岛海洋',
         targetKind: 'Ocean',

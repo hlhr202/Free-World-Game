@@ -1,12 +1,14 @@
 import { NoToneMapping, PerspectiveCamera, SRGBColorSpace, Texture } from 'three/webgpu';
-import { texture, vec4 } from 'three/tsl';
+import { float, getCurrentStack, setCurrentStack, stack, texture, vec4 } from 'three/tsl';
 import { describe, expect, it } from 'vite-plus/test';
+import { physicalBloom } from './physical-bloom-node';
 import {
   PostProcessingSystem,
   type GiSsrAttachmentContext,
   type PostAaBloomAttachmentContext,
 } from './post-processing';
 import { resolveQualityPolicy } from './quality';
+import { RENDER_STAGES, resolveTaggedRenderStage } from './render-stage-profiler';
 
 function graphContainsNode(root: unknown, target: unknown, visited = new Set<unknown>()): boolean {
   if (!root || typeof root !== 'object') return false;
@@ -18,12 +20,22 @@ function graphContainsNode(root: unknown, target: unknown, visited = new Set<unk
   const lazyShaderClosure = record['shaderNode'] as
     | { jsFunc?: (...args: unknown[]) => unknown }
     | undefined;
-  if (
-    lazyShaderClosure &&
-    typeof lazyShaderClosure.jsFunc === 'function' &&
-    lazyShaderClosure.jsFunc.length === 0
-  ) {
-    if (graphContainsNode(lazyShaderClosure.jsFunc(), target, visited)) return true;
+  const directJsFunc =
+    typeof record['jsFunc'] === 'function'
+      ? (record['jsFunc'] as (...args: unknown[]) => unknown)
+      : lazyShaderClosure?.jsFunc;
+  if (typeof directJsFunc === 'function' && directJsFunc.length === 0) {
+    const previousStack = getCurrentStack();
+    const evalStack = stack();
+    setCurrentStack(evalStack);
+    let closureResult: unknown;
+    try {
+      closureResult = directJsFunc();
+    } finally {
+      setCurrentStack(previousStack);
+    }
+    if (graphContainsNode(closureResult, target, visited)) return true;
+    if (graphContainsNode(evalStack, target, visited)) return true;
   }
 
   for (const childValue of Object.values(record)) {
@@ -68,6 +80,8 @@ describe('PostProcessingSystem.postAaBloomHook', () => {
 
       expect(graphContainsNode(output, activeBloom)).toBe(true);
       expect(graphContainsNode(activeBloom.inputNode, activeBloom)).toBe(false);
+      expect(activeBloom.getResolutionScale()).toBe(0.5);
+      expect(resolveTaggedRenderStage(activeBloom)?.id).toBe(RENDER_STAGES.bloom.id);
       if (tier === 'balanced' || tier === 'high') {
         const activeTraa = post.getActiveTraaNode();
         expect(activeTraa).not.toBeNull();
@@ -79,6 +93,18 @@ describe('PostProcessingSystem.postAaBloomHook', () => {
     }
 
     post.dispose();
+  });
+
+  it('allocates and tags all 8 offscreen dual-pyramid PhysicalBloomNode targets under RENDER_STAGES.bloom', () => {
+    const bloomNode = physicalBloom(vec4(1, 0.8, 0.4, 1), float(0.05), 0.46);
+    bloomNode.setResolutionScale(0.5);
+    expect(bloomNode.getResolutionScale()).toBe(0.5);
+    const targets = bloomNode.getOffscreenTargets();
+    expect(targets).toHaveLength(8);
+    for (const target of targets) {
+      expect(resolveTaggedRenderStage(target)?.id).toBe(RENDER_STAGES.bloom.id);
+    }
+    bloomNode.dispose();
   });
 });
 

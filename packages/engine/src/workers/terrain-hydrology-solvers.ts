@@ -6,6 +6,7 @@ import type {
   RiverWaterBody,
 } from '@free-world/shared';
 import {
+  MAX_RIVER_BANK_REACH_M,
   bilinearSampleGrid,
   computePolygonBounds,
   pointToAabbDistSq,
@@ -13,26 +14,51 @@ import {
   signedDistanceToClosedPolygon,
   waterPresetIdToChannel,
   type BoundingBox2D,
-  type PolygonPrincipalAxis,
   type RiverSamplePoint,
   type RiverSegmentChunk,
 } from './terrain-hydrology-geometry';
-import {
-  clamp,
-  clamp01,
-  smoothstep,
-  type OpenSimplex2,
-  type TerrainDomainBounds,
-} from './terrain-noise';
+import type { OpenSimplex2, TerrainDomainBounds } from './terrain-noise';
+
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smoothstep = (e0: number, e1: number, v: number): number => {
+  const t = e0 === e1 ? (v < e0 ? 0 : 1) : clamp01((v - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
 
 export const MANNING_ROUGHNESS = 0.038;
 export const MAX_HYDRAULIC_SLOPE = 0.85;
-export const CANYON_SLOPE_RATIO = 1.45;
+export const DEFAULT_RIVER_BANK_SLOPE_RATIO = 3.4;
+export const RIVER_BANK_SLOPE_MARGIN = 1.15;
+export const RIVER_FLOODPLAIN_BENCH_U = 0.35;
+export const RIVER_FLOODPLAIN_BENCH_FRACTION = 0.17;
 export const LAKE_AUTO_RIM_FREEBOARD_M = 0.28;
 export const LAKE_MANUAL_RIM_FREEBOARD_M = 0.22;
 export const LAKE_SHORE_BEVEL_FLOOR_OFFSET_M = 0.18;
 export const LAKE_SHORE_INDENT_AMP_M = 3.8;
 export const ISLAND_SHORE_INDENT_AMP_M = 1.65;
+
+export function evaluateCompositeRiverbankFraction(uRaw: number): number {
+  const u = clamp01(uRaw);
+  if (u <= RIVER_FLOODPLAIN_BENCH_U) {
+    const t1 = u / RIVER_FLOODPLAIN_BENCH_U;
+    return RIVER_FLOODPLAIN_BENCH_FRACTION * (0.35 * t1 + 0.65 * t1 * t1);
+  }
+  const spanU = 1.0 - RIVER_FLOODPLAIN_BENCH_U;
+  const s = (u - RIVER_FLOODPLAIN_BENCH_U) / spanU;
+  const benchSlopeU = (RIVER_FLOODPLAIN_BENCH_FRACTION / RIVER_FLOODPLAIN_BENCH_U) * 1.65;
+  const m0 = benchSlopeU * spanU;
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const hermite =
+    RIVER_FLOODPLAIN_BENCH_FRACTION * (2 * s3 - 3 * s2 + 1) +
+    m0 * (s3 - 2 * s2 + s) +
+    (-2 * s3 + 3 * s2);
+  const cosineRamp =
+    RIVER_FLOODPLAIN_BENCH_FRACTION +
+    (1.0 - RIVER_FLOODPLAIN_BENCH_FRACTION) * (0.5 - 0.5 * Math.cos(Math.PI * s));
+  return clamp01(hermite * 0.72 + cosineRamp * 0.28);
+}
 
 export interface ConfluenceTarget {
   kind: 'Lake' | 'Ocean';
@@ -54,6 +80,72 @@ export interface PreparedLake {
   maskMinZ: number;
   maskWidth: number;
   maskHeight: number;
+}
+
+export interface PolygonPrincipalAxis {
+  centroidX: number;
+  centroidZ: number;
+  axisX: number;
+  axisZ: number;
+  minProjM: number;
+  maxProjM: number;
+  approxRadiusM: number;
+}
+
+export function computePolygonPrincipalAxis(
+  polygon: readonly (readonly [number, number])[],
+): PolygonPrincipalAxis {
+  let cx = 0;
+  let cz = 0;
+  for (const pt of polygon) {
+    cx += pt[0];
+    cz += pt[1];
+  }
+  const invN = 1 / Math.max(1, polygon.length);
+  cx *= invN;
+  cz *= invN;
+
+  let cxx = 0;
+  let czz = 0;
+  let cxz = 0;
+  let avgR = 0;
+  for (const pt of polygon) {
+    const dx = pt[0] - cx;
+    const dz = pt[1] - cz;
+    cxx += dx * dx;
+    czz += dz * dz;
+    cxz += dx * dz;
+    avgR += Math.hypot(dx, dz);
+  }
+  avgR *= invN;
+  const angle = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+  let axisX = Math.cos(angle);
+  let axisZ = Math.sin(angle);
+  if (axisZ < 0) {
+    axisX = -axisX;
+    axisZ = -axisZ;
+  }
+
+  let minProjM = Infinity;
+  let maxProjM = -Infinity;
+  for (const pt of polygon) {
+    const proj = (pt[0] - cx) * axisX + (pt[1] - cz) * axisZ;
+    if (proj < minProjM) minProjM = proj;
+    if (proj > maxProjM) maxProjM = proj;
+  }
+  if (!Number.isFinite(minProjM) || !Number.isFinite(maxProjM)) {
+    minProjM = -2;
+    maxProjM = 2;
+  }
+  return {
+    centroidX: cx,
+    centroidZ: cz,
+    axisX,
+    axisZ,
+    minProjM,
+    maxProjM,
+    approxRadiusM: Math.max(2.0, avgR),
+  };
 }
 
 export interface PreparedIsland {
@@ -227,10 +319,7 @@ export function prepareContainedLake(params: {
   const bevelSlopeRatio = clamp(body.embankmentSlopeRatio, 1.1, 3.2);
   const maxPad =
     Math.max(body.shelfWidthM, 28.0) +
-    Math.max(
-      40.0,
-      Math.max(0, domainMaxH - surfaceY) * Math.max(CANYON_SLOPE_RATIO, bevelSlopeRatio) + 12.0,
-    );
+    Math.max(40.0, Math.max(0, domainMaxH - surfaceY) * Math.max(1.8, bevelSlopeRatio) + 12.0);
   return {
     body,
     polygon,
@@ -505,22 +594,26 @@ export function computeRiverRowXSpans(params: {
     }
   };
 
+  const effectiveBankSlopeRatio = river.body.bankSlopeRatio * RIVER_BANK_SLOPE_MARGIN;
   for (const chunk of river.chunks) {
-    const cx0 = Math.max(0, Math.floor((chunk.minX - 64.0 - ox) / dxM));
-    const cx1 = Math.min(sx - 1, Math.ceil((chunk.maxX + 64.0 - ox) / dxM));
-    const cz0 = Math.max(0, Math.floor((chunk.minZ - 64.0 - oz) / dzM));
-    const cz1 = Math.min(sz - 1, Math.ceil((chunk.maxZ + 64.0 - oz) / dzM));
+    const cx0 = Math.max(0, Math.floor((chunk.minX - 140.0 - ox) / dxM));
+    const cx1 = Math.min(sx - 1, Math.ceil((chunk.maxX + 140.0 - ox) / dxM));
+    const cz0 = Math.max(0, Math.floor((chunk.minZ - 140.0 - oz) / dzM));
+    const cz1 = Math.min(sz - 1, Math.ceil((chunk.maxZ + 140.0 - oz) / dzM));
     let localMaxH = chunk.maxWaterY;
-    for (let gz = cz0; gz <= cz1; gz += 4) {
+    for (let gz = cz0; gz <= cz1; gz += 6) {
       const zOff = gz * sx;
-      for (let gx = cx0; gx <= cx1; gx += 4) {
+      for (let gx = cx0; gx <= cx1; gx += 6) {
         const h = postLakeHeights[zOff + gx] ?? chunk.maxWaterY;
         if (h > localMaxH) localMaxH = h;
       }
     }
-    const chunkBankPad = Math.max(
-      river.body.bankBlendM,
-      Math.max(0, localMaxH - chunk.minWaterY) * CANYON_SLOPE_RATIO + 10.0,
+    const chunkBankPad = Math.min(
+      MAX_RIVER_BANK_REACH_M,
+      Math.max(
+        river.body.bankBlendM,
+        Math.max(0, localMaxH - chunk.minWaterY) * effectiveBankSlopeRatio + 12.0,
+      ),
     );
     const nearEstuaryChunk =
       isOceanConfluence &&
@@ -533,8 +626,7 @@ export function computeRiverRowXSpans(params: {
         chunk.maxX,
         chunk.maxZ,
       ) <= estuaryZoneRadiusSq;
-    const chunkPad =
-      chunk.maxHalfWidthM * (nearEstuaryChunk ? 2.4 : 1.55) + Math.min(180.0, chunkBankPad) + 4.0;
+    const chunkPad = chunk.maxHalfWidthM * (nearEstuaryChunk ? 2.4 : 1.55) + chunkBankPad + 12.0;
     expandBox(
       chunk.minX - chunkPad,
       chunk.minZ - chunkPad,
@@ -556,43 +648,38 @@ export function computeRiverRowXSpans(params: {
   }
 }
 
-export function expandBorderConnectedOcean(
-  oceanVisited: Uint8Array,
-  heights: Float32Array,
-  seaY: number,
-  sx: number,
-  sz: number,
-): void {
-  const count = sx * sz;
-  const expandQueue = new Int32Array(count);
-  let qHead = 0;
-  let qTail = 0;
-  const tryExpand = (cellIdx: number): void => {
-    if ((oceanVisited[cellIdx] ?? 0) === 1) return;
-    if ((heights[cellIdx] ?? 0) > seaY) return;
-    oceanVisited[cellIdx] = 1;
-    expandQueue[qTail++] = cellIdx;
-  };
-  for (let z = 0; z < sz; z++) {
-    const zC = z * sx;
-    for (let x = 0; x < sx; x++) {
-      const idx = zC + x;
-      if ((oceanVisited[idx] ?? 0) === 1 || (heights[idx] ?? 0) > seaY) continue;
-      const bordersOcean =
-        (x > 0 && (oceanVisited[idx - 1] ?? 0) === 1) ||
-        (x + 1 < sx && (oceanVisited[idx + 1] ?? 0) === 1) ||
-        (z > 0 && (oceanVisited[idx - sx] ?? 0) === 1) ||
-        (z + 1 < sz && (oceanVisited[idx + sx] ?? 0) === 1);
-      if (bordersOcean) tryExpand(idx);
+export function ramerDouglasPeucker(
+  points: readonly (readonly [number, number])[],
+  epsilonM: number,
+): Array<[number, number]> {
+  if (points.length <= 2) return points.map((p) => [p[0], p[1]]);
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return [];
+  const sx = last[0] - first[0];
+  const sz = last[1] - first[1];
+  const l2 = sx * sx + sz * sz;
+  let maxDistSq = -1;
+  let splitIndex = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const pt = points[i];
+    if (!pt) continue;
+    const t = l2 <= 1e-12 ? 0 : clamp01(((pt[0] - first[0]) * sx + (pt[1] - first[1]) * sz) / l2);
+    const dx = pt[0] - (first[0] + sx * t);
+    const dz = pt[1] - (first[1] + sz * t);
+    const dSq = dx * dx + dz * dz;
+    if (dSq > maxDistSq) {
+      maxDistSq = dSq;
+      splitIndex = i;
     }
   }
-  while (qHead < qTail) {
-    const curIdx = expandQueue[qHead++] ?? 0;
-    const cx = curIdx % sx;
-    const cz = (curIdx - cx) / sx;
-    if (cx > 0) tryExpand(curIdx - 1);
-    if (cx + 1 < sx) tryExpand(curIdx + 1);
-    if (cz > 0) tryExpand(curIdx - sx);
-    if (cz + 1 < sz) tryExpand(curIdx + sx);
+  if (maxDistSq > epsilonM * epsilonM) {
+    const left = ramerDouglasPeucker(points.slice(0, splitIndex + 1), epsilonM);
+    const right = ramerDouglasPeucker(points.slice(splitIndex), epsilonM);
+    return [...left.slice(0, -1), ...right];
   }
+  return [
+    [first[0], first[1]],
+    [last[0], last[1]],
+  ];
 }

@@ -112,7 +112,26 @@ export const VEGETATION_FIELD_META: Record<string, FieldMeta> = Object.fromEntri
   ],
   [
     'profiles.*.sparse.layers.*.value.density',
-    num('灌木每平米密度', V_GS, '每平方米散布的灌木与野花株数', 0, 5, 0.02, '/m²'),
+    num('灌木每平米密度', V_GS, '每平方米散布的灌木与蕨类株数', 0, 5, 0.02, '/m²'),
+  ],
+  [
+    'profiles.*.wildflowers.enabled',
+    sw('启用草甸野花层', V_GS, '总开关：在草甸聚落中散布高茎野花'),
+  ],
+  [
+    'profiles.*.wildflowers.density',
+    sld(
+      '野花综合密度倍率',
+      V_GS,
+      '控制草甸野花的整体覆盖比例，默认 0.50 保持草地通透留白',
+      0,
+      2,
+      0.02,
+    ),
+  ],
+  [
+    'profiles.*.wildflowers.colonyFloor',
+    sld('非花丛区散花底率', V_GS, '花丛聚落外围草地上零星野花的最低存活概率', 0, 0.5, 0.005),
   ],
   ['profiles.*.tree.enabled', sw('启用森林乔木层', V_TR, '总开关：生成远近多级细节的森林树木')],
   [

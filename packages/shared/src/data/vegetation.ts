@@ -169,8 +169,8 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
     meadow_flower_accent_v1: {
       familyId: 'meadow_flower_accent_v1',
       familyType: 'GroundCover',
-      fingerprint: '9d2e0a5f08f1cbe2c4a92ebc3fa0e4bca71c33da7aa452f7b577d01f2b29c509',
-      representationKind: 'SourceTopologyWholePlantFlower',
+      fingerprint: 'd4911cb935f3ad22302c8754e8d117fb64a02417064e7554fe539ea07ddea333',
+      representationKind: 'Procedural3DHighStemWildflower',
       variantIds: VARIANT_IDS,
       prototypePaths: VARIANT_PROTOTYPES,
       texturePaths: ['textures/atlas_albedo.ktx2', 'textures/atlas_normal_roughness.ktx2'],
@@ -300,7 +300,7 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
                 },
                 {
                   familyId: 'meadow_flower_accent_v1',
-                  fingerprint: '9d2e0a5f08f1cbe2c4a92ebc3fa0e4bca71c33da7aa452f7b577d01f2b29c509',
+                  fingerprint: 'd4911cb935f3ad22302c8754e8d117fb64a02417064e7554fe539ea07ddea333',
                 },
               ],
               paletteLinear: [
@@ -346,6 +346,11 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
             },
           },
         ],
+      },
+      wildflowers: {
+        enabled: true,
+        density: 0.5,
+        colonyFloor: 0.025,
       },
       tree: {
         enabled: true,
@@ -410,7 +415,7 @@ export const DEFAULT_VEGETATION_CATALOG: VegetationCatalog = {
                 {
                   id: 'evergreen_broadleaf_canopy_v1',
                   layerOrder: 20,
-                  densityPerHectare: 180.0,
+                  densityPerHectare: 90.0,
                   speciesWeights: [{ speciesId: 'evergreen_broadleaf_v1', weight: 1.0 }],
                   ecology: {
                     altitudeM: [-20.0, 1200.0],

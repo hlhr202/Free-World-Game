@@ -296,6 +296,7 @@ export interface WorldBootOrchestrationContext {
   gameplaySession: GameplaySession;
   signal: AbortSignal;
   onTerrainApplied: (res: TerrainWorkerSuccess) => void;
+  onBootAssetsReady?: (() => void) | undefined;
 }
 
 export function orchestrateWorldBoot(ctx: WorldBootOrchestrationContext): () => void {
@@ -364,6 +365,9 @@ export function orchestrateWorldBoot(ctx: WorldBootOrchestrationContext): () => 
     ),
   ]).finally(() => {
     unsubAssets();
+    if (!signal.aborted) {
+      ctx.onBootAssetsReady?.();
+    }
   });
 
   return () => {

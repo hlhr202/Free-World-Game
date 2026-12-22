@@ -55,7 +55,10 @@ describe('transcribed .ron defaults and Zod v4 schemas', () => {
       6,
     );
     expect(recipe.constraints[0]?.id).toBe('showcase_entry_road');
-    expect(recipe.constraints[0]?.targetHeightM).toBe(0.0);
+    expect(recipe.constraints[0]?.nodes[2]?.elevationM).toBe(0.0);
+    expect(recipe.domain.resolution).toEqual([769, 769]);
+    expect(recipe.domain.extentM).toEqual([2560.0, 2560.0]);
+    expect(recipe.ocean.coastlinePointsXzM.length).toBeGreaterThanOrEqual(4);
 
     expect(Object.keys(DEFAULT_ENVIRONMENT_CATALOG.clouds)).toEqual(
       expect.arrayContaining(['clear', 'fair', 'overcast', 'best', 'default']),

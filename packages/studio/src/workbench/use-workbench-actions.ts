@@ -7,6 +7,7 @@ import {
   ALL_AUTHORING_DOMAINS,
   createLevelGroup,
   formatClockLabel,
+  getActiveTerrainRecipeEntry,
   isEditableElementFocused,
   isInstanceLockedInLevel,
   placePrefabInstanceAt,
@@ -222,12 +223,20 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
     } else if (
       selection.kind === 'constraint' ||
       selection.kind === 'mountainChain' ||
-      selection.kind === 'waterBody'
+      selection.kind === 'waterBody' ||
+      selection.kind === 'coastline'
     ) {
       const res = viewportCtrlRef.current?.splines.deleteActivePoint(selection);
       if (res?.removed) {
         setSelection(res.nextSelection);
-        appendLog(selection.kind === 'waterBody' ? '已删除水体控制点' : '已删除路径控制点', 'info');
+        appendLog(
+          selection.kind === 'waterBody'
+            ? '已删除水体控制点'
+            : selection.kind === 'coastline'
+              ? '已删除海岸线控制点'
+              : '已删除路径控制点',
+          'info',
+        );
       } else if (res?.reason) {
         studioToast.warning(res.reason);
       }
@@ -290,7 +299,10 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
       );
       if (idx >= 0) {
         setTool('spline');
-        selectWithTab({ kind: 'constraint', constraintIndex: idx, pointIndex: 0 }, 'node');
+        selectWithTab(
+          { kind: 'constraint', constraintIndex: idx, pointIndex: 0, handlePart: 'center' },
+          'node',
+        );
         const label = kind === 'Road' ? '地形道路' : '场地平整区';
         studioToast.success(`已新增${label}，可在三维视口直接拖动路径控制点`);
         appendLog(`已新增${label} #${idx + 1}`, 'success');
@@ -362,6 +374,10 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
         let cz = startZ;
         let vx = 0;
         let vz = 0;
+        const activeRecipe = getActiveTerrainRecipeEntry(host.store).recipe;
+        const domainBound = activeRecipe
+          ? Math.min(activeRecipe.domain.extentM[0], activeRecipe.domain.extentM[1]) * 0.5 - 30
+          : 1250;
         for (let step = 0; step < 36; step += 1) {
           const stepH = 6.0;
           const gx =
@@ -377,7 +393,7 @@ export function useWorkbenchActions(params: UseWorkbenchActionsParams) {
           const vLen = Math.hypot(vx, vz) || 1;
           cx += (vx / vLen) * 14;
           cz += (vz / vLen) * 14;
-          if (Math.abs(cx) > 770 || Math.abs(cz) > 770) break;
+          if (Math.abs(cx) > domainBound || Math.abs(cz) > domainBound) break;
           if (step % 5 === 4) fallbackPts.push([cx, cz]);
         }
         if (fallbackPts.length < 2) {

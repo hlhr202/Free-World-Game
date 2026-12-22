@@ -21,6 +21,8 @@ import type { GrassSystem, GrassSystemDiagnostics } from '../rendering/foliage/g
 import type { SparseFoliageSystem } from '../rendering/foliage/sparse-foliage';
 import type { PostProcessingSystem } from '../rendering/post-processing';
 import type { QualityTier, ResolvedQualityPolicy } from '../rendering/quality';
+import type { WebGPUDeviceLossReport } from '../rendering/render-pipeline';
+import type { RenderProfileSnapshot } from '../rendering/render-stage-profiler';
 import type { CdlodSelectionResult } from '../rendering/terrain/cdlod-quadtree';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
 import type { WaterSystem } from '../rendering/water/water-system';
@@ -181,6 +183,8 @@ export function publishFrameRuntimeSnapshots(params: {
   sparseFoliageSystem: SparseFoliageSystem;
   waterSystem: WaterSystem;
   gameplaySnap: GameplayDiagnosticsSnapshot;
+  renderProfile?: RenderProfileSnapshot | undefined;
+  deviceLost?: WebGPUDeviceLossReport | null | undefined;
   fps: number;
   frameMs: number;
   editorOpen: boolean;
@@ -214,6 +218,8 @@ export function publishFrameRuntimeSnapshots(params: {
     sparse: sparseDiag,
     gameplay: params.gameplaySnap,
     waterDiag,
+    renderProfile: params.renderProfile,
+    deviceLost: params.deviceLost ?? null,
     fps: params.fps,
     frameMs: params.frameMs,
     editorOpen: params.editorOpen,
@@ -229,6 +235,8 @@ export function publishFrameRuntimeSnapshots(params: {
     sparse: sparseDiag,
     gameplay: params.gameplaySnap,
     water: liveSnapshot.water,
+    renderProfile: params.renderProfile,
+    deviceLost: params.deviceLost ?? null,
   };
   window.__M2_STATE__ = baseSnapshot;
   window.__SCENE_STATE__ = sceneSnapshot;
@@ -329,6 +337,10 @@ export function installDevDebugController(
               : opts.engineHost.sampleTerrainHeight(x, z) + 0.25;
           opts.gameplaySession.player.setPosition({ x, y, z });
           return { position: [x, y, z] };
+        },
+        resetRenderProfilePeaks: () => {
+          opts.engineHost.resetRenderProfilePeaks();
+          return { reset: true, renderProfile: opts.getLatestSnapshot()?.renderProfile ?? null };
         },
       },
     });

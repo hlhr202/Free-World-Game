@@ -27,7 +27,8 @@ export const WATER_HORIZON_SKIRT_INNER_OVERLAP_M = 12.0;
 export const WATER_HORIZON_SKIRT_OUTER_STEP_M = 8.0;
 export const WATER_HORIZON_SKIRT_OVERLAP_RECESS_M = -0.08;
 
-const WATER_DOMAIN_ROOT_TILES_PER_AXIS = 2;
+export const WATER_ROOT_TARGET_QUADS_PER_AXIS = 256;
+const WATER_MIN_ROOT_TILES_PER_AXIS = 2;
 const WATER_SHORE_GUARD_MARGIN_M = 0.25;
 const WATER_VERTICAL_WAVE_MARGIN_M = 3.0;
 const WATER_SHORELINE_SPLIT_SCALE = 1.48;
@@ -51,9 +52,16 @@ export interface WaterCdlodHierarchy {
   originXZ: readonly [number, number];
   extentXZ: readonly [number, number];
   samplesPerAxis: number;
+  rootTilesPerAxis: number;
   roots: readonly number[];
   nodes: readonly WaterQuadtreeNode[];
   prunedSubtreeCount: number;
+}
+
+export function resolveWaterRootTilesPerAxis(quadsPerAxis: number): number {
+  const safeQuads = Math.max(1, Math.floor(quadsPerAxis));
+  const derivedTiles = Math.ceil(safeQuads / WATER_ROOT_TARGET_QUADS_PER_AXIS);
+  return Math.min(safeQuads, Math.max(WATER_MIN_ROOT_TILES_PER_AXIS, derivedTiles));
 }
 
 interface DynamicWaterLeaf {
@@ -117,7 +125,8 @@ export function buildWaterCdlodHierarchy(options: {
   const quadsPerAxis = samples - 1;
   const cellX = extentXZ[0] / quadsPerAxis;
   const cellZ = extentXZ[1] / quadsPerAxis;
-  const rootSampleSpan = quadsPerAxis / WATER_DOMAIN_ROOT_TILES_PER_AXIS;
+  const rootTilesPerAxis = resolveWaterRootTilesPerAxis(quadsPerAxis);
+  const rootSampleSpan = quadsPerAxis / rootTilesPerAxis;
   const fineGridResolution = 1 << WATER_CDLOD_NEAR_MAX_DEPTH;
   const rootFineSpan = fineGridResolution;
 
@@ -249,8 +258,8 @@ export function buildWaterCdlodHierarchy(options: {
     return id;
   };
 
-  for (let rz = 0; rz < WATER_DOMAIN_ROOT_TILES_PER_AXIS; rz++) {
-    for (let rx = 0; rx < WATER_DOMAIN_ROOT_TILES_PER_AXIS; rx++) {
+  for (let rz = 0; rz < rootTilesPerAxis; rz++) {
+    for (let rx = 0; rx < rootTilesPerAxis; rx++) {
       const rootId = buildNode(
         0,
         rx * rootSampleSpan,
@@ -269,6 +278,7 @@ export function buildWaterCdlodHierarchy(options: {
     originXZ,
     extentXZ,
     samplesPerAxis: samples,
+    rootTilesPerAxis,
     roots,
     nodes,
     prunedSubtreeCount,
@@ -648,4 +658,41 @@ export function buildHorizonOceanSkirtGeometry(options?: {
   geo.setIndex(new Uint32BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
   return geo;
+}
+
+export function isHorizonOceanSkirtInFrustum(
+  camera: Camera,
+  domainOriginXZ: readonly [number, number],
+  domainExtentXZ: readonly [number, number],
+  seaLevelM: number,
+  maxRadiusM = WATER_HORIZON_SKIRT_MAX_RADIUS_M,
+  innerOverlapM = WATER_HORIZON_SKIRT_INNER_OVERLAP_M,
+): boolean {
+  const view = extractCdlodCameraInput(camera);
+  const centerX = domainOriginXZ[0] + domainExtentXZ[0] * 0.5;
+  const centerZ = domainOriginXZ[1] + domainExtentXZ[1] * 0.5;
+  const innerHalfX = Math.max(16, domainExtentXZ[0] * 0.5 - innerOverlapM);
+  const innerHalfZ = Math.max(16, domainExtentXZ[1] * 0.5 - innerOverlapM);
+  const innerRadius = Math.min(innerHalfX, innerHalfZ);
+  const outerRadius = Math.max(maxRadiusM, innerRadius + 64);
+  const outerHalfX = (outerRadius / innerRadius) * innerHalfX;
+  const outerHalfZ = (outerRadius / innerRadius) * innerHalfZ;
+
+  const outerMinX = centerX - outerHalfX;
+  const outerMaxX = centerX + outerHalfX;
+  const outerMinZ = centerZ - outerHalfZ;
+  const outerMaxZ = centerZ + outerHalfZ;
+  const innerMinX = centerX - innerHalfX;
+  const innerMaxX = centerX + innerHalfX;
+  const innerMinZ = centerZ - innerHalfZ;
+  const innerMaxZ = centerZ + innerHalfZ;
+  const minY = seaLevelM - 10.0;
+  const maxY = seaLevelM + 10.0;
+
+  return (
+    isBoxInFrustum(outerMinX, outerMinZ, outerMaxX, innerMinZ, minY, maxY, view) ||
+    isBoxInFrustum(outerMinX, innerMaxZ, outerMaxX, outerMaxZ, minY, maxY, view) ||
+    isBoxInFrustum(outerMinX, innerMinZ, innerMinX, innerMaxZ, minY, maxY, view) ||
+    isBoxInFrustum(innerMaxX, innerMinZ, outerMaxX, innerMaxZ, minY, maxY, view)
+  );
 }

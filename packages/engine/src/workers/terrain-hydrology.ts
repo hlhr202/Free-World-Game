@@ -7,16 +7,15 @@ import type {
 } from '@free-world/shared';
 import {
   DRY_NO_WATER_SURFACE_Y,
+  MAX_RIVER_BANK_REACH_M,
   RIVER_RESAMPLE_STEP_M,
   bilinearSampleGrid,
   buildRiverSegmentChunks,
   computePolygonBounds,
-  computePolygonPrincipalAxis,
   finalizeDilatedWaterAndSedimentFields,
   floodBorderConnectedOcean,
   pointToAabbDistSq,
   queryClosestRiverSample,
-  ramerDouglasPeucker,
   sampleClosedCatmullRom,
   sampleOpenRiverNodes,
   signedDistanceToClosedPolygon,
@@ -26,14 +25,23 @@ import {
   type DilatedHydrologyOutputs,
 } from './terrain-hydrology-geometry';
 import {
-  CANYON_SLOPE_RATIO,
+  applyAlluvialFanToTerrain,
+  prepareRiverAlluvialFan,
+  type PreparedAlluvialFan,
+} from './terrain-hydrology-fan';
+import {
+  DEFAULT_RIVER_BANK_SLOPE_RATIO,
   ISLAND_SHORE_INDENT_AMP_M,
   LAKE_SHORE_BEVEL_FLOOR_OFFSET_M,
   LAKE_SHORE_INDENT_AMP_M,
+  RIVER_BANK_SLOPE_MARGIN,
+  RIVER_FLOODPLAIN_BENCH_U,
+  computePolygonPrincipalAxis,
   computeRiverRowXSpans,
+  evaluateCompositeRiverbankFraction,
   evaluateLakeShelfDepthFraction,
-  expandBorderConnectedOcean,
   prepareContainedLake,
+  ramerDouglasPeucker,
   resolveLakeSurfaceElevationFromRim,
   sampleShoreIndentationM,
   solveRiverHydraulicProfile,
@@ -42,18 +50,23 @@ import {
   type PreparedLake,
   type PreparedRiver,
 } from './terrain-hydrology-solvers';
-import {
-  OpenSimplex2,
-  clamp,
-  clamp01,
-  deriveNodeSeed,
-  smootherstep,
-  smoothstep,
-  type TerrainDomainBounds,
-} from './terrain-noise';
+import { OpenSimplex2, deriveNodeSeed, type TerrainDomainBounds } from './terrain-noise';
 
-export type HydrologyFieldResult = DilatedHydrologyOutputs;
-export type { ConfluenceTarget };
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smoothstep = (e0: number, e1: number, v: number): number => {
+  const t = e0 === e1 ? (v < e0 ? 0 : 1) : clamp01((v - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+const smootherstep = (e0: number, e1: number, v: number): number => {
+  const t = e0 === e1 ? (v < e0 ? 0 : 1) : clamp01((v - e0) / (e1 - e0));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+};
+
+export type HydrologyFieldResult = DilatedHydrologyOutputs & {
+  alluvialFans: PreparedAlluvialFan[];
+};
+export type { ConfluenceTarget, PreparedAlluvialFan };
 
 export interface TraceSpringRiverOptions {
   startXzM: readonly [number, number];
@@ -172,6 +185,14 @@ export function applyHydrologyToTerrain(
   const riverInfluenceMask = new Float32Array(count);
   const lakeInfluenceMask = new Float32Array(count);
   const deltaFanMask = new Float32Array(count);
+  const deltaFanZone = new Float32Array(count);
+
+  const aabbDist = pointToAabbDistSq;
+  const queryRiver = queryClosestRiverSample;
+  const evalBank = evaluateCompositeRiverbankFraction;
+  const evalLakeDepth = evaluateLakeShelfDepthFraction;
+  const evalShoreIndent = sampleShoreIndentationM;
+  const evalPolySdf = signedDistanceToClosedPolygon;
 
   for (const lake of preparedLakes) {
     const xMin = Math.max(0, Math.floor((lake.bounds.minX - ox) / dxM));
@@ -207,7 +228,7 @@ export function applyHydrologyToTerrain(
           4.0;
         if (
           !isInterior &&
-          pointToAabbDistSq(
+          aabbDist(
             wx,
             wz,
             lake.tightBounds.minX,
@@ -224,10 +245,10 @@ export function applyHydrologyToTerrain(
           maskIdx >= 0
             ? (lake.interiorSignedD[maskIdx] ?? 0)
             : (() => {
-                const rawSignedD = signedDistanceToClosedPolygon(wx, wz, lake.polygon);
+                const rawSignedD = evalPolySdf(wx, wz, lake.polygon);
                 return (
                   rawSignedD +
-                  sampleShoreIndentationM(
+                  evalShoreIndent(
                     shoreNoise,
                     wx,
                     wz,
@@ -240,11 +261,7 @@ export function applyHydrologyToTerrain(
 
         if (isInterior) {
           const inDist = Math.max(0.15, -signedD);
-          const depthFrac = evaluateLakeShelfDepthFraction(
-            inDist,
-            lake.body.shelfWidthM,
-            lake.body.shelfProfile,
-          );
+          const depthFrac = evalLakeDepth(inDist, lake.body.shelfWidthM, lake.body.shelfProfile);
           const localAvg =
             ((preHydrologyHeights[zC + Math.max(0, x - 1)] ?? rawH) +
               (preHydrologyHeights[zC + Math.min(sx - 1, x + 1)] ?? rawH) +
@@ -322,10 +339,11 @@ export function applyHydrologyToTerrain(
       if (s.z < minZ) minZ = s.z;
       if (s.z > maxZ) maxZ = s.z;
     }
+    const effectiveBankSlopeRatio = river.bankSlopeRatio * RIVER_BANK_SLOPE_MARGIN;
     const plumePad = confluence || headLake ? maxHalfW * 7.8 : 0;
-    const canyonPad = Math.max(
-      40.0,
-      Math.max(postLakeMaxH - minWaterY, 0) * CANYON_SLOPE_RATIO + 16.0,
+    const canyonPad = Math.min(
+      MAX_RIVER_BANK_REACH_M + 20.0,
+      Math.max(40.0, Math.max(postLakeMaxH - minWaterY, 0) * effectiveBankSlopeRatio + 16.0),
     );
     const pad = Math.max(maxHalfW * 1.55 + river.bankBlendM + canyonPad, plumePad);
     preparedRivers.push({
@@ -505,15 +523,19 @@ export function applyHydrologyToTerrain(
           lastSample !== undefined &&
           (wx - lastSample.x) * (wx - lastSample.x) + (wz - lastSample.z) * (wz - lastSample.z) <=
             estuaryZoneRadiusSq;
+        const effectiveBankSlopeRatio = river.body.bankSlopeRatio * RIVER_BANK_SLOPE_MARGIN;
         const quickReachM =
           river.maxHalfWidthM * (inEstuaryZone ? 2.4 : 1.55) +
-          Math.max(
-            river.body.bankBlendM,
-            Math.max(0, baseH - (river.minWaterY + 0.16)) * CANYON_SLOPE_RATIO,
+          Math.min(
+            MAX_RIVER_BANK_REACH_M,
+            Math.max(
+              river.body.bankBlendM,
+              Math.max(0, baseH - (river.minWaterY + 0.16)) * effectiveBankSlopeRatio,
+            ),
           ) +
-          2.0;
+          4.0;
         if (
-          pointToAabbDistSq(
+          aabbDist(
             wx,
             wz,
             river.tightBounds.minX,
@@ -527,14 +549,14 @@ export function applyHydrologyToTerrain(
         }
 
         if (
-          !queryClosestRiverSample(
+          !queryRiver(
             wx,
             wz,
             river.samples,
             river.chunks,
             baseH,
             river.body.bankBlendM,
-            CANYON_SLOPE_RATIO,
+            effectiveBankSlopeRatio,
             q,
           )
         ) {
@@ -555,9 +577,9 @@ export function applyHydrologyToTerrain(
         const effHalfW = Math.max(0.25, q.halfWidthM * Math.max(outletFlareScale, inletFlareScale));
 
         const bankEdgeY = q.waterY + 0.16;
-        const effectiveBankBlendM = Math.max(
-          river.body.bankBlendM,
-          Math.max(0, baseH - bankEdgeY) * CANYON_SLOPE_RATIO,
+        const effectiveBankBlendM = Math.min(
+          MAX_RIVER_BANK_REACH_M,
+          Math.max(river.body.bankBlendM, Math.max(0, baseH - bankEdgeY) * effectiveBankSlopeRatio),
         );
         const estuaryFanReachM = inEstuaryZone ? effHalfW * 2.2 : 0;
         const bankReachM = Math.max(effHalfW + effectiveBankBlendM, estuaryFanReachM);
@@ -628,8 +650,19 @@ export function applyHydrologyToTerrain(
             );
           } else {
             if (!insideExistingBasin && baseH > bankEdgeY) {
-              const bankT = smootherstep(0, effectiveBankBlendM, q.distAbsM - effHalfW);
-              const gradedY = bankEdgeY + (baseH - bankEdgeY) * bankT;
+              const bankU = clamp01((q.distAbsM - effHalfW) / Math.max(0.5, effectiveBankBlendM));
+              const bankFrac = evalBank(bankU);
+              const benchReliefM =
+                bankU < RIVER_FLOODPLAIN_BENCH_U
+                  ? shoreNoise.noise2D(wx / 18.0, wz / 18.0) *
+                    0.12 *
+                    Math.sin(Math.PI * (bankU / RIVER_FLOODPLAIN_BENCH_U)) *
+                    smoothstep(0.6, 3.0, baseH - bankEdgeY)
+                  : 0;
+              const gradedY = Math.min(
+                baseH,
+                bankEdgeY + (baseH - bankEdgeY) * bankFrac + benchReliefM,
+              );
               heights[idx] = Math.min(curH, gradedY);
             }
             if (isOceanConfluence && inOceanBasin && q.distAbsM <= estuaryFanReachM) {
@@ -655,11 +688,32 @@ export function applyHydrologyToTerrain(
     }
   }
 
-  if (recipe.ocean.enabled && oceanVisited) {
+  const alluvialFans: PreparedAlluvialFan[] = [];
+  for (const river of preparedRivers) {
+    const fan = prepareRiverAlluvialFan(river);
+    if (!fan) continue;
+    alluvialFans.push(fan);
+    applyAlluvialFanToTerrain({
+      fan,
+      heights,
+      postLakeHeights,
+      waterSurfaceY,
+      flowVx,
+      flowVz,
+      presetWeights,
+      riverInfluenceMask,
+      deltaFanMask,
+      deltaFanZone,
+      fanNoise: shoreNoise,
+      domain,
+    });
+  }
+
+  if (recipe.ocean.enabled) {
     const seaY = recipe.ocean.seaLevelM;
-    expandBorderConnectedOcean(oceanVisited, heights, seaY, sx, sz);
+    const finalOceanVisited = floodBorderConnectedOcean(heights, seaY, sx, sz);
     for (let i = 0; i < count; i++) {
-      if ((oceanVisited[i] ?? 0) === 0) continue;
+      if ((finalOceanVisited[i] ?? 0) === 0) continue;
       const curW = waterSurfaceY[i] ?? DRY_NO_WATER_SURFACE_Y;
       if (seaY > curW) {
         waterSurfaceY[i] = seaY;
@@ -731,7 +785,7 @@ export function applyHydrologyToTerrain(
     }
   }
 
-  return finalizeDilatedWaterAndSedimentFields({
+  const finalized = finalizeDilatedWaterAndSedimentFields({
     heights,
     waterSurfaceY,
     flowVx,
@@ -740,9 +794,11 @@ export function applyHydrologyToTerrain(
     riverInfluenceMask,
     lakeInfluenceMask,
     deltaFanMask,
+    deltaFanZone,
     ocean: recipe.ocean,
     domain,
   });
+  return { ...finalized, alluvialFans };
 }
 
 export function traceSpringRiverValley(options: TraceSpringRiverOptions): RiverWaterBody {
@@ -907,7 +963,9 @@ export function traceSpringRiverValley(options: TraceSpringRiverOptions): RiverW
     nodes,
     minHydraulicSlope: 0.0025,
     incisionDepthM: 0.85,
-    bankBlendM: 7.5,
+    bankBlendM: 24.0,
+    bankSlopeRatio: DEFAULT_RIVER_BANK_SLOPE_RATIO,
+    alluvialFanScale: 1.0,
     flowSpeedScale: 1.0,
     opticalPreset: 'MountainStream',
     opticalOverride: null,

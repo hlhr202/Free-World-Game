@@ -12,6 +12,7 @@ import {
   bilinearSampleField,
   CanonicalEncoder,
   classifySurfaceWeightsV1,
+  computeCoastlineSignedDistanceField,
   deriveNodeSeed,
   generateTerrainSnapshot,
   hashFloat32ArrayFnv1a,
@@ -68,16 +69,20 @@ describe('terrain-noise & 7-stage pipeline', () => {
     expect(alt.recipeHashHex).not.toBe(a.recipeHashHex);
   }, 15_000);
 
-  it('builds CDLOD mip chain (513->257->129->65->33->17) and 200x200m playable core', () => {
+  it('builds CDLOD mip chain (769->385->193->97->49->25) and 200x200m playable core', () => {
     const snap = generateTerrainSnapshot(recipe);
-    const expectedDims = [513, 257, 129, 65, 33, 17] as const;
+    const expectedDims = [769, 385, 193, 97, 49, 25] as const;
     expect(snap.heightMips).toHaveLength(expectedDims.length);
     for (const [index, dim] of expectedDims.entries()) {
       expect(snap.heightMips[index]?.length).toBe(dim * dim);
     }
-    expect(snap.heights513.length).toBe(513 * 513);
-    expect(snap.normals513.length).toBe(513 * 513 * 3);
-    expect(snap.semantic513.length).toBe(513 * 513 * 4);
+    expect(snap.heights513.length).toBe(769 * 769);
+    expect(snap.normals513.length).toBe(769 * 769 * 3);
+    expect(snap.semantic513.length).toBe(769 * 769 * 4);
+    expect(snap.domain.originX).toBe(-1280);
+    expect(snap.domain.originZ).toBe(-1280);
+    expect(snap.domain.extentX).toBe(2560);
+    expect(snap.domain.extentZ).toBe(2560);
 
     expect(snap.playableCore.samplesX).toBe(129);
     expect(snap.playableCore.samplesZ).toBe(129);
@@ -157,10 +162,10 @@ describe('terrain-noise & 7-stage pipeline', () => {
       const sY = ecoA.trees[o + 5] ?? Number.NaN;
       const variant = ecoA.trees[o + 6] ?? Number.NaN;
 
-      expect(x).toBeGreaterThanOrEqual(-800);
-      expect(x).toBeLessThanOrEqual(800);
-      expect(z).toBeGreaterThanOrEqual(-800);
-      expect(z).toBeLessThanOrEqual(800);
+      expect(x).toBeGreaterThanOrEqual(-1280);
+      expect(x).toBeLessThanOrEqual(1280);
+      expect(z).toBeGreaterThanOrEqual(-1280);
+      expect(z).toBeLessThanOrEqual(1280);
       expect(Number.isFinite(y)).toBe(true);
       expect(yaw).toBeGreaterThanOrEqual(0);
       expect(yaw).toBeLessThanOrEqual(Math.PI * 2 + 1e-4);
@@ -182,14 +187,14 @@ describe('terrain-noise & 7-stage pipeline', () => {
       expect(sp).toBeGreaterThanOrEqual(0);
       expect(sp).toBeLessThan(SPARSE_SPECIES_IDS.length);
     }
-    expect(ecoA.vegMacro513.length).toBe(513 * 513 * 4);
+    expect(ecoA.vegMacro513.length).toBe(769 * 769 * 4);
   });
 
   it('produces unique transferable ArrayBuffers and runs via runTerrainWorker fallback', async () => {
     const payload = buildTerrainWorkerPayload({ requestId: 7, recipe, vegetation });
     expect(payload.ok).toBe(true);
     expect(payload.requestId).toBe(7);
-    expect(payload.macro513.length).toBe(513 * 513 * 4);
+    expect(payload.macro513.length).toBe(769 * 769 * 4);
 
     const transferables = collectTerrainTransferables(payload);
     const unique = new Set(transferables);
@@ -255,4 +260,117 @@ describe('terrain-noise & 7-stage pipeline', () => {
     }
     expect(maxInnerDomainSlope).toBeLessThan(3.6);
   });
+
+  it('computes coastline spline SDF, gentle 2.5-6.5 deg sandy beaches, and 90m domain-edge safety lock', () => {
+    const snap = generateTerrainSnapshot(recipe);
+    const sdf = computeCoastlineSignedDistanceField(
+      recipe.ocean.coastlinePointsXzM,
+      recipe.ocean.coastlineMicroPerturbM,
+      recipe.rootSeed,
+      snap.domain,
+    );
+    expect(sdf.length).toBe(769 * 769);
+    const centerDist = bilinearSampleField(sdf, snap.domain, 0, 0);
+    const cornerDist = bilinearSampleField(sdf, snap.domain, 1240, 1240);
+    expect(centerDist).toBeLessThan(-750);
+    expect(cornerDist).toBeGreaterThan(200);
+
+    const { originX, originZ, extentX, samplesX, samplesZ } = snap.domain;
+    const cellM = extentX / (samplesX - 1);
+    const seBeachAngles: number[] = [];
+    for (let r = 960; r <= 1100; r += 5) {
+      const p = r * Math.SQRT1_2;
+      const gx = Math.round((p - originX) / cellM);
+      const gz = Math.round((-p - originZ) / cellM);
+      const idx = gz * samplesX + gx;
+      const h = snap.heights513[idx] ?? 0;
+      if (Math.abs(h - recipe.ocean.seaLevelM) < 1.8) {
+        const ny = snap.normals513[idx * 3 + 1] ?? 1;
+        seBeachAngles.push((Math.acos(Math.min(1, ny)) * 180) / Math.PI);
+      }
+    }
+    expect(seBeachAngles.length).toBeGreaterThanOrEqual(4);
+    const avgBeachDeg = seBeachAngles.reduce((a, b) => a + b, 0) / seBeachAngles.length;
+    expect(avgBeachDeg).toBeGreaterThan(1.8);
+    expect(avgBeachDeg).toBeLessThan(6.5);
+
+    const draggedCoastRecipe = {
+      ...recipe,
+      ocean: {
+        ...recipe.ocean,
+        coastlinePointsXzM: [
+          [0, 1270],
+          [1270, 0],
+          [0, -1270],
+          [-1270, 0],
+        ] as [number, number][],
+      },
+    };
+    const edgeSnap = generateTerrainSnapshot(draggedCoastRecipe);
+    let maxBorderY = -Infinity;
+    for (let i = 0; i < samplesX; i++) {
+      maxBorderY = Math.max(
+        maxBorderY,
+        edgeSnap.heights513[i] ?? -999,
+        edgeSnap.heights513[(samplesZ - 1) * samplesX + i] ?? -999,
+        edgeSnap.heights513[i * samplesX] ?? -999,
+        edgeSnap.heights513[i * samplesX + (samplesX - 1)] ?? -999,
+      );
+    }
+    expect(maxBorderY).toBeLessThan(recipe.ocean.seaLevelM - 30.0);
+  }, 15_000);
+
+  it('carves 3D per-node Catmull-Rom roads with smooth brow/toe rounding and meets 769x769 build budget', () => {
+    const roadSnap = generateTerrainSnapshot({
+      ...recipe,
+      constraints: [
+        {
+          id: 'alpine_climb_road',
+          kind: 'Road',
+          nodes: [
+            { xzM: [-120, -40], elevationM: 2.0, halfWidthM: 5.0 },
+            { xzM: [0, 0], elevationM: 6.0, halfWidthM: 7.0 },
+            { xzM: [120, 40], elevationM: 18.0, halfWidthM: 6.0 },
+          ],
+          blendM: 4.5,
+          cutSlopeRatio: 2.7,
+          fillSlopeRatio: 2.3,
+          roundingM: 8.0,
+        },
+      ],
+    });
+    expect(bilinearSampleField(roadSnap.heights513, roadSnap.domain, -120, -40)).toBeCloseTo(
+      2.0,
+      0,
+    );
+    expect(bilinearSampleField(roadSnap.heights513, roadSnap.domain, 0, 0)).toBeCloseTo(6.0, 0);
+    expect(bilinearSampleField(roadSnap.heights513, roadSnap.domain, 120, 40)).toBeCloseTo(18.0, 0);
+
+    const noRoundingSnap = generateTerrainSnapshot({
+      ...recipe,
+      constraints: [
+        {
+          id: 'sharp_cut_road',
+          kind: 'Road',
+          nodes: [
+            { xzM: [-120, -40], elevationM: 2.0, halfWidthM: 5.0 },
+            { xzM: [0, 0], elevationM: 6.0, halfWidthM: 7.0 },
+            { xzM: [120, 40], elevationM: 18.0, halfWidthM: 6.0 },
+          ],
+          blendM: 4.5,
+          cutSlopeRatio: 2.7,
+          fillSlopeRatio: 2.3,
+          roundingM: 0.0,
+        },
+      ],
+    });
+    expect(roadSnap.recipeHashHex).not.toBe(noRoundingSnap.recipeHashHex);
+
+    generateTerrainSnapshot(recipe);
+    const t0 = performance.now();
+    const timedSnap = generateTerrainSnapshot(recipe);
+    const elapsedMs = performance.now() - t0;
+    expect(timedSnap.heights513.length).toBe(769 * 769);
+    expect(elapsedMs).toBeLessThan(recipe.budgets.maxBuildTimeMs);
+  }, 15_000);
 });

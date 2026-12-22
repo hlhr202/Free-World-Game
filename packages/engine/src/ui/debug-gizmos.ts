@@ -140,6 +140,7 @@ export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HT
     });
     this.traceLines = new LineSegments(this.traceGeo, traceMat);
     this.traceLines.frustumCulled = false;
+    this.traceLines.visible = false;
     this.combatGroup.add(this.traceLines);
 
     this.physicsGeo = new BufferGeometry();
@@ -202,7 +203,8 @@ export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HT
 
   setPhysicsGizmosVisible(visible: boolean): void {
     this.physicsVisible = visible;
-    this.physicsLines.visible = visible;
+    this.physicsLines.visible =
+      visible && this.physicsGeo.hasAttribute('position') && this.physicsGeo.drawRange.count >= 2;
   }
 
   isPhysicsGizmosVisible(): boolean {
@@ -242,6 +244,11 @@ export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HT
     }
 
     const lineCount = Math.min(lines.length, MAX_TRACE_LINES);
+    if (lineCount === 0) {
+      this.traceGeo.setDrawRange(0, 0);
+      this.traceLines.visible = false;
+      return;
+    }
     const arr = this.tracePosAttr.array as Float32Array;
     for (let i = 0; i < lineCount; i++) {
       const line = lines[i];
@@ -254,8 +261,11 @@ export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HT
       arr[o + 4] = line.to[1];
       arr[o + 5] = line.to[2];
     }
+    this.tracePosAttr.clearUpdateRanges();
+    this.tracePosAttr.addUpdateRange(0, lineCount * 6);
     this.tracePosAttr.needsUpdate = true;
     this.traceGeo.setDrawRange(0, lineCount * 2);
+    this.traceLines.visible = true;
   }
 
   updatePerfDiagnostics(dt: number, diag: Omit<PerfDiagnosticsSnapshot, 'fps' | 'frameMs'>): void {
@@ -282,19 +292,27 @@ export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HT
   updatePhysicsWireframes(): void {
     if (this.disposed || !this.physicsVisible || !this.physics) return;
     const raw = this.physics.getDebugWireframes();
-    if (!raw || raw.vertices.length === 0) {
+    if (!raw || raw.vertices.length < 6) {
       this.physicsGeo.setDrawRange(0, 0);
+      this.physicsLines.visible = false;
       return;
     }
 
-    const vertCount = Math.floor(raw.vertices.length / 3);
+    const vertCount = Math.floor(raw.vertices.length / 6) * 2;
+    const usedPosFloats = vertCount * 3;
     const existingPos = this.physicsGeo.getAttribute('position') as BufferAttribute | undefined;
-    if (!existingPos || existingPos.array.length < raw.vertices.length) {
-      const posAttr = new BufferAttribute(new Float32Array(raw.vertices), 3);
+    if (!existingPos || existingPos.array.length < usedPosFloats) {
+      existingPos?.dispatchEvent({ type: 'dispose' });
+      const posAttr = new BufferAttribute(
+        new Float32Array(raw.vertices.subarray(0, usedPosFloats)),
+        3,
+      );
       posAttr.setUsage(DynamicDrawUsage);
       this.physicsGeo.setAttribute('position', posAttr);
     } else {
-      (existingPos.array as Float32Array).set(raw.vertices);
+      (existingPos.array as Float32Array).set(raw.vertices.subarray(0, usedPosFloats), 0);
+      existingPos.clearUpdateRanges();
+      existingPos.addUpdateRange(0, usedPosFloats);
       existingPos.needsUpdate = true;
     }
 
@@ -321,15 +339,19 @@ export class DebugGizmos<TElement extends DebugOverlayElementLike<TElement> = HT
 
     const existingCol = this.physicsGeo.getAttribute('color') as BufferAttribute | undefined;
     if (!existingCol || existingCol.array.length < colorLength) {
+      existingCol?.dispatchEvent({ type: 'dispose' });
       const colAttr = new BufferAttribute(new Float32Array(colorValues), 3);
       colAttr.setUsage(DynamicDrawUsage);
       this.physicsGeo.setAttribute('color', colAttr);
     } else {
-      (existingCol.array as Float32Array).set(colorValues);
+      (existingCol.array as Float32Array).set(colorValues, 0);
+      existingCol.clearUpdateRanges();
+      existingCol.addUpdateRange(0, colorLength);
       existingCol.needsUpdate = true;
     }
 
     this.physicsGeo.setDrawRange(0, vertCount);
+    this.physicsLines.visible = vertCount >= 2;
   }
 
   dispose(): void {

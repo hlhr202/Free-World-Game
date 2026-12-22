@@ -41,7 +41,7 @@ const TREE_BASE =
 
 const FOLIAGE_FAMILIES = [
   'forest_fern_broadleaf_v1/df5a4dbb943a8c7801a885ffcd7460a375d3ac0023d3b6327114dbe7db27f7b8',
-  'meadow_flower_accent_v1/9d2e0a5f08f1cbe2c4a92ebc3fa0e4bca71c33da7aa452f7b577d01f2b29c509',
+  'meadow_flower_accent_v1/d4911cb935f3ad22302c8754e8d117fb64a02417064e7554fe539ea07ddea333',
   'meadow_seed_grass_v1/dffd886adfd7f604e86608b3e3d377aa9fc174ad927b3b520bb1f44aae499a7f',
   'woodland_low_shrub_v1/b2cae791f155480fb215d8519218699b0ad21d6eb6fde8aa4b235e926aecad6a',
 ] as const;
@@ -105,6 +105,8 @@ export function collectAllowedRuntimeAssets(
 
   add('assets/textures/terrain/terrain_albedo_array.ktx2');
   add('assets/textures/terrain/terrain_normal_roughness_array.ktx2');
+  add('assets/textures/terrain/terrain_sediment_albedo_array.ktx2');
+  add('assets/textures/terrain/terrain_sediment_normal_roughness_array.ktx2');
 
   add(`${TREE_BASE}/tree-family-manifest.json`);
   for (const t of [

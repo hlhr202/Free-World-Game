@@ -259,12 +259,18 @@ describe('WorldBoundaryAirWall & Rapier character snap control', () => {
       colliderCount: 4,
     });
 
-    const eastHit = pw.castRay([770, 0, 0], [1, 0, 0], 40, COLLISION_GROUPS.PROJECTILE_QUERY);
+    const probeOriginM = WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M - 14.0;
+    const eastHit = pw.castRay(
+      [probeOriginM, 0, 0],
+      [1, 0, 0],
+      40,
+      COLLISION_GROUPS.PROJECTILE_QUERY,
+    );
     expect(eastHit?.staticId).toBe('world_boundary_air_wall_east');
-    expect(eastHit?.point.x).toBeCloseTo(784.0, 2);
+    expect(eastHit?.point.x).toBeCloseTo(WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M, 2);
 
     const westLowHit = pw.castRay(
-      [-770, -140, 0],
+      [-probeOriginM, -140, 0],
       [-1, 0, 0],
       40,
       COLLISION_GROUPS.PROJECTILE_QUERY,
@@ -272,7 +278,7 @@ describe('WorldBoundaryAirWall & Rapier character snap control', () => {
     expect(westLowHit?.staticId).toBe('world_boundary_air_wall_west');
 
     const northHighHit = pw.castRay(
-      [0, 380, -770],
+      [0, 380, -probeOriginM],
       [0, 0, -1],
       40,
       COLLISION_GROUPS.PROJECTILE_QUERY,

@@ -21,7 +21,12 @@ import {
 } from './level-mutations';
 import {
   appendSplinePoint,
+  CONSTRAINT_ELEVATION_HANDLE_LIFT_M,
   deleteActiveSplinePoint,
+  getActiveSplinePointWorldPos,
+  insertConstraintMidpoint,
+  snapAllConstraintNodesToTerrain,
+  snapConstraintNodeToTerrain,
   updateSplinePointPosition,
 } from '../viewport/spline-mutations';
 
@@ -36,6 +41,10 @@ function findRequiredLevelInstance(
     throw new Error(`Expected instance ${instanceId} in level`);
   }
   return found;
+}
+
+function sampleTestRoadTerrainHeight(x: number, z: number): number {
+  return 5.2 + x * 0.1 - z * 0.05;
 }
 
 describe('Studio workbench level & spline state actions', () => {
@@ -111,18 +120,38 @@ describe('Studio workbench level & spline state actions', () => {
     expect(second.instanceId).not.toBe(first.instanceId);
   });
 
-  it('creates, edits, appends, and deletes 3D terrain spline points within transactions', () => {
+  it('creates, edits 3D per-node position/elevation/width handles, snaps elevation, inserts, and deletes road nodes within transactions', () => {
     const store = createDocumentStore();
-    const idx = addTerrainConstraintToActiveRecipe(store, 'Road', [4, -8], () => 5.2);
+    const idx = addTerrainConstraintToActiveRecipe(
+      store,
+      'Road',
+      [4, -8],
+      sampleTestRoadTerrainHeight,
+    );
     expect(idx).toBeGreaterThanOrEqual(0);
+
+    const initialConstraint = getActiveTerrainRecipeEntry(store).recipe?.constraints[idx];
+    expect(initialConstraint?.nodes).toHaveLength(3);
+    expect(initialConstraint?.cutSlopeRatio).toBe(2.7);
+    expect(initialConstraint?.fillSlopeRatio).toBe(2.3);
+    expect(initialConstraint?.roundingM).toBe(8.0);
 
     const appendedSel = appendSplinePoint(
       store,
-      { kind: 'constraint', constraintIndex: idx, pointIndex: 2 },
+      { kind: 'constraint', constraintIndex: idx, pointIndex: 2, handlePart: 'center' },
       24.4,
       -18.6,
+      sampleTestRoadTerrainHeight,
     );
-    expect(appendedSel).toEqual({ kind: 'constraint', constraintIndex: idx, pointIndex: 3 });
+    expect(appendedSel).toEqual({
+      kind: 'constraint',
+      constraintIndex: idx,
+      pointIndex: 3,
+      handlePart: 'center',
+    });
+    expect(
+      getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes[3]?.elevationM,
+    ).toBeCloseTo(sampleTestRoadTerrainHeight(24.4, -18.6), 2);
 
     const undoBeforeTx = store.getState().undoStack.length;
     store.getState().beginTransaction('拖动地形路径控制点');
@@ -132,11 +161,62 @@ describe('Studio workbench level & spline state actions', () => {
 
     expect(store.getState().undoStack.length).toBe(undoBeforeTx + 1);
     const { recipe } = getActiveTerrainRecipeEntry(store);
-    expect(recipe?.constraints[idx]?.pointsXzM[3]).toEqual([28.5, -21.25]);
+    expect(recipe?.constraints[idx]?.nodes[3]?.xzM).toEqual([28.5, -21.25]);
 
-    const delRes = deleteActiveSplinePoint(store, appendedSel);
+    const elevSel = {
+      kind: 'constraint' as const,
+      constraintIndex: idx,
+      pointIndex: 3,
+      handlePart: 'elevation' as const,
+    };
+    const elevHandlePos = getActiveSplinePointWorldPos(store, elevSel, sampleTestRoadTerrainHeight);
+    expect(elevHandlePos).not.toBeNull();
+    updateSplinePointPosition(
+      store,
+      elevSel,
+      28.5,
+      -21.25,
+      19.5 + CONSTRAINT_ELEVATION_HANDLE_LIFT_M,
+    );
+    expect(
+      getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes[3]?.elevationM,
+    ).toBeCloseTo(19.5, 2);
+
+    const widthSel = {
+      kind: 'constraint' as const,
+      constraintIndex: idx,
+      pointIndex: 1,
+      handlePart: 'widthLeft' as const,
+    };
+    const wingPos = getActiveSplinePointWorldPos(store, widthSel, sampleTestRoadTerrainHeight);
+    expect(wingPos).not.toBeNull();
+    updateSplinePointPosition(store, widthSel, (wingPos?.x ?? 4) - 6, (wingPos?.z ?? -8) + 8);
+    expect(
+      getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes[1]?.halfWidthM,
+    ).toBeGreaterThan(5);
+
+    expect(snapConstraintNodeToTerrain(store, idx, 3, sampleTestRoadTerrainHeight)).toBe(true);
+    expect(
+      getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes[3]?.elevationM,
+    ).toBeCloseTo(sampleTestRoadTerrainHeight(28.5, -21.25), 2);
+
+    const midIdx = insertConstraintMidpoint(store, idx, 1, [10, -4], sampleTestRoadTerrainHeight);
+    expect(midIdx).toBe(2);
+    expect(getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes).toHaveLength(5);
+
+    expect(snapAllConstraintNodesToTerrain(store, idx, () => 14.25)).toBe(5);
+    for (const node of getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes ?? []) {
+      expect(node.elevationM).toBe(14.25);
+    }
+
+    const delRes = deleteActiveSplinePoint(store, {
+      kind: 'constraint',
+      constraintIndex: idx,
+      pointIndex: 4,
+      handlePart: 'center',
+    });
     expect(delRes.removed).toBe(true);
-    expect(getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.pointsXzM).toHaveLength(3);
+    expect(getActiveTerrainRecipeEntry(store).recipe?.constraints[idx]?.nodes).toHaveLength(4);
 
     for (const entry of store.getState().undoStack) {
       expect(findBannedJargonWord(entry.label)).toBeNull();

@@ -27,9 +27,10 @@ interface SmoothTransition {
 }
 
 const MIN_FLY_SPEED = 2;
-const MAX_FLY_SPEED = 80;
+const MAX_FLY_SPEED = 160;
 const MIN_ORBIT_DIST = 0.8;
-const MAX_ORBIT_DIST = 1600;
+const MAX_ORBIT_DIST = 3600;
+const MAX_ORTHO_HALF_HEIGHT = 1600;
 
 export class EditorCameraController {
   readonly orbitTarget = new Vector3(0, 2, -6);
@@ -154,7 +155,11 @@ export class EditorCameraController {
     const cam = this.opts.camera;
     const factor = Math.exp(MathUtils.clamp(deltaY, -240, 240) * 0.0012);
     if (this.isOrthographic) {
-      this.orthoHalfHeight = MathUtils.clamp(this.orthoHalfHeight * factor, 1.2, 420);
+      this.orthoHalfHeight = MathUtils.clamp(
+        this.orthoHalfHeight * factor,
+        1.2,
+        MAX_ORTHO_HALF_HEIGHT,
+      );
       cam.updateProjectionMatrix();
       this.commitPoseToHost();
       return;
@@ -213,19 +218,19 @@ export class EditorCameraController {
 
   focusPoint(targetCenter: Vector3, radius = 3.5): void {
     const cam = this.opts.camera;
-    const dist = MathUtils.clamp(Math.max(5.5, radius * 2.35), 3.5, 420);
+    const dist = MathUtils.clamp(Math.max(5.5, radius * 2.35), 3.5, MAX_ORBIT_DIST);
     this.fwdVec.set(0, 0, -1).applyQuaternion(cam.quaternion);
     if (this.fwdVec.lengthSq() < 1e-4) this.fwdVec.set(0, -0.35, -0.93).normalize();
     const desiredPos = targetCenter.clone().addScaledVector(this.fwdVec, -dist);
     desiredPos.y = Math.max(desiredPos.y, targetCenter.y + Math.min(18, dist * 0.25));
     if (this.isOrthographic) {
-      this.orthoHalfHeight = MathUtils.clamp(radius * 1.75, 2.5, 260);
+      this.orthoHalfHeight = MathUtils.clamp(radius * 1.75, 2.5, MAX_ORTHO_HALF_HEIGHT);
     }
     this.startTransition(desiredPos, targetCenter, 220);
   }
 
   alignAxis(axis: ViewAxisDirection): void {
-    const dist = MathUtils.clamp(this.orbitDistance, 6, 420);
+    const dist = MathUtils.clamp(this.orbitDistance, 6, MAX_ORBIT_DIST);
     const dir = new Vector3();
     switch (axis) {
       case '+Y':
@@ -254,7 +259,7 @@ export class EditorCameraController {
   toggleProjection(): boolean {
     this.isOrthographic = !this.isOrthographic;
     if (this.isOrthographic) {
-      this.orthoHalfHeight = MathUtils.clamp(this.orbitDistance * 0.52, 2.5, 260);
+      this.orthoHalfHeight = MathUtils.clamp(this.orbitDistance * 0.52, 2.5, MAX_ORTHO_HALF_HEIGHT);
     }
     this.opts.camera.updateProjectionMatrix();
     this.commitPoseToHost();

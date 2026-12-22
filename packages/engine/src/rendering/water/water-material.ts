@@ -1,14 +1,12 @@
-import * as atmosphereWebgpu from '@takram/three-atmosphere/webgpu';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
 import {
   Fn,
-  If,
+  abs,
   attribute,
   clamp,
   dFdx,
   dFdy,
   dot,
-  exp,
   float,
   floor,
   getViewPosition,
@@ -48,20 +46,25 @@ import {
 } from 'three/webgpu';
 import {
   WATER_OPTICAL_PRESETS,
-  type OceanConfig,
   type TerrainRecipe,
   type WaterOpticalOverride,
   type WaterOpticalPresetId,
 } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
 import {
-  evaluateAnalyticWaterSkyAndAerialTSL,
-  evaluateDualLayerCausticsTSL,
+  applyDualCelestialCausticsTSL,
+  evaluateDualCelestialFoamLitTSL,
+  evaluateWaterAerialCompositeTSL,
+  evaluateWaterSkyReflectionTSL,
+} from './water-celestial-optics';
+import {
+  evaluateDualCelestialGlintAndSssTSL,
+  evaluateDualCelestialUnderwaterVolumeTSL,
   evaluateFilteredWaterReflectionStateTSL,
-  evaluateKaplanyanSunGlintAndSssTSL,
   evaluatePhysicalFoamTSL,
   evaluateRoughnessSchlickFresnel,
   evaluateWadingHeatmapColorTSL,
+  evaluateWaterNearShadowVisibilityTSL,
   evaluateWaterSsrTSL,
   safeNormalize3,
   suppressSubmergedBedFirefliesTSL,
@@ -92,28 +95,6 @@ type N3 = Node<'vec3'>;
 type N4 = Node<'vec4'>;
 type TexVec4 = ReturnType<typeof texture<'vec4'>>;
 type ShadowSampleFn = (worldPos: N3) => NF;
-type AtmosphereTransferStruct = {
-  get: (field: 'luminance' | 'transmittance') => N3;
-};
-type AtmosphereTransferFn = (
-  camera: N3,
-  rayOrPoint: N3,
-  shadowLength: NF,
-  lightDirection: N3,
-) => AtmosphereTransferStruct;
-
-function resolveAtmosphereTransferFn(
-  exportName: 'getIndirectLuminance' | 'getIndirectLuminanceToPoint',
-): AtmosphereTransferFn | null {
-  const descriptor = Object.getOwnPropertyDescriptor(atmosphereWebgpu, exportName);
-  const candidate: unknown = descriptor?.value;
-  return typeof candidate === 'function' ? (candidate as AtmosphereTransferFn) : null;
-}
-
-const atmosphereGetIndirectLuminance = resolveAtmosphereTransferFn('getIndirectLuminance');
-const atmosphereGetIndirectLuminanceToPoint = resolveAtmosphereTransferFn(
-  'getIndirectLuminanceToPoint',
-);
 
 const MAX_REFRACTION_OFFSET_UV = 0.032;
 const DEEP_OCEAN_FALLBACK_PATH_M = 60.0;
@@ -124,6 +105,8 @@ export interface WaterMaterialUniforms {
   cameraPos: Vector3;
   sunDir: Vector3;
   sunColor: Vector3;
+  moonDir: Vector3;
+  moonColor: Vector3;
   skyHorizonColor: Vector3;
   skyZenithColor: Vector3;
   timeAndWind: Vector4;
@@ -132,6 +115,7 @@ export interface WaterMaterialUniforms {
   worldToEcef: Matrix4;
   atmosphereMeta: Vector4;
   sunDirEcef: Vector3;
+  moonDirEcef: Vector3;
   viewFromClip: Matrix4;
   clipFromView: Matrix4;
   worldFromView: Matrix4;
@@ -234,8 +218,10 @@ export function createWaterMaterial(options: {
   const uCameraPos = uniform(new Vector3(0, 10, 0));
   const uSunDir = uniform(new Vector3(0.48, 0.78, 0.4));
   const uSunColor = uniform(new Vector3(2.8, 2.65, 2.35));
-  const uSkyHorizonColor = uniform(new Vector3(0.55, 0.72, 0.92));
-  const uSkyZenithColor = uniform(new Vector3(0.14, 0.34, 0.72));
+  const uMoonDir = uniform(new Vector3(-0.48, -0.78, -0.4));
+  const uMoonColor = uniform(new Vector3(0.0, 0.0, 0.0));
+  const uSkyHorizonColor = uniform(new Vector3(0.36, 0.5, 0.76));
+  const uSkyZenithColor = uniform(new Vector3(0.12, 0.26, 0.58));
   const uTimeAndWind = uniform(new Vector4(0, 0.82, 0.57, 6.2));
   const uOceanParams = uniform(new Vector4(-28.0, 1.0, 1.0, 0.0));
   const uQualityFlags = uniform(new Vector4(1.0, 1.0, 10.0, 1.0));
@@ -243,6 +229,7 @@ export function createWaterMaterial(options: {
   const uWorldToEcef = uniform(new Matrix4());
   const uAtmosphereMeta = uniform(new Vector4(0.001, 0.0, 1.0, 1.0));
   const uSunDirEcef = uniform(new Vector3(0.48, -0.4, 0.78));
+  const uMoonDirEcef = uniform(new Vector3(-0.48, 0.4, -0.78));
   const uViewFromClip = uniform(new Matrix4());
   const uClipFromView = uniform(new Matrix4());
   const uWorldFromView = uniform(new Matrix4());
@@ -362,10 +349,20 @@ export function createWaterMaterial(options: {
 
       const useIfft = uQualityFlags.x.greaterThan(0.5);
       const primaryUv = baseXZ.div(WATER_PRIMARY_CASCADE_SIZE_M);
+      const rotatedPrimaryXZ = vec2(
+        baseXZ.x.mul(0.91706).sub(baseXZ.y.mul(0.39875)),
+        baseXZ.x.mul(0.39875).add(baseXZ.y.mul(0.91706)),
+      );
+      const primaryDetileUv = rotatedPrimaryXZ
+        .mul(0.37)
+        .div(WATER_PRIMARY_CASCADE_SIZE_M)
+        .add(vec2(0.31, 0.73));
       const chopUv = baseXZ.div(WATER_CHOP_CASCADE_SIZE_M);
-      const disp0 = primaryCascade.displacementNode.sample(primaryUv).level(float(0));
+      const disp0A = primaryCascade.displacementNode.sample(primaryUv).level(float(0));
+      const disp0B = primaryCascade.displacementNode.sample(primaryDetileUv).level(float(0));
+      const disp0 = disp0A.xyz.mul(0.74).add(disp0B.xyz.mul(0.38));
       const disp1 = chopCascade.displacementNode.sample(chopUv).level(float(0));
-      const ifftDisp = disp0.xyz.add(disp1.xyz.mul(0.58).mul(chopDispFade));
+      const ifftDisp = disp0.add(disp1.xyz.mul(0.58).mul(chopDispFade));
 
       const analytic = evaluateAnalyticGerstnerWavesTSL(
         baseXZ,
@@ -475,10 +472,15 @@ export function createWaterMaterial(options: {
       const scatterAlbedo = max(scatterCaustics.xyz, vec3(0.002));
       const causticsScale = scatterCaustics.w;
 
+      const isOrthoProj = abs(uClipFromView.mul(vec4(0.0, 0.0, -1.0, 0.0)).w).lessThan(0.5);
       const centerOpaqueDepth = activeOpaqueDepthTex.sample(sUv).r;
       const centerIsSky = isBackgroundDepth(centerOpaqueDepth);
       const waterViewPos = uViewFromWorld.mul(vec4(worldPos, 1.0)).xyz;
-      const waterViewDist = length(waterViewPos);
+      const waterViewDist = select(
+        isOrthoProj,
+        max(waterViewPos.z.negate(), float(0.01)),
+        length(waterViewPos),
+      );
       const centerBedViewPos = getViewPosition(sUv, centerOpaqueDepth, uViewFromClip);
       const centerBedWorldPos = uWorldFromView.mul(vec4(centerBedViewPos, 1.0)).xyz;
       const centerBedDepthM = select(
@@ -566,9 +568,14 @@ export function createWaterMaterial(options: {
         vec3(0.0, 1.0, 0.0),
       );
 
-      const viewVecW = uCameraPos.sub(worldPos);
-      const viewDistM = max(length(viewVecW), float(0.01));
-      const viewDirW = viewVecW.div(viewDistM);
+      const perspViewVecW = uCameraPos.sub(worldPos);
+      const perspViewDistM = max(length(perspViewVecW), float(0.01));
+      const orthoViewDirW = safeNormalize3(
+        uWorldFromView.mul(vec4(0.0, 0.0, 1.0, 0.0)).xyz,
+        vec3(0.0, 1.0, 0.0),
+      );
+      const viewDistM = select(isOrthoProj, waterViewDist, perspViewDistM);
+      const viewDirW = select(isOrthoProj, orthoViewDirW, perspViewVecW.div(perspViewDistM));
       const nDotV = max(dot(worldNormal, viewDirW), float(0.001));
 
       const refrDepthAtten = smoothstep(float(0.0), float(0.45), centerBedDepthM)
@@ -583,9 +590,14 @@ export function createWaterMaterial(options: {
       const candidateDepth = activeOpaqueDepthTex.sample(candidateRefrUv).r;
       const candidateIsSky = isBackgroundDepth(candidateDepth);
       const candidateViewPos = getViewPosition(candidateRefrUv, candidateDepth, uViewFromClip);
+      const candidateViewDist = select(
+        isOrthoProj,
+        candidateViewPos.z.negate(),
+        length(candidateViewPos),
+      );
       const candidateCloserThanWater = candidateIsSky
         .not()
-        .and(length(candidateViewPos).lessThan(waterViewDist.sub(0.015)));
+        .and(candidateViewDist.lessThan(waterViewDist.sub(0.015)));
       const chosenRefrUv = select(candidateCloserThanWater.or(isSkirt), sUv, candidateRefrUv);
       const bedDepthNdc = select(
         candidateCloserThanWater.or(isSkirt),
@@ -595,11 +607,12 @@ export function createWaterMaterial(options: {
       const bedIsSky = select(candidateCloserThanWater.or(isSkirt), centerIsSky, candidateIsSky);
 
       const bedViewPos = getViewPosition(chosenRefrUv, bedDepthNdc, uViewFromClip);
+      const bedViewDist = select(isOrthoProj, bedViewPos.z.negate(), length(bedViewPos));
       const bedWorldPos = uWorldFromView.mul(vec4(bedViewPos, 1.0)).xyz;
       const domainDeltaS = select(
         bedIsSky.or(isSkirt),
         float(DEEP_OCEAN_FALLBACK_PATH_M),
-        max(length(bedViewPos).sub(waterViewDist), float(0.0)),
+        max(bedViewDist.sub(waterViewDist), float(0.0)),
       );
       const deltaS = mix(domainDeltaS, float(DEEP_OCEAN_FALLBACK_PATH_M), outerOceanMargin);
       const domainBedDepthM = select(
@@ -611,6 +624,8 @@ export function createWaterMaterial(options: {
 
       const sunDir = safeNormalize3(uSunDir, vec3(0.4, 0.8, 0.4));
       const sunColor = max(uSunColor, vec3(0.0));
+      const moonDir = safeNormalize3(uMoonDir, vec3(0.0, -1.0, 0.0));
+      const moonColor = max(uMoonColor, vec3(0.0));
       const bedCloudShadow = cloudShadowSampler ? cloudShadowSampler(bedWorldPos) : float(1.0);
       const bedFarShadow = farShadowSampler
         ? mix(farShadowSampler(bedWorldPos), float(1.0), outerOceanMargin)
@@ -623,53 +638,78 @@ export function createWaterMaterial(options: {
         : float(1.0);
       const waterShadowVis = clamp(waterCloudShadow.mul(waterFarShadow), 0.0, 1.0);
 
-      const kSun = float(1.0).div(max(sunDir.y, float(0.25)));
-      const cosThetaView = max(viewDirW.y, float(0.15));
-      const scatterAttenDenom = float(1.0).add(cosThetaView.mul(kSun));
-      const tView = exp(sigmaT.negate().mul(deltaS));
-      const tBedSun = exp(sigmaT.negate().mul(domainBedDepthM).mul(kSun).mul(0.45));
-      const tScatter = exp(sigmaT.negate().mul(deltaS).mul(scatterAttenDenom));
-      const skyIlluminance = uSkyHorizonColor.mul(0.55).add(uSkyZenithColor.mul(0.45));
+      const skyIlluminance = max(
+        uSkyHorizonColor.mul(0.55).add(uSkyZenithColor.mul(0.45)),
+        vec3(0.0),
+      );
+      const rawBedRadiance = max(
+        activePreWaterColorTex.sample(chosenRefrUv).level(float(0)).rgb,
+        vec3(0.0),
+      );
+      const nearShadowVis = evaluateWaterNearShadowVisibilityTSL({
+        rawBedRadiance,
+        sunDir,
+        sunColor,
+        moonDir,
+        moonColor,
+        skyIlluminance,
+        viewDistM,
+        domainBedDepthM,
+        inDomainWeight,
+        bedIsSky,
+        isSkirt,
+      });
+      const effectiveWaterDirectVis = waterShadowVis.mul(nearShadowVis);
+      const skyShadowOcclusion = mix(float(0.45), float(1.0), nearShadowVis);
       const eLight = sunColor
         .mul(max(sunDir.y, float(0.0)))
-        .mul(waterShadowVis)
-        .add(skyIlluminance);
+        .add(moonColor.mul(max(moonDir.y, float(0.0))))
+        .mul(effectiveWaterDirectVis)
+        .add(skyIlluminance.mul(skyShadowOcclusion));
       const maxBedDiffuseScale = max(max(eLight.r, eLight.g), eLight.b).mul(0.55).add(0.18);
 
       const bedRadiance = suppressSubmergedBedFirefliesTSL(
-        activePreWaterColorTex.sample(chosenRefrUv).level(float(0)).rgb,
+        rawBedRadiance,
         domainBedDepthM,
         maxBedDiffuseScale,
       ).toVar();
-      If(uQualityFlags.w.greaterThan(0.5).and(bedIsSky.not()).and(isSkirt.not()), () => {
-        const caustics = evaluateDualLayerCausticsTSL(
-          bedWorldPos,
-          domainBedDepthM,
-          sunDir,
-          elapsed,
-          maxFootprintM,
-        );
-        bedRadiance.mulAssign(
-          vec3(1.0).add(
-            caustics.mul(bedShadowVis).mul(causticsScale).mul(1.65).mul(inDomainWeight),
-          ),
-        );
+
+      applyDualCelestialCausticsTSL({
+        bedRadianceVar: bedRadiance,
+        bedWorldPos,
+        domainBedDepthM,
+        sunDir,
+        sunColor,
+        moonDir,
+        moonColor,
+        bedShadowVis,
+        nearShadowVis,
+        causticsScale,
+        inDomainWeight,
+        elapsed,
+        maxFootprintM,
+        causticsEnabledFlag: uQualityFlags.w,
+        bedIsSky,
+        isSkirt,
       });
 
-      const deepOceanAsymptoticScatter = scatterAlbedo.mul(eLight).div(scatterAttenDenom);
-      const shallowShelfWeight = smoothstep(float(0.14), float(0.55), domainBedDepthM)
-        .mul(float(1.0).sub(smoothstep(float(1.1), float(2.8), domainBedDepthM)))
-        .mul(inDomainWeight);
-      const shallowAquaLift = mix(vec3(1.0), vec3(0.92, 1.18, 1.24), shallowShelfWeight.mul(0.45));
-      const domainUnderwaterRadiance = bedRadiance
-        .mul(tView)
-        .mul(tBedSun)
-        .add(deepOceanAsymptoticScatter.mul(shallowAquaLift).mul(vec3(1.0).sub(tScatter)));
-      const underwaterRadiance = mix(
-        domainUnderwaterRadiance,
-        deepOceanAsymptoticScatter,
+      const underwaterRadiance = evaluateDualCelestialUnderwaterVolumeTSL({
+        bedRadiance,
+        sigmaT,
+        scatterAlbedo,
+        deltaS,
+        domainBedDepthM,
+        viewDirW,
+        sunDir,
+        sunColor,
+        moonDir,
+        moonColor,
+        skyIlluminance,
+        waterDirectVis: effectiveWaterDirectVis,
+        skyShadowOcclusion,
+        inDomainWeight,
         outerOceanMargin,
-      );
+      });
 
       const rawBaseRoughness = mix(float(0.035), float(0.18), clamp(flowSpeed.div(3.5), 0.0, 1.0));
       const prefilteredSlopeVariance = oceanFilteredVariance
@@ -700,36 +740,24 @@ export function createWaterMaterial(options: {
         ssrSteps: uQualityFlags.z,
       });
 
-      const analyticSkyAerial = evaluateAnalyticWaterSkyAndAerialTSL({
-        waterRadiance: vec3(0.0),
+      const nightSkyFillWeight = float(1.0).sub(smoothstep(float(0.0), float(0.08), sunDir.y));
+      const skyFallbackColor = evaluateWaterSkyReflectionTSL({
+        useAtmosphereContext,
+        cameraPos: uCameraPos,
         reflWorldDir: safeReflDir,
         viewDistM,
         sunDir,
         sunColor,
+        moonDir,
+        moonColor,
         skyHorizonColor: uSkyHorizonColor,
         skyZenithColor: uSkyZenithColor,
+        worldToEcef: uWorldToEcef,
+        atmosphereMeta: uAtmosphereMeta,
+        sunDirEcef: uSunDirEcef,
+        moonDirEcef: uMoonDirEcef,
+        nightSkyFillWeight,
       });
-
-      let skyFallbackColor: N3 = analyticSkyAerial.fallbackSkyColor;
-      if (useAtmosphereContext && atmosphereGetIndirectLuminance) {
-        const camUnit = uWorldToEcef.mul(vec4(uCameraPos, 1.0)).xyz.mul(uAtmosphereMeta.x);
-        const reflDirEcef = safeNormalize3(
-          uWorldToEcef.mul(vec4(safeReflDir, 0.0)).xyz,
-          vec3(0.0, 0.0, 1.0),
-        );
-        const skyTransfer = atmosphereGetIndirectLuminance(
-          camUnit,
-          reflDirEcef,
-          float(0.0),
-          uSunDirEcef,
-        );
-        const atmSkyRgb = max(skyTransfer.get('luminance'), vec3(0.0));
-        skyFallbackColor = select(
-          uAtmosphereMeta.y.greaterThan(0.5),
-          atmSkyRgb,
-          analyticSkyAerial.fallbackSkyColor,
-        );
-      }
 
       const ssrRoughnessFade = float(1.0).sub(
         smoothstep(float(0.14), float(0.36), effectiveRoughness),
@@ -737,21 +765,26 @@ export function createWaterMaterial(options: {
       const envReflection = mix(skyFallbackColor, ssrSample.rgb, ssrSample.a.mul(ssrRoughnessFade));
       const fresnel = evaluateRoughnessSchlickFresnel(nDotV, effectiveRoughness);
 
-      const { sunSpecular, waveSss } = evaluateKaplanyanSunGlintAndSssTSL({
+      const { celestialSpecular, waveSss } = evaluateDualCelestialGlintAndSssTSL({
         worldNormal,
         viewDirW,
+        viewDistM,
         sunDir,
         sunColor,
+        moonDir,
+        moonColor,
+        sigmaT,
         scatterAlbedo,
         waveCrestHeightM: waveCrestY,
+        jacobian,
         baseRoughness: effectiveRoughness,
       });
 
       const surfaceRadiance = mix(
-        underwaterRadiance.add(waveSss.mul(waterShadowVis)),
+        underwaterRadiance.add(waveSss.mul(effectiveWaterDirectVis)),
         envReflection,
         fresnel,
-      ).add(sunSpecular.mul(waterShadowVis));
+      ).add(celestialSpecular.mul(effectiveWaterDirectVis));
 
       const foamMask = evaluatePhysicalFoamTSL(
         bedDepthM,
@@ -765,14 +798,16 @@ export function createWaterMaterial(options: {
         maxFootprintM,
       ).mul(foamScale);
       const clampedFoam = clamp(foamMask, float(0.0), float(0.86));
-      const foamAlbedo = vec3(0.92, 0.95, 0.97);
-      const foamLit = foamAlbedo.mul(
-        sunColor
-          .mul(max(dot(worldNormal, sunDir), float(0.0)))
-          .mul(waterShadowVis)
-          .mul(0.82)
-          .add(skyIlluminance.mul(0.75)),
-      );
+      const foamLit = evaluateDualCelestialFoamLitTSL({
+        worldNormal,
+        sunDir,
+        sunColor,
+        moonDir,
+        moonColor,
+        skyIlluminance,
+        effectiveWaterDirectVis,
+        skyShadowOcclusion,
+      });
       const withFoam = mix(surfaceRadiance, foamLit, clampedFoam);
 
       const shoreMeniscusNoise = fbmWaterNoise(
@@ -791,35 +826,24 @@ export function createWaterMaterial(options: {
         shoreEdgeAlpha,
       );
 
-      const analyticAerial = evaluateAnalyticWaterSkyAndAerialTSL({
-        waterRadiance: preAerialWater,
+      const finalWaterRgb = evaluateWaterAerialCompositeTSL({
+        useAtmosphereContext,
+        preAerialWater,
+        cameraPos: uCameraPos,
+        worldPos,
         reflWorldDir: safeReflDir,
         viewDistM,
         sunDir,
         sunColor,
+        moonDir,
+        moonColor,
         skyHorizonColor: uSkyHorizonColor,
         skyZenithColor: uSkyZenithColor,
+        worldToEcef: uWorldToEcef,
+        atmosphereMeta: uAtmosphereMeta,
+        sunDirEcef: uSunDirEcef,
+        nightSkyFillWeight,
       });
-
-      let finalWaterRgb: N3 = analyticAerial.aerialColor;
-      if (useAtmosphereContext && atmosphereGetIndirectLuminanceToPoint) {
-        const camUnit = uWorldToEcef.mul(vec4(uCameraPos, 1.0)).xyz.mul(uAtmosphereMeta.x);
-        const pointUnit = uWorldToEcef.mul(vec4(worldPos, 1.0)).xyz.mul(uAtmosphereMeta.x);
-        const pointTransfer = atmosphereGetIndirectLuminanceToPoint(
-          camUnit,
-          pointUnit,
-          float(0.0),
-          uSunDirEcef,
-        );
-        const transmittance = clamp(pointTransfer.get('transmittance'), vec3(0.0), vec3(1.0));
-        const inscatter = max(pointTransfer.get('luminance'), vec3(0.0));
-        const atmAerial = preAerialWater.mul(transmittance).add(inscatter);
-        finalWaterRgb = select(
-          uAtmosphereMeta.y.greaterThan(0.5),
-          atmAerial,
-          analyticAerial.aerialColor,
-        );
-      }
 
       const heatmapRgb = evaluateWadingHeatmapColorTSL(bedDepthM);
       const displayRgb = mix(
@@ -845,50 +869,41 @@ export function createWaterMaterial(options: {
 
   buildMaterialGraph();
 
-  const applyOceanOptics = (ocean: OceanConfig): void => {
-    const oceanOptics = resolveEffectivePresetParams(ocean.opticalPreset, ocean.opticalOverride);
-    uExtinctionOcean.value.set(...oceanOptics.extinctionRgbPerM, oceanOptics.foamIntensityScale);
-    uScatterOcean.value.set(...oceanOptics.scatterAlbedoLinear, oceanOptics.causticsIntensityScale);
-    uOceanParams.value.set(
-      ocean.seaLevelM,
-      ocean.waveAmplitudeScale,
-      ocean.enabled ? 1.0 : 0.0,
-      0.0,
-    );
+  const presetUniformTargets: Record<
+    WaterOpticalPresetId,
+    { extinction: Vector4; scatter: Vector4 }
+  > = {
+    AlpineClear: { extinction: uExtinctionAlpine.value, scatter: uScatterAlpine.value },
+    MountainStream: { extinction: uExtinctionStream.value, scatter: uScatterStream.value },
+    SiltyRiver: { extinction: uExtinctionSilty.value, scatter: uScatterSilty.value },
+    DeepOcean: { extinction: uExtinctionOcean.value, scatter: uScatterOcean.value },
+  };
+  const writePresetOptics = (
+    presetId: WaterOpticalPresetId,
+    optics: WaterOpticalOverride,
+  ): void => {
+    const target = presetUniformTargets[presetId];
+    target.extinction.set(...optics.extinctionRgbPerM, optics.foamIntensityScale);
+    target.scatter.set(...optics.scatterAlbedoLinear, optics.causticsIntensityScale);
   };
 
   const applyRecipe = (recipe: Pick<TerrainRecipe, 'ocean' | 'waterBodies'>): void => {
-    uExtinctionAlpine.value.set(...presetAlpine.extinctionRgbPerM, presetAlpine.foamIntensityScale);
-    uScatterAlpine.value.set(
-      ...presetAlpine.scatterAlbedoLinear,
-      presetAlpine.causticsIntensityScale,
+    writePresetOptics('AlpineClear', presetAlpine);
+    writePresetOptics('MountainStream', presetStream);
+    writePresetOptics('SiltyRiver', presetSilty);
+    writePresetOptics(
+      'DeepOcean',
+      resolveEffectivePresetParams(recipe.ocean.opticalPreset, recipe.ocean.opticalOverride),
     );
-    uExtinctionStream.value.set(...presetStream.extinctionRgbPerM, presetStream.foamIntensityScale);
-    uScatterStream.value.set(
-      ...presetStream.scatterAlbedoLinear,
-      presetStream.causticsIntensityScale,
+    uOceanParams.value.set(
+      recipe.ocean.seaLevelM,
+      recipe.ocean.waveAmplitudeScale,
+      recipe.ocean.enabled ? 1.0 : 0.0,
+      0.0,
     );
-    uExtinctionSilty.value.set(...presetSilty.extinctionRgbPerM, presetSilty.foamIntensityScale);
-    uScatterSilty.value.set(...presetSilty.scatterAlbedoLinear, presetSilty.causticsIntensityScale);
-
-    applyOceanOptics(recipe.ocean);
-
     for (const body of recipe.waterBodies) {
       if (!body.enabled || body.kind === 'Island' || !body.opticalOverride) continue;
-      const ov = body.opticalOverride;
-      if (body.opticalPreset === 'AlpineClear') {
-        uExtinctionAlpine.value.set(...ov.extinctionRgbPerM, ov.foamIntensityScale);
-        uScatterAlpine.value.set(...ov.scatterAlbedoLinear, ov.causticsIntensityScale);
-      } else if (body.opticalPreset === 'MountainStream') {
-        uExtinctionStream.value.set(...ov.extinctionRgbPerM, ov.foamIntensityScale);
-        uScatterStream.value.set(...ov.scatterAlbedoLinear, ov.causticsIntensityScale);
-      } else if (body.opticalPreset === 'SiltyRiver') {
-        uExtinctionSilty.value.set(...ov.extinctionRgbPerM, ov.foamIntensityScale);
-        uScatterSilty.value.set(...ov.scatterAlbedoLinear, ov.causticsIntensityScale);
-      } else {
-        uExtinctionOcean.value.set(...ov.extinctionRgbPerM, ov.foamIntensityScale);
-        uScatterOcean.value.set(...ov.scatterAlbedoLinear, ov.causticsIntensityScale);
-      }
+      writePresetOptics(body.opticalPreset, body.opticalOverride);
     }
   };
 
@@ -900,6 +915,8 @@ export function createWaterMaterial(options: {
       cameraPos: uCameraPos.value,
       sunDir: uSunDir.value,
       sunColor: uSunColor.value,
+      moonDir: uMoonDir.value,
+      moonColor: uMoonColor.value,
       skyHorizonColor: uSkyHorizonColor.value,
       skyZenithColor: uSkyZenithColor.value,
       timeAndWind: uTimeAndWind.value,
@@ -908,6 +925,7 @@ export function createWaterMaterial(options: {
       worldToEcef: uWorldToEcef.value,
       atmosphereMeta: uAtmosphereMeta.value,
       sunDirEcef: uSunDirEcef.value,
+      moonDirEcef: uMoonDirEcef.value,
       viewFromClip: uViewFromClip.value,
       clipFromView: uClipFromView.value,
       worldFromView: uWorldFromView.value,

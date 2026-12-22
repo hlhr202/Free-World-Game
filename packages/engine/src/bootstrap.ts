@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Scene } from 'three/webgpu';
+import { PerspectiveCamera, Scene, WebGPUCoordinateSystem } from 'three/webgpu';
 import { documentStore } from '@free-world/shared';
 import { AssetRegistry } from './core/asset-registry';
 import type { EditorMountContext } from './core/editor-host';
@@ -7,6 +7,7 @@ import type { LiveDebugSnapshot } from './core/live-debug-bridge';
 import {
   createDeferredScreenshotCapturer,
   hydrateAuthoredDomains,
+  renderWebGPUDeviceLostOverlay,
   renderWebGPUFailureOverlay,
   subscribeRuntimeSync,
 } from './core/runtime-sync';
@@ -20,6 +21,7 @@ import {
   updateWorldRenderSystems,
 } from './host/dev-debug-controller';
 import { createEngineHost } from './host/engine-host';
+import { RENDER_STAGES } from './rendering/render-stage-profiler';
 import {
   assembleWorldSystems,
   computeFrameSimulationTiming,
@@ -57,9 +59,11 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
   const camera = new PerspectiveCamera(
     55,
     Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
-    0.2,
-    6000,
+    0.25,
+    32_000,
   );
+  camera.coordinateSystem = WebGPUCoordinateSystem;
+  camera.updateProjectionMatrix();
   camera.position.set(0, 6.5, -22);
   camera.lookAt(0, 1.5, -14);
 
@@ -182,6 +186,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     getQualityTier: () => qualityTier,
     setQualityTier: applyQualityTier,
     getDiagnosticsSnapshot: () => latestDebugSnapshot,
+    onResetRenderProfilePeaks: () => pipeline.profiler.resetPeakMetrics(),
     onStepSingleFrame: (fixedDt) => {
       simElapsed += fixedDt;
       stepSingleGameplayFrame({
@@ -247,6 +252,9 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       applyTerrainStats(res);
       terrainRebuild.recordInitialBuildTime(res.buildTimeMs);
     },
+    onBootAssetsReady: () => {
+      pipeline.requestScenePipelinePrewarm();
+    },
   });
 
   let todCycleIndex = 0;
@@ -300,8 +308,50 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
   let smoothedFrameMs = 16.67;
   let disposed = false;
 
+  let prewarmTimerId: number | null = null;
+
+  const unsubscribeDeviceLost = pipeline.onDeviceLost((report) => {
+    window.cancelAnimationFrame(rafId);
+    if (latestDebugSnapshot) {
+      latestDebugSnapshot = {
+        ...latestDebugSnapshot,
+        deviceLost: report,
+      };
+    }
+    if (window.__SCENE_STATE__) {
+      window.__SCENE_STATE__ = {
+        ...window.__SCENE_STATE__,
+        deviceLost: report,
+      };
+    }
+    const hasUnsavedDrafts = Object.values(documentStore.getState().domains).some(
+      (domainDoc) => domainDoc.dirty,
+    );
+    renderWebGPUDeviceLostOverlay({
+      container: appEl,
+      report,
+      hasUnsavedDrafts,
+      isStudioOpen: engineHost.isStudioOpen(),
+      onOpenStudio: () => {
+        void setEditorOpen(true);
+      },
+    });
+  });
+
   const frame = (nowMs: number): void => {
-    if (disposed) return;
+    if (disposed || pipeline.isDeviceLost()) return;
+    if (pipeline.isPrewarming()) {
+      lastTimeMs = nowMs;
+      prewarmTimerId = window.setTimeout(() => {
+        prewarmTimerId = null;
+        if (!disposed) {
+          rafId = window.requestAnimationFrame(frame);
+        }
+      }, 12);
+      return;
+    }
+    const frameCpuStartedAtMs = performance.now();
+    pipeline.profiler.beginFrame();
     engineHost.pollEditorHandle();
     const editorOpen = engineHost.isStudioOpen();
     const playMode = !editorOpen || engineHost.getMode() === 'play';
@@ -340,25 +390,29 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     applyCamPose();
 
     const vp = engineHost.getViewportSize();
-    const selection = terrainSystem.update(camera, policy, vp.height);
+    const selection = pipeline.profiler.measureCpuStage(RENDER_STAGES.hostTerrainLod, () =>
+      terrainSystem.update(camera, policy, vp.height),
+    );
     const grassDiag = grassSystem.getDiagnostics();
     const rendererInfo = pipeline.renderer.info.render;
 
     simElapsed += simDt;
 
-    const gameplaySnap = gameplaySession.update(simDt, simElapsed, input, {
-      drawCalls: rendererInfo.calls,
-      triangles: rendererInfo.triangles,
-      activePatches: selection.patches.length,
-      grassCount: grassDiag.enabled ? grassDiag.candidateThreads : 0,
-      treeCount,
-      qualityTier,
-      skipCameraRig: Boolean(debugCameraPose) || engineHost.isEditCameraActive(),
-      viewportWidth: vp.width,
-      viewportHeight: vp.height,
-      simulationPaused,
-      frameDt: dt,
-    });
+    const gameplaySnap = pipeline.profiler.measureCpuStage(RENDER_STAGES.hostGameplayPhysics, () =>
+      gameplaySession.update(simDt, simElapsed, input, {
+        drawCalls: rendererInfo.calls,
+        triangles: rendererInfo.triangles,
+        activePatches: selection.patches.length,
+        grassCount: grassDiag.enabled ? grassDiag.candidateThreads : 0,
+        treeCount,
+        qualityTier,
+        skipCameraRig: Boolean(debugCameraPose) || engineHost.isEditCameraActive(),
+        viewportWidth: vp.width,
+        viewportHeight: vp.height,
+        simulationPaused,
+        frameDt: dt,
+      }),
+    );
     const waterRipples = gameplaySession.drainWaterRippleImpulses();
     if (waterRipples.length > 0) {
       waterSystem.pushRippleImpulses(waterRipples);
@@ -374,24 +428,35 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
         ? gameplaySnap.playerPosition
         : null;
 
-    const celestial = updateWorldRenderSystems({
-      renderer: pipeline.renderer,
-      camera,
-      policy,
-      dt,
-      elapsed,
-      viewportHeight: vp.height,
-      foliageFocus,
-      playerPosition: gameplaySnap.playerPosition,
-      atmosphere,
-      terrainSystem,
-      waterSystem,
-      cloudSystem,
-      grassSystem,
-      forestSystem,
-      sparseFoliageSystem,
-      postProcessing,
-    });
+    const celestial = pipeline.profiler.measureCpuStage(RENDER_STAGES.hostWorldSystems, () =>
+      updateWorldRenderSystems({
+        renderer: pipeline.renderer,
+        camera,
+        policy,
+        dt,
+        elapsed,
+        viewportHeight: vp.height,
+        foliageFocus,
+        playerPosition: gameplaySnap.playerPosition,
+        atmosphere,
+        terrainSystem,
+        waterSystem,
+        cloudSystem,
+        grassSystem,
+        forestSystem,
+        sparseFoliageSystem,
+        postProcessing,
+      }),
+    );
+
+    runTickHooks('update', dt, elapsed);
+    runTickHooks('late', dt, elapsed);
+    pipeline.profiler.measureCpuStage(RENDER_STAGES.hostRenderSubmit, () =>
+      pipeline.render(dt, elapsed),
+    );
+    const renderProfile = pipeline.profiler.endFrame(
+      Math.max(0, performance.now() - frameCpuStartedAtMs),
+    );
 
     latestDebugSnapshot = publishFrameRuntimeSnapshots({
       qualityTier,
@@ -408,20 +473,19 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
       sparseFoliageSystem,
       waterSystem,
       gameplaySnap,
+      renderProfile,
+      deviceLost: pipeline.getDeviceLossReport(),
       fps: smoothedFps,
       frameMs: smoothedFrameMs,
       editorOpen,
       playMode,
     });
-
-    runTickHooks('update', dt, elapsed);
-    runTickHooks('late', dt, elapsed);
-    pipeline.render(dt, elapsed);
     bootLoader.notifyFrameRendered();
     gpuAdvisory.update(Math.min(1, rawDt), smoothedFps, qualityTier, bootLoader.isCompleted());
     screenshotCapturer.flush(canvas);
     input.endFrame();
 
+    pipeline.paceCompletedFrame(frameCpuStartedAtMs);
     rafId = window.requestAnimationFrame(frame);
   };
 
@@ -430,8 +494,13 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
   const cleanup = (): void => {
     if (disposed) return;
     disposed = true;
+    if (prewarmTimerId !== null) {
+      window.clearTimeout(prewarmTimerId);
+      prewarmTimerId = null;
+    }
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('pagehide', cleanup);
+    unsubscribeDeviceLost();
     bootstrapAbort.abort();
     disposeBoot();
     unsubscribeSync();

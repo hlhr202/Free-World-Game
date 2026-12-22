@@ -92,6 +92,163 @@ export function createTerrainHeightSampler(
   });
 }
 
+export function evaluateCatmullRomWeightsCpu(t: number): readonly [number, number, number, number] {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return [
+    -0.5 * t + t2 - 0.5 * t3,
+    1.0 - 2.5 * t2 + 1.5 * t3,
+    0.5 * t + 2.0 * t2 - 1.5 * t3,
+    -0.5 * t2 + 0.5 * t3,
+  ];
+}
+
+export function evaluateCatmullRomDerivativesCpu(
+  t: number,
+): readonly [number, number, number, number] {
+  const t2 = t * t;
+  return [-0.5 + 2.0 * t - 1.5 * t2, -5.0 * t + 4.5 * t2, 0.5 + 4.0 * t - 4.5 * t2, -t + 1.5 * t2];
+}
+
+export function sampleBicubicHeightAndNormalCpu(
+  heights: Float32Array,
+  samplesPerAxis: number,
+  originX: number,
+  originZ: number,
+  extentX: number,
+  extentZ: number,
+  worldX: number,
+  worldZ: number,
+): { heightM: number; normal: readonly [number, number, number] } {
+  const quads = samplesPerAxis - 1;
+  const nx = Math.min(1, Math.max(0, (worldX - originX) / extentX));
+  const nz = Math.min(1, Math.max(0, (worldZ - originZ) / extentZ));
+  const gx = nx * quads;
+  const gz = nz * quads;
+  const bx = Math.floor(gx);
+  const bz = Math.floor(gz);
+  const fx = gx - bx;
+  const fz = gz - bz;
+  const wx = evaluateCatmullRomWeightsCpu(fx);
+  const wz = evaluateCatmullRomWeightsCpu(fz);
+  const dwx = evaluateCatmullRomDerivativesCpu(fx);
+  const dwz = evaluateCatmullRomDerivativesCpu(fz);
+  const cellX = extentX / quads;
+  const cellZ = extentZ / quads;
+
+  const readClamped = (ix: number, iz: number): number => {
+    const cx = Math.min(quads, Math.max(0, ix));
+    const cz = Math.min(quads, Math.max(0, iz));
+    return heights[cz * samplesPerAxis + cx] ?? 0;
+  };
+
+  let heightM = 0;
+  let dhdx = 0;
+  let dhdz = 0;
+  for (let rz = 0; rz < 4; rz++) {
+    const iz = bz + rz - 1;
+    let rowVal = 0;
+    let rowDx = 0;
+    for (let cx = 0; cx < 4; cx++) {
+      const h = readClamped(bx + cx - 1, iz);
+      rowVal += h * (wx[cx] ?? 0);
+      rowDx += h * (dwx[cx] ?? 0);
+    }
+    heightM += rowVal * (wz[rz] ?? 0);
+    dhdx += rowDx * (wz[rz] ?? 0);
+    dhdz += rowVal * (dwz[rz] ?? 0);
+  }
+  const slopeX = dhdx / Math.max(cellX, 1e-4);
+  const slopeZ = dhdz / Math.max(cellZ, 1e-4);
+  const invLen = 1 / Math.hypot(slopeX, 1, slopeZ);
+  return {
+    heightM,
+    normal: [-slopeX * invLen, invLen, -slopeZ * invLen],
+  };
+}
+
+function catmullRomWeightsTsl(t: NF): N4 {
+  const t2 = t.mul(t);
+  const t3 = t2.mul(t);
+  return vec4(
+    t.mul(-0.5).add(t2).sub(t3.mul(0.5)),
+    float(1.0).sub(t2.mul(2.5)).add(t3.mul(1.5)),
+    t.mul(0.5).add(t2.mul(2.0)).sub(t3.mul(1.5)),
+    t2.mul(-0.5).add(t3.mul(0.5)),
+  );
+}
+
+function catmullRomDerivativesTsl(t: NF): N4 {
+  const t2 = t.mul(t);
+  return vec4(
+    float(-0.5).add(t.mul(2.0)).sub(t2.mul(1.5)),
+    t.mul(-5.0).add(t2.mul(4.5)),
+    float(0.5).add(t.mul(4.0)).sub(t2.mul(4.5)),
+    t.negate().add(t2.mul(1.5)),
+  );
+}
+
+export function createTerrainBicubicHeightSampler(
+  heightTexNode: TexVec4,
+  uDomain: THREE.UniformNode<'vec4', THREE.Vector4>,
+  uHeightGrid: THREE.UniformNode<'vec4', THREE.Vector4>,
+) {
+  return tsl.Fn(([xz]: [N2]): NF => {
+    const gridPos = clamp(xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0)).mul(
+      uHeightGrid.z,
+    );
+    const maxC = vec2(uHeightGrid.x.sub(1.0), uHeightGrid.y.sub(1.0));
+    const base = tsl.floor(gridPos);
+    const f = tsl.fract(gridPos);
+    const wx = catmullRomWeightsTsl(f.x);
+    const wz = catmullRomWeightsTsl(f.y);
+    const ld = (ox: number, oz: number) =>
+      tsl.textureLoad(
+        heightTexNode,
+        tsl.ivec2(clamp(base.add(vec2(ox, oz)), vec2(0.0), maxC)),
+        tsl.int(0),
+      ).r;
+    const row = (oz: number) => vec4(ld(-1, oz), ld(0, oz), ld(1, oz), ld(2, oz));
+    return dot(wz, vec4(dot(wx, row(-1)), dot(wx, row(0)), dot(wx, row(1)), dot(wx, row(2))));
+  });
+}
+
+export function createTerrainBicubicNormalSampler(
+  heightTexNode: TexVec4,
+  uDomain: THREE.UniformNode<'vec4', THREE.Vector4>,
+  uHeightGrid: THREE.UniformNode<'vec4', THREE.Vector4>,
+) {
+  return tsl.Fn(([xz]: [N2]): N3 => {
+    const gridPos = clamp(xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0)).mul(
+      uHeightGrid.z,
+    );
+    const maxC = vec2(uHeightGrid.x.sub(1.0), uHeightGrid.y.sub(1.0));
+    const base = tsl.floor(gridPos);
+    const f = tsl.fract(gridPos);
+    const wx = catmullRomWeightsTsl(f.x);
+    const wz = catmullRomWeightsTsl(f.y);
+    const dwx = catmullRomDerivativesTsl(f.x);
+    const dwz = catmullRomDerivativesTsl(f.y);
+    const ld = (ox: number, oz: number) =>
+      tsl.textureLoad(
+        heightTexNode,
+        tsl.ivec2(clamp(base.add(vec2(ox, oz)), vec2(0.0), maxC)),
+        tsl.int(0),
+      ).r;
+    const rM1 = vec4(ld(-1, -1), ld(0, -1), ld(1, -1), ld(2, -1));
+    const r0 = vec4(ld(-1, 0), ld(0, 0), ld(1, 0), ld(2, 0));
+    const r1 = vec4(ld(-1, 1), ld(0, 1), ld(1, 1), ld(2, 1));
+    const r2 = vec4(ld(-1, 2), ld(0, 2), ld(1, 2), ld(2, 2));
+    const colVal = vec4(dot(wx, rM1), dot(wx, r0), dot(wx, r1), dot(wx, r2));
+    const colDx = vec4(dot(dwx, rM1), dot(dwx, r0), dot(dwx, r1), dot(dwx, r2));
+    const cellX = max(uDomain.z.div(max(uHeightGrid.z, float(1.0))), float(0.0001));
+    const cellZ = max(uDomain.w.div(max(uHeightGrid.y.sub(1.0), float(1.0))), float(0.0001));
+    const dhdx = dot(wz, colDx).div(cellX);
+    const dhdz = dot(dwz, colVal).div(cellZ);
+    return safeNorm(vec3(dhdx.negate(), float(1.0), dhdz.negate()), vec3(0, 1, 0));
+  });
+}
+
 export function createTerrainRgbaFloatSampler(
   texNode: TexVec4,
   uDomain: THREE.UniformNode<'vec4', THREE.Vector4>,

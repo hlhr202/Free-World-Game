@@ -1,4 +1,6 @@
 import type { QualityTier } from '../rendering/quality';
+import type { WebGPUDeviceLossReport } from '../rendering/render-pipeline';
+import type { RenderProfileSnapshot } from '../rendering/render-stage-profiler';
 import type { PlayerWaterMode } from '../gameplay/player/locomotion-fsm';
 
 export interface LiveDebugWaterSnapshot {
@@ -67,6 +69,8 @@ export interface LiveDebugSnapshot {
     activeProjectiles?: number;
   };
   water: LiveDebugWaterSnapshot;
+  renderProfile?: RenderProfileSnapshot | undefined;
+  deviceLost?: WebGPUDeviceLossReport | null | undefined;
   editorMode: {
     editorOpen: boolean;
     playMode: boolean;

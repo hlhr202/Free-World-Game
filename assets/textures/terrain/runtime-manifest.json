@@ -23,6 +23,24 @@
       "packing": "RGB=NormalGL Y+,A=roughness"
     },
     {
+      "path": "terrain_sediment_albedo_array.ktx2",
+      "sha256": "242c931ca178091cf0ddcef1f2a4e16fca0efbf1433c90b265ec09fa653bf8e7",
+      "dimensions": [1024, 1024],
+      "mip_count": 11,
+      "color_space": "srgb",
+      "layers": ["coastal_sand", "river_pebble", "silt_mud"],
+      "packing": "RGB=absolute albedo,A=source alpha"
+    },
+    {
+      "path": "terrain_sediment_normal_roughness_array.ktx2",
+      "sha256": "d66770b5a7aabb79b58be3e128961efae383d70e6b876b48ce04bdca0676b3f5",
+      "dimensions": [1024, 1024],
+      "mip_count": 11,
+      "color_space": "linear",
+      "layers": ["coastal_sand", "river_pebble", "silt_mud"],
+      "packing": "RGB=NormalGL Y+,A=roughness"
+    },
+    {
       "path": "dirt_path_color.ktx2",
       "source_sha256": "318d8a406a954234f9e8715d74913fcab39d5f736f0a85c18d25b6d437c1a0d1",
       "sha256": "53a56505a01d1398051e6199ebe17643437b2d82dad180a026f61d91fbea757e",

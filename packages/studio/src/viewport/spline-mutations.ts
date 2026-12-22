@@ -2,6 +2,7 @@ import { Vector3, type Object3D } from 'three/webgpu';
 import type { DocumentStore, RiverWaterBody, TerrainRecipe, WaterBody } from '@free-world/shared';
 import { getActiveTerrainRecipeEntry, roundNum } from '../state/level-actions';
 import type {
+  SplineHandlePart,
   StudioSelection,
   WaterConfluenceSnapInfo,
   WaterHandlePart,
@@ -20,23 +21,33 @@ import {
 } from './water-preview-geometry';
 
 export type SplineHandleTag =
-  | { kind: 'constraint'; constraintIndex: number; pointIndex: number }
+  | {
+      kind: 'constraint';
+      constraintIndex: number;
+      pointIndex: number;
+      handlePart: SplineHandlePart;
+    }
   | { kind: 'mountainChain'; operatorIndex: number; chainIndex: number; pointIndex: number }
   | {
       kind: 'waterBody';
       waterBodyId: string;
       pointIndex: number;
       handlePart: WaterHandlePart;
-    };
+    }
+  | { kind: 'coastline'; pointIndex: number };
 
 export const LAKE_ELEVATION_HANDLE_LIFT_M = 2.4;
+export const CONSTRAINT_ELEVATION_HANDLE_LIFT_M = 2.6;
 
 export function readSplineHandleTag(obj: Object3D | null): SplineHandleTag | null {
   for (let curr: Object3D | null = obj; curr; curr = curr.parent) {
     const tag = curr.userData['splineHandle'] as SplineHandleTag | undefined;
     if (
       tag &&
-      (tag.kind === 'constraint' || tag.kind === 'mountainChain' || tag.kind === 'waterBody')
+      (tag.kind === 'constraint' ||
+        tag.kind === 'mountainChain' ||
+        tag.kind === 'waterBody' ||
+        tag.kind === 'coastline')
     ) {
       return tag;
     }
@@ -85,8 +96,37 @@ export function getActiveSplinePointWorldPos(
   const { recipe } = getActiveTerrainRecipeEntry(store);
   if (!recipe || !selection) return null;
   if (selection.kind === 'constraint') {
-    const pt = recipe.constraints[selection.constraintIndex]?.pointsXzM[selection.pointIndex ?? 0];
-    return pt ? new Vector3(pt[0], sampleTerrainHeight(pt[0], pt[1]) + 0.45, pt[1]) : null;
+    const constraint = recipe.constraints[selection.constraintIndex];
+    if (!constraint) return null;
+    const nodeIdx = Math.max(0, Math.min(constraint.nodes.length - 1, selection.pointIndex ?? 0));
+    const node = constraint.nodes[nodeIdx];
+    if (!node) return null;
+    if (selection.handlePart === 'elevation') {
+      return new Vector3(
+        node.xzM[0],
+        node.elevationM + CONSTRAINT_ELEVATION_HANDLE_LIFT_M,
+        node.xzM[1],
+      );
+    }
+    if (selection.handlePart === 'widthLeft' || selection.handlePart === 'widthRight') {
+      const [nx, nz] = computeNodeLateralNormalXz(
+        constraint.nodes.map((n) => n.xzM),
+        nodeIdx,
+      );
+      const sideSign = selection.handlePart === 'widthLeft' ? 1 : -1;
+      return new Vector3(
+        node.xzM[0] + nx * node.halfWidthM * sideSign,
+        node.elevationM + 0.45,
+        node.xzM[1] + nz * node.halfWidthM * sideSign,
+      );
+    }
+    return new Vector3(node.xzM[0], node.elevationM + 0.45, node.xzM[1]);
+  }
+  if (selection.kind === 'coastline') {
+    const pts = recipe.ocean.coastlinePointsXzM;
+    const ptIdx = Math.max(0, Math.min(pts.length - 1, selection.pointIndex ?? 0));
+    const pt = pts[ptIdx];
+    return pt ? new Vector3(pt[0], recipe.ocean.seaLevelM + 0.55, pt[1]) : null;
   }
   if (selection.kind === 'mountainChain') {
     const op = recipe.operators[selection.operatorIndex];
@@ -142,15 +182,69 @@ export function updateSplinePointPosition(
   const { recipeKey, recipe } = getActiveTerrainRecipeEntry(store);
   const rx = roundNum(nextX, 2);
   const rz = roundNum(nextZ, 2);
-  if (selection?.kind === 'constraint') {
+  if (selection?.kind === 'constraint' && recipe) {
+    const constraint = recipe.constraints[selection.constraintIndex];
+    if (!constraint) return null;
+    const ptIdx = Math.max(0, Math.min(constraint.nodes.length - 1, selection.pointIndex ?? 0));
+    const node = constraint.nodes[ptIdx];
+    if (!node) return null;
+
+    if (selection.handlePart === 'elevation' && nextY !== undefined) {
+      const targetElev = roundNum(
+        Math.max(-200, Math.min(600, nextY - CONSTRAINT_ELEVATION_HANDLE_LIFT_M)),
+        2,
+      );
+      store.getState().updateDraft(
+        'terrainRecipe',
+        (draft) => {
+          const targetNode =
+            draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.nodes[ptIdx];
+          if (targetNode) targetNode.elevationM = targetElev;
+        },
+        '拖拽路径节点高程',
+      );
+      return null;
+    }
+
+    if (selection.handlePart === 'widthLeft' || selection.handlePart === 'widthRight') {
+      const [nx, nz] = computeNodeLateralNormalXz(
+        constraint.nodes.map((n) => n.xzM),
+        ptIdx,
+      );
+      const proj = projectPointOntoAxisDistance(node.xzM[0], node.xzM[1], nx, nz, rx, rz);
+      const nextHalfWidth = Math.max(0.5, Math.min(120, roundNum(Math.abs(proj), 2)));
+      store.getState().updateDraft(
+        'terrainRecipe',
+        (draft) => {
+          const targetNode =
+            draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.nodes[ptIdx];
+          if (targetNode) targetNode.halfWidthM = nextHalfWidth;
+        },
+        '拖拽路径节点半宽',
+      );
+      return null;
+    }
+
+    store.getState().updateDraft(
+      'terrainRecipe',
+      (draft) => {
+        const targetNode =
+          draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.nodes[ptIdx];
+        if (targetNode) targetNode.xzM = [rx, rz];
+      },
+      '移动地形路径控制点',
+    );
+    return null;
+  }
+  if (selection?.kind === 'coastline') {
     const ptIdx = selection.pointIndex ?? 0;
     store.getState().updateDraft(
       'terrainRecipe',
       (draft) => {
-        const c = draft.recipes[recipeKey]?.constraints[selection.constraintIndex];
-        if (c?.pointsXzM[ptIdx]) c.pointsXzM[ptIdx] = [rx, rz];
+        const pts = draft.recipes[recipeKey]?.ocean.coastlinePointsXzM;
+        if (pts && pts[ptIdx]) pts[ptIdx] = [rx, rz];
       },
-      '移动地形路径控制点',
+      '移动海岸线控制点',
     );
     return null;
   }
@@ -247,11 +341,96 @@ export function updateSplinePointPosition(
   return null;
 }
 
+export function insertConstraintMidpoint(
+  store: DocumentStore,
+  constraintIndex: number,
+  segmentIndex: number,
+  pointXz: readonly [number, number],
+  sampleTerrainHeight?: (x: number, z: number) => number,
+): number {
+  const { recipeKey, recipe } = getActiveTerrainRecipeEntry(store);
+  const constraint = recipe?.constraints[constraintIndex];
+  if (!constraint || constraint.nodes.length < 2) return -1;
+  const rx = roundNum(pointXz[0], 1);
+  const rz = roundNum(pointXz[1], 1);
+  const insertIndex = Math.max(0, Math.min(constraint.nodes.length, segmentIndex + 1));
+
+  store.getState().updateDraft(
+    'terrainRecipe',
+    (draft) => {
+      const target = draft.recipes[recipeKey]?.constraints[constraintIndex];
+      if (!target) return;
+      const a = target.nodes[segmentIndex] ?? target.nodes[0];
+      const b = target.nodes[Math.min(target.nodes.length - 1, segmentIndex + 1)] ?? a;
+      if (!a || !b) return;
+      const elevationM = roundNum(
+        sampleTerrainHeight ? sampleTerrainHeight(rx, rz) : (a.elevationM + b.elevationM) * 0.5,
+        2,
+      );
+      target.nodes.splice(insertIndex, 0, {
+        xzM: [rx, rz],
+        elevationM,
+        halfWidthM: roundNum((a.halfWidthM + b.halfWidthM) * 0.5, 2),
+      });
+    },
+    '插入路径线段中点',
+  );
+  return insertIndex;
+}
+
+export function snapConstraintNodeToTerrain(
+  store: DocumentStore,
+  constraintIndex: number,
+  nodeIndex: number,
+  sampleTerrainHeight: (x: number, z: number) => number,
+): boolean {
+  const { recipeKey, recipe } = getActiveTerrainRecipeEntry(store);
+  const node = recipe?.constraints[constraintIndex]?.nodes[nodeIndex];
+  if (!node) return false;
+  const nextElev = roundNum(sampleTerrainHeight(node.xzM[0], node.xzM[1]), 2);
+  store.getState().updateDraft(
+    'terrainRecipe',
+    (draft) => {
+      const target = draft.recipes[recipeKey]?.constraints[constraintIndex]?.nodes[nodeIndex];
+      if (target) target.elevationM = nextElev;
+    },
+    '贴合当前地形高程',
+  );
+  return true;
+}
+
+export function snapAllConstraintNodesToTerrain(
+  store: DocumentStore,
+  constraintIndex: number,
+  sampleTerrainHeight: (x: number, z: number) => number,
+): number {
+  const { recipeKey, recipe } = getActiveTerrainRecipeEntry(store);
+  const constraint = recipe?.constraints[constraintIndex];
+  if (!constraint || constraint.nodes.length === 0) return 0;
+  const elevations = constraint.nodes.map((n) =>
+    roundNum(sampleTerrainHeight(n.xzM[0], n.xzM[1]), 2),
+  );
+  store.getState().updateDraft(
+    'terrainRecipe',
+    (draft) => {
+      const target = draft.recipes[recipeKey]?.constraints[constraintIndex];
+      if (!target) return;
+      target.nodes.forEach((node, idx) => {
+        const elev = elevations[idx];
+        if (elev !== undefined) node.elevationM = elev;
+      });
+    },
+    '全线贴合当前地形高程',
+  );
+  return elevations.length;
+}
+
 export function appendSplinePoint(
   store: DocumentStore,
   selection: StudioSelection,
   x: number,
   z: number,
+  sampleTerrainHeight?: (x: number, z: number) => number,
 ): StudioSelection {
   const { recipeKey, recipe } = getActiveTerrainRecipeEntry(store);
   if (!recipe || !selection) return selection;
@@ -261,15 +440,42 @@ export function appendSplinePoint(
   if (selection.kind === 'constraint') {
     const current = recipe.constraints[selection.constraintIndex];
     if (!current) return selection;
-    const nextIdx = current.pointsXzM.length;
+    const nextIdx = current.nodes.length;
+    const tail = current.nodes.at(-1);
+    const elevationM = roundNum(
+      sampleTerrainHeight ? sampleTerrainHeight(rx, rz) : (tail?.elevationM ?? 0),
+      2,
+    );
+    const halfWidthM = tail?.halfWidthM ?? 4.5;
     store.getState().updateDraft(
       'terrainRecipe',
       (draft) => {
-        draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.pointsXzM.push([rx, rz]);
+        draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.nodes.push({
+          xzM: [rx, rz],
+          elevationM,
+          halfWidthM,
+        });
       },
       `新增路径控制点 #${nextIdx + 1}`,
     );
-    return { kind: 'constraint', constraintIndex: selection.constraintIndex, pointIndex: nextIdx };
+    return {
+      kind: 'constraint',
+      constraintIndex: selection.constraintIndex,
+      pointIndex: nextIdx,
+      handlePart: 'center',
+    };
+  }
+
+  if (selection.kind === 'coastline') {
+    const nextIdx = recipe.ocean.coastlinePointsXzM.length;
+    store.getState().updateDraft(
+      'terrainRecipe',
+      (draft) => {
+        draft.recipes[recipeKey]?.ocean.coastlinePointsXzM.push([rx, rz]);
+      },
+      `新增海岸线控制点 #${nextIdx + 1}`,
+    );
+    return { kind: 'coastline', pointIndex: nextIdx };
   }
 
   if (selection.kind === 'mountainChain') {
@@ -360,17 +566,14 @@ export function deleteActiveSplinePoint(
   if (selection.kind === 'constraint') {
     const c = recipe.constraints[selection.constraintIndex];
     if (!c) return { removed: false, nextSelection: null };
-    if (c.pointsXzM.length <= 1) {
+    if (c.nodes.length <= 1) {
       return { removed: false, nextSelection: selection, reason: '路径至少需要保留 1 个控制点' };
     }
-    const ptIdx = Math.min(selection.pointIndex ?? 0, c.pointsXzM.length - 1);
+    const ptIdx = Math.min(selection.pointIndex ?? 0, c.nodes.length - 1);
     store.getState().updateDraft(
       'terrainRecipe',
       (draft) => {
-        draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.pointsXzM.splice(
-          ptIdx,
-          1,
-        );
+        draft.recipes[recipeKey]?.constraints[selection.constraintIndex]?.nodes.splice(ptIdx, 1);
       },
       '删除地形路径控制点',
     );
@@ -379,6 +582,33 @@ export function deleteActiveSplinePoint(
       nextSelection: {
         kind: 'constraint',
         constraintIndex: selection.constraintIndex,
+        pointIndex: Math.max(0, ptIdx - 1),
+        handlePart: 'center',
+      },
+    };
+  }
+
+  if (selection.kind === 'coastline') {
+    const pts = recipe.ocean.coastlinePointsXzM;
+    if (pts.length <= 4) {
+      return {
+        removed: false,
+        nextSelection: selection,
+        reason: '闭合海岸线轮廓至少需要保留 4 个控制点',
+      };
+    }
+    const ptIdx = Math.min(selection.pointIndex ?? 0, pts.length - 1);
+    store.getState().updateDraft(
+      'terrainRecipe',
+      (draft) => {
+        draft.recipes[recipeKey]?.ocean.coastlinePointsXzM.splice(ptIdx, 1);
+      },
+      '删除海岸线控制点',
+    );
+    return {
+      removed: true,
+      nextSelection: {
+        kind: 'coastline',
         pointIndex: Math.max(0, ptIdx - 1),
       },
     };
@@ -495,15 +725,27 @@ export function computeSplineSelectionBounds(
     const c = recipe.constraints[selection.constraintIndex];
     if (!c) return null;
     if (selection.pointIndex !== undefined) {
-      const p = c.pointsXzM[selection.pointIndex];
-      if (p) {
+      const node = c.nodes[selection.pointIndex];
+      if (node) {
         return {
-          center: new Vector3(p[0], sampleTerrainHeight(p[0], p[1]), p[1]),
-          radius: Math.max(6, c.radiusM * 1.5),
+          center: new Vector3(node.xzM[0], node.elevationM, node.xzM[1]),
+          radius: Math.max(6, node.halfWidthM * 1.8),
         };
       }
     }
-    pts = c.pointsXzM;
+    pts = c.nodes.map((n) => n.xzM);
+  } else if (selection.kind === 'coastline') {
+    const coastPts = recipe.ocean.coastlinePointsXzM;
+    if (selection.pointIndex !== undefined) {
+      const pt = coastPts[selection.pointIndex];
+      if (pt) {
+        return {
+          center: new Vector3(pt[0], recipe.ocean.seaLevelM, pt[1]),
+          radius: 120,
+        };
+      }
+    }
+    return computePointsBoundingSphere(coastPts, () => recipe.ocean.seaLevelM);
   } else if (selection.kind === 'mountainChain') {
     const op = recipe.operators[selection.operatorIndex];
     if (op?.kind !== 'DirectionalMountainMask') return null;

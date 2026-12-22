@@ -317,32 +317,42 @@ export function addTerrainConstraintToActiveRecipe(
   while (used.has(`${prefix}_${idx}`)) idx += 1;
   const cx = roundNum(centerXz[0], 1);
   const cz = roundNum(centerXz[1], 1);
-  const targetH = roundNum(sampleHeight ? sampleHeight(cx, cz) : 6, 2);
+  const sampleElevation = (x: number, z: number): number =>
+    roundNum(sampleHeight ? sampleHeight(x, z) : 6, 2);
+
+  const buildNode = (x: number, z: number, halfWidthM: number) => {
+    const rx = roundNum(x, 1);
+    const rz = roundNum(z, 1);
+    return {
+      xzM: [rx, rz] as [number, number],
+      elevationM: sampleElevation(rx, rz),
+      halfWidthM,
+    };
+  };
 
   const nextConstraint: TerrainConstraint =
     kind === 'Road'
       ? {
           id: `${prefix}_${idx}`,
           kind: 'Road',
-          pointsXzM: [
-            [roundNum(cx - 10, 1), roundNum(cz - 6, 1)],
-            [cx, cz],
-            [roundNum(cx + 12, 1), roundNum(cz + 8, 1)],
+          nodes: [
+            buildNode(cx - 10, cz - 6, 4.5),
+            buildNode(cx, cz, 4.5),
+            buildNode(cx + 12, cz + 8, 4.5),
           ],
-          radiusM: 3.5,
-          blendM: 6,
-          targetHeightM: targetH,
+          blendM: 4.5,
+          cutSlopeRatio: 2.7,
+          fillSlopeRatio: 2.3,
+          roundingM: 8.0,
         }
       : {
           id: `${prefix}_${idx}`,
           kind,
-          pointsXzM: [
-            [roundNum(cx - 8, 1), roundNum(cz - 8, 1)],
-            [roundNum(cx + 8, 1), roundNum(cz + 8, 1)],
-          ],
-          radiusM: 9,
-          blendM: 8,
-          targetHeightM: targetH,
+          nodes: [buildNode(cx - 8, cz - 8, 12.0), buildNode(cx + 8, cz + 8, 12.0)],
+          blendM: 6.0,
+          cutSlopeRatio: 2.7,
+          fillSlopeRatio: 2.3,
+          roundingM: 8.0,
         };
 
   let createdIndex = recipe.constraints.length;

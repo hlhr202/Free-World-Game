@@ -1,11 +1,15 @@
 import {
+  BoxGeometry,
   BufferGeometry,
+  DoubleSide,
   Float32BufferAttribute,
   Group,
   Line,
   LineBasicMaterial,
+  LineSegments,
   Mesh,
   MeshBasicMaterial,
+  OctahedronGeometry,
   SphereGeometry,
   type Material,
   type Scene,
@@ -16,6 +20,7 @@ import type { StudioSelection, WaterCreationMode } from '../state/studio-types';
 import {
   appendSplinePoint,
   computeSplineSelectionBounds,
+  CONSTRAINT_ELEVATION_HANDLE_LIFT_M,
   deleteActiveSplinePoint,
   getActiveSplinePointWorldPos,
   readSplineHandleTag,
@@ -23,6 +28,11 @@ import {
   type SplineHandleTag,
 } from './spline-mutations';
 import { EditorWaterOverlaySystem } from './water-handles';
+import {
+  buildConstraintRibbonPreviewGeometry,
+  computeNodeLateralNormalXz,
+  sampleConstraintRibbonCurve,
+} from './water-preview-geometry';
 
 export { readSplineHandleTag, type SplineHandleTag };
 
@@ -32,6 +42,8 @@ const CONSTRAINT_COLORS: Record<TerrainConstraint['kind'], number> = {
   Flatten: 0x34d399,
 };
 const MOUNTAIN_COLOR = 0xa78bfa;
+const ELEVATION_HANDLE_COLOR = 0xfef08a;
+const WIDTH_WING_HANDLE_COLOR = 0xfb923c;
 const SELECTED_HANDLE_COLOR = 0xffffff;
 
 function disposeObjectMaterial(material: Material | Material[]): void {
@@ -49,6 +61,8 @@ export class EditorSplineSystem {
   readonly waterOverlay: EditorWaterOverlaySystem;
   private readonly handleMeshes: Mesh[] = [];
   private readonly handleGeo = new SphereGeometry(0.85, 14, 12);
+  private readonly elevationGeo = new OctahedronGeometry(1.15, 0);
+  private readonly wingGeo = new BoxGeometry(1.0, 0.65, 1.0);
   private visibleEnabled = true;
 
   constructor(
@@ -83,14 +97,34 @@ export class EditorSplineSystem {
       child = this.group.children.at(-1)
     ) {
       this.group.remove(child);
-      if (child instanceof Line) {
+      if (child instanceof Line || child instanceof LineSegments) {
         (child.geometry as BufferGeometry).dispose();
         disposeObjectMaterial(child.material as Material | Material[]);
       } else if (child instanceof Mesh) {
+        if (
+          child.geometry !== this.handleGeo &&
+          child.geometry !== this.elevationGeo &&
+          child.geometry !== this.wingGeo
+        ) {
+          (child.geometry as BufferGeometry).dispose();
+        }
         disposeObjectMaterial(child.material as Material | Material[]);
       }
     }
     this.handleMeshes.length = 0;
+  }
+
+  private addLineFromCoords(
+    coords: number[],
+    color: number,
+    opacity: number,
+    asSegments = false,
+  ): void {
+    if (coords.length < 6) return;
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new Float32BufferAttribute(coords, 3));
+    const mat = new LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
+    this.group.add(asSegments ? new LineSegments(geo, mat) : new Line(geo, mat));
   }
 
   private buildConformingLine(
@@ -171,28 +205,141 @@ export class EditorSplineSystem {
     }
   }
 
-  private addHandleSphere(
+  private addHandleMesh(
+    geo: BufferGeometry,
     x: number,
+    y: number,
     z: number,
-    yLift: number,
     color: number,
     selected: boolean,
+    scale: number,
     tag: SplineHandleTag,
   ): void {
     const mesh = new Mesh(
-      this.handleGeo,
+      geo,
       new MeshBasicMaterial({
         color: selected ? SELECTED_HANDLE_COLOR : color,
         transparent: true,
-        opacity: selected ? 1 : 0.86,
+        opacity: selected ? 1 : 0.88,
         depthTest: false,
       }),
     );
-    mesh.position.set(x, this.sampleTerrainHeight(x, z) + yLift, z);
-    mesh.scale.setScalar(selected ? 1.28 : 0.92);
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(selected ? scale * 1.28 : scale);
     mesh.userData['splineHandle'] = tag;
     this.group.add(mesh);
     this.handleMeshes.push(mesh);
+  }
+
+  private buildConstraintOverlay(
+    constraint: TerrainConstraint,
+    constraintIndex: number,
+    selection: StudioSelection,
+  ): void {
+    const baseColor = CONSTRAINT_COLORS[constraint.kind] ?? 0xf59e0b;
+    const active =
+      selection?.kind === 'constraint' && selection.constraintIndex === constraintIndex;
+    const activeNodeIdx = active ? (selection.pointIndex ?? 0) : -1;
+
+    if (constraint.nodes.length === 1) {
+      const single = constraint.nodes[0];
+      if (single) {
+        const ringCoords: number[] = [];
+        for (let i = 0; i <= 24; i += 1) {
+          const ang = (i / 24) * Math.PI * 2;
+          ringCoords.push(
+            single.xzM[0] + Math.cos(ang) * single.halfWidthM,
+            single.elevationM + 0.3,
+            single.xzM[1] + Math.sin(ang) * single.halfWidthM,
+          );
+        }
+        this.addLineFromCoords(ringCoords, baseColor, active ? 0.92 : 0.55);
+      }
+    } else if (constraint.nodes.length >= 2) {
+      const samples = sampleConstraintRibbonCurve(constraint.nodes, 10);
+      const ribbonGeo = buildConstraintRibbonPreviewGeometry(samples, 0.16);
+      if (ribbonGeo) {
+        const ribbonMat = new MeshBasicMaterial({
+          color: baseColor,
+          transparent: true,
+          opacity: active ? 0.36 : 0.18,
+          side: DoubleSide,
+          depthWrite: false,
+        });
+        this.group.add(new Mesh(ribbonGeo, ribbonMat));
+      }
+
+      const centerCoords: number[] = [];
+      const leftCoords: number[] = [];
+      const rightCoords: number[] = [];
+      for (const s of samples) {
+        const nx = -s.tz;
+        const nz = s.tx;
+        centerCoords.push(s.x, s.y + 0.36, s.z);
+        leftCoords.push(s.x + nx * s.halfWidthM, s.y + 0.26, s.z + nz * s.halfWidthM);
+        rightCoords.push(s.x - nx * s.halfWidthM, s.y + 0.26, s.z - nz * s.halfWidthM);
+      }
+      this.addLineFromCoords(centerCoords, baseColor, active ? 1 : 0.78);
+      this.addLineFromCoords(leftCoords, baseColor, active ? 0.78 : 0.42);
+      this.addLineFromCoords(rightCoords, baseColor, active ? 0.78 : 0.42);
+    }
+
+    const rawPts = constraint.nodes.map((n) => n.xzM);
+    constraint.nodes.forEach((node, pointIndex) => {
+      const nodeSelected = active && activeNodeIdx === pointIndex;
+      const centerSelected =
+        nodeSelected && (selection.handlePart === undefined || selection.handlePart === 'center');
+      const [x, z] = node.xzM;
+      const baseY = node.elevationM + 0.45;
+      this.addHandleMesh(this.handleGeo, x, baseY, z, baseColor, centerSelected, 0.95, {
+        kind: 'constraint',
+        constraintIndex,
+        pointIndex,
+        handlePart: 'center',
+      });
+
+      if (nodeSelected) {
+        const elevY = node.elevationM + CONSTRAINT_ELEVATION_HANDLE_LIFT_M;
+        this.addLineFromCoords([x, baseY, z, x, elevY, z], ELEVATION_HANDLE_COLOR, 0.92, true);
+        this.addHandleMesh(
+          this.elevationGeo,
+          x,
+          elevY,
+          z,
+          ELEVATION_HANDLE_COLOR,
+          selection.handlePart === 'elevation',
+          1.0,
+          { kind: 'constraint', constraintIndex, pointIndex, handlePart: 'elevation' },
+        );
+
+        const [nx, nz] = computeNodeLateralNormalXz(rawPts, pointIndex);
+        const lx = x + nx * node.halfWidthM;
+        const lz = z + nz * node.halfWidthM;
+        const rx = x - nx * node.halfWidthM;
+        const rz = z - nz * node.halfWidthM;
+        this.addLineFromCoords([lx, baseY, lz, rx, baseY, rz], WIDTH_WING_HANDLE_COLOR, 0.8, true);
+        this.addHandleMesh(
+          this.wingGeo,
+          lx,
+          baseY,
+          lz,
+          WIDTH_WING_HANDLE_COLOR,
+          selection.handlePart === 'widthLeft',
+          0.95,
+          { kind: 'constraint', constraintIndex, pointIndex, handlePart: 'widthLeft' },
+        );
+        this.addHandleMesh(
+          this.wingGeo,
+          rx,
+          baseY,
+          rz,
+          WIDTH_WING_HANDLE_COLOR,
+          selection.handlePart === 'widthRight',
+          0.95,
+          { kind: 'constraint', constraintIndex, pointIndex, handlePart: 'widthRight' },
+        );
+      }
+    });
   }
 
   rebuild(
@@ -209,22 +356,7 @@ export class EditorSplineSystem {
     if (!recipe) return;
 
     recipe.constraints.forEach((constraint, constraintIndex) => {
-      const baseColor = CONSTRAINT_COLORS[constraint.kind] ?? 0xf59e0b;
-      const active =
-        selection?.kind === 'constraint' && selection.constraintIndex === constraintIndex;
-      this.addRibbonOutlines(constraint.pointsXzM, constraint.radiusM, baseColor, active);
-      constraint.pointsXzM.forEach(([x, z], pointIndex) => {
-        const ptSel =
-          active &&
-          (selection.pointIndex === undefined
-            ? pointIndex === 0
-            : selection.pointIndex === pointIndex);
-        this.addHandleSphere(x, z, 0.45, baseColor, ptSel, {
-          kind: 'constraint',
-          constraintIndex,
-          pointIndex,
-        });
-      });
+      this.buildConstraintOverlay(constraint, constraintIndex, selection);
     });
 
     recipe.operators.forEach((op, operatorIndex) => {
@@ -246,12 +378,21 @@ export class EditorSplineSystem {
             (selection.pointIndex === undefined
               ? pointIndex === 0
               : selection.pointIndex === pointIndex);
-          this.addHandleSphere(x, z, 0.65, MOUNTAIN_COLOR, ptSel, {
-            kind: 'mountainChain',
-            operatorIndex,
-            chainIndex,
-            pointIndex,
-          });
+          this.addHandleMesh(
+            this.handleGeo,
+            x,
+            this.sampleTerrainHeight(x, z) + 0.65,
+            z,
+            MOUNTAIN_COLOR,
+            ptSel,
+            0.92,
+            {
+              kind: 'mountainChain',
+              operatorIndex,
+              chainIndex,
+              pointIndex,
+            },
+          );
         });
       });
     });
@@ -266,7 +407,7 @@ export class EditorSplineSystem {
   updatePointPosition = (sel: StudioSelection, x: number, z: number, y?: number) =>
     updateSplinePointPosition(this.store, sel, x, z, y, this.sampleTerrainHeight);
   appendPoint = (sel: StudioSelection, x: number, z: number) =>
-    appendSplinePoint(this.store, sel, x, z);
+    appendSplinePoint(this.store, sel, x, z, this.sampleTerrainHeight);
   deleteActivePoint = (sel: StudioSelection) => deleteActiveSplinePoint(this.store, sel);
   computeBounds = (sel: StudioSelection) =>
     computeSplineSelectionBounds(this.store, sel, this.sampleTerrainHeight);
@@ -276,5 +417,7 @@ export class EditorSplineSystem {
     this.waterOverlay.dispose();
     this.scene.remove(this.group, this.waterOverlay.group);
     this.handleGeo.dispose();
+    this.elevationGeo.dispose();
+    this.wingGeo.dispose();
   }
 }

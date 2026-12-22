@@ -20,9 +20,10 @@ import type {
   StudioSelection,
   ViewportToolMode,
 } from '../state/studio-types';
-import { insertWaterBodyMidpoint } from '../state/water-mutations';
+import { insertCoastlineMidpoint, insertWaterBodyMidpoint } from '../state/water-mutations';
 import { raycastGroundAndProps, type StudioSpatialHelpers } from './spatial-helpers';
 import { readSplineHandleTag, type EditorSplineSystem } from './spline-handles';
+import { insertConstraintMidpoint } from './spline-mutations';
 import { findClosestSegmentInsertion } from './water-preview-geometry';
 
 export function resolvePickedInstanceId(obj: Object3D | null): string | null {
@@ -69,7 +70,13 @@ export function performViewportSingleClick(params: {
 
   raycaster.setFromCamera(ndc, camera);
 
-  if (tool === 'spline' && e.altKey && selection?.kind === 'waterBody') {
+  if (
+    tool === 'spline' &&
+    e.altKey &&
+    (selection?.kind === 'waterBody' ||
+      selection?.kind === 'coastline' ||
+      selection?.kind === 'constraint')
+  ) {
     const groundHit = raycastGroundAndProps({
       raycaster,
       camera,
@@ -78,30 +85,80 @@ export function performViewportSingleClick(params: {
       sampleTerrainHeight,
     });
     const { recipe } = getActiveTerrainRecipeEntry(store);
-    const body = recipe?.waterBodies.find((b) => b.id === selection.waterBodyId);
-    if (groundHit && body) {
-      const pts = body.kind === 'River' ? body.nodes.map((n) => n.xzM) : body.pointsXzM;
-      const hitSeg = findClosestSegmentInsertion(
-        groundHit[0],
-        groundHit[2],
-        pts,
-        body.kind !== 'River',
-      );
-      if (hitSeg) {
-        const insertedIdx = insertWaterBodyMidpoint(
-          store,
-          body.id,
-          hitSeg.segmentIndex,
-          hitSeg.projectedXz,
+    if (groundHit && recipe) {
+      if (selection.kind === 'waterBody') {
+        const body = recipe.waterBodies.find((b) => b.id === selection.waterBodyId);
+        if (body) {
+          const pts = body.kind === 'River' ? body.nodes.map((n) => n.xzM) : body.pointsXzM;
+          const hitSeg = findClosestSegmentInsertion(
+            groundHit[0],
+            groundHit[2],
+            pts,
+            body.kind !== 'River',
+          );
+          if (hitSeg) {
+            const insertedIdx = insertWaterBodyMidpoint(
+              store,
+              body.id,
+              hitSeg.segmentIndex,
+              hitSeg.projectedXz,
+            );
+            if (insertedIdx >= 0) {
+              onSelect({
+                kind: 'waterBody',
+                waterBodyId: body.id,
+                pointIndex: insertedIdx,
+                handlePart: 'center',
+              });
+              onNotice?.(`已在「${body.name}」线段中点插入控制点`, 'success');
+            }
+          }
+        }
+      } else if (selection.kind === 'coastline') {
+        const hitSeg = findClosestSegmentInsertion(
+          groundHit[0],
+          groundHit[2],
+          recipe.ocean.coastlinePointsXzM,
+          true,
         );
-        if (insertedIdx >= 0) {
-          onSelect({
-            kind: 'waterBody',
-            waterBodyId: body.id,
-            pointIndex: insertedIdx,
-            handlePart: 'center',
-          });
-          onNotice?.(`已在「${body.name}」线段中点插入控制点`, 'success');
+        if (hitSeg) {
+          const insertedIdx = insertCoastlineMidpoint(
+            store,
+            hitSeg.segmentIndex,
+            hitSeg.projectedXz,
+          );
+          if (insertedIdx >= 0) {
+            onSelect({ kind: 'coastline', pointIndex: insertedIdx });
+            onNotice?.('已在海岸线线段中点插入控制点', 'success');
+          }
+        }
+      } else {
+        const constraint = recipe.constraints[selection.constraintIndex];
+        if (constraint && constraint.nodes.length >= 2) {
+          const hitSeg = findClosestSegmentInsertion(
+            groundHit[0],
+            groundHit[2],
+            constraint.nodes.map((n) => n.xzM),
+            false,
+          );
+          if (hitSeg) {
+            const insertedIdx = insertConstraintMidpoint(
+              store,
+              selection.constraintIndex,
+              hitSeg.segmentIndex,
+              hitSeg.projectedXz,
+              sampleTerrainHeight,
+            );
+            if (insertedIdx >= 0) {
+              onSelect({
+                kind: 'constraint',
+                constraintIndex: selection.constraintIndex,
+                pointIndex: insertedIdx,
+                handlePart: 'center',
+              });
+              onNotice?.(`已在路径「${constraint.id}」线段中点插入节点`, 'success');
+            }
+          }
         }
       }
     }
@@ -113,7 +170,8 @@ export function performViewportSingleClick(params: {
     e.shiftKey &&
     (selection?.kind === 'constraint' ||
       selection?.kind === 'mountainChain' ||
-      selection?.kind === 'waterBody')
+      selection?.kind === 'waterBody' ||
+      selection?.kind === 'coastline')
   ) {
     const groundHit = raycastGroundAndProps({
       raycaster,

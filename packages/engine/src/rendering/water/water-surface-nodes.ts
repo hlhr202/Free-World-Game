@@ -44,8 +44,9 @@ export const WATER_MACRO_FOOTPRINT_FADE_END_M = 95.0;
 export const WATER_LEADR_CHOP_VARIANCE = 0.019;
 export const WATER_LEADR_PRIMARY_VARIANCE = 0.015;
 export const WATER_LEADR_MACRO_VARIANCE = 0.006;
-export const WATER_OUTER_OCEAN_MARGIN_INNER_M = 725.0;
-export const WATER_OUTER_OCEAN_MARGIN_OUTER_M = 795.0;
+export const WATER_OUTER_OCEAN_BOUNDARY_OUTER_INSET_M = 5.0;
+export const WATER_OUTER_OCEAN_BOUNDARY_INNER_INSET_M = 75.0;
+const WATER_OUTER_OCEAN_MAX_INSET_FRACTION = 0.25;
 export const WATER_VALID_SURFACE_MIN_Y_M = -9000.0;
 
 const TWO_PI = Math.PI * 2;
@@ -139,8 +140,15 @@ export function evaluateOuterOceanMarginWeight(
     halfExtentX - Math.abs(worldX - centerX),
     halfExtentZ - Math.abs(worldZ - centerZ),
   );
-  const innerInsetM = Math.max(1.0, halfExtentX - WATER_OUTER_OCEAN_MARGIN_OUTER_M);
-  const outerInsetM = Math.max(innerInsetM + 1.0, halfExtentX - WATER_OUTER_OCEAN_MARGIN_INNER_M);
+  const minHalfExtentM = Math.min(halfExtentX, halfExtentZ);
+  const outerInsetM = Math.max(
+    2.0,
+    Math.min(
+      WATER_OUTER_OCEAN_BOUNDARY_INNER_INSET_M,
+      minHalfExtentM * WATER_OUTER_OCEAN_MAX_INSET_FRACTION,
+    ),
+  );
+  const innerInsetM = Math.min(WATER_OUTER_OCEAN_BOUNDARY_OUTER_INSET_M, outerInsetM - 1.0);
   return 1.0 - smoothstepCpu(innerInsetM, outerInsetM, distFromBoundaryM);
 }
 
@@ -260,14 +268,15 @@ export function evaluateOuterOceanMarginTSL(
     domainHalfExtentXZ.x.sub(abs(posXZ.x.sub(domainCenterXZ.x))),
     domainHalfExtentXZ.y.sub(abs(posXZ.y.sub(domainCenterXZ.y))),
   );
-  const innerInsetM = max(
-    float(1.0),
-    domainHalfExtentXZ.x.sub(float(WATER_OUTER_OCEAN_MARGIN_OUTER_M)),
-  );
+  const minHalfExtentM = min(domainHalfExtentXZ.x, domainHalfExtentXZ.y);
   const outerInsetM = max(
-    innerInsetM.add(1.0),
-    domainHalfExtentXZ.x.sub(float(WATER_OUTER_OCEAN_MARGIN_INNER_M)),
+    float(2.0),
+    min(
+      float(WATER_OUTER_OCEAN_BOUNDARY_INNER_INSET_M),
+      minHalfExtentM.mul(WATER_OUTER_OCEAN_MAX_INSET_FRACTION),
+    ),
   );
+  const innerInsetM = min(float(WATER_OUTER_OCEAN_BOUNDARY_OUTER_INSET_M), outerInsetM.sub(1.0));
   const marginInDomain = float(1.0).sub(smoothstep(innerInsetM, outerInsetM, distFromBoundaryM));
   return select(isSkirt, float(1.0), select(oceanEnabled, marginInDomain, float(0.0)));
 }

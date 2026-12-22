@@ -44,24 +44,56 @@ export class SunCloudColorNode extends NodeBase {
 }
 
 export function createVogelDiskPcssFilterNode() {
-  const { Fn, clamp, float, int, interleavedGradientNoise, max } = tsl;
-  const { screenCoordinate, texture, vec2, vogelDiskSample } = tsl;
+  const {
+    Fn,
+    clamp,
+    float,
+    floor,
+    int,
+    interleavedGradientNoise,
+    ivec2,
+    max,
+    min,
+    mix,
+    smoothstep,
+  } = tsl;
+  const { screenCoordinate, texture, textureLoad, textureSize, vec2, vogelDiskSample } = tsl;
   return Fn(({ depthTexture, shadowCoord, depthLayer }: ShadowFilterInputs): Node<'float'> => {
-    const sampleDepth = (uv: Node<'vec2'>) => {
-      const sampled = texture(depthTexture, uv);
-      return depthTexture.isArrayTexture ? sampled.depth(depthLayer) : sampled;
+    const baseDepthNode = texture(depthTexture);
+    const rawDepthSize = textureSize(baseDepthNode, int(0));
+    const depthDims = vec2(rawDepthSize as typeof rawDepthSize & Node<'uvec2'>);
+    const maxTexel = max(depthDims.sub(1.0), vec2(0.0));
+    const loadRawDepth = (uv: Node<'vec2'>): Node<'float'> => {
+      const clampedUv = clamp(uv, vec2(0.001), vec2(0.999));
+      const texelCoord = ivec2(clamp(floor(clampedUv.mul(depthDims)), vec2(0.0), maxTexel));
+      const loaded = textureLoad(baseDepthNode, texelCoord, int(0));
+      return (depthTexture.isArrayTexture ? loaded.depth(depthLayer) : loaded).r;
     };
+    const compareDepth = (uv: Node<'vec2'>): Node<'float'> => {
+      const clampedUv = clamp(uv, vec2(0.001), vec2(0.999));
+      const sampled = texture(depthTexture, clampedUv);
+      return (depthTexture.isArrayTexture ? sampled.depth(depthLayer) : sampled).compare(
+        shadowCoord.z,
+      ).r;
+    };
+    const borderDist = min(
+      min(shadowCoord.x, float(1.0).sub(shadowCoord.x)),
+      min(shadowCoord.y, float(1.0).sub(shadowCoord.y)),
+    );
+    const inFrustumFade = smoothstep(float(0.002), float(0.024), borderDist).mul(
+      float(1.0).sub(smoothstep(float(0.992), float(1.0), shadowCoord.z)),
+    );
     const rotationRadians = interleavedGradientNoise(screenCoordinate.xy).mul(Math.PI * 2);
     let blockerDepthSum: Node<'float'> = float(0);
     let blockerCount: Node<'float'> = float(0);
     for (let i = 0; i < BLOCKER_SEARCH_SAMPLE_COUNT; i++) {
-      const sampledDepth = sampleDepth(
+      const sampledDepth = loadRawDepth(
         shadowCoord.xy.add(
           vogelDiskSample(int(i), int(BLOCKER_SEARCH_SAMPLE_COUNT), rotationRadians).mul(
             vec2(BLOCKER_SEARCH_RADIUS_UV),
           ),
         ),
-      ).r;
+      );
       const isBlocker = sampledDepth.lessThan(shadowCoord.z);
       blockerDepthSum = blockerDepthSum.add(isBlocker.select(sampledDepth, float(0)));
       blockerCount = blockerCount.add(isBlocker.select(float(1), float(0)));
@@ -80,16 +112,17 @@ export function createVogelDiskPcssFilterNode() {
     let visibilitySum: Node<'float'> = float(0);
     for (let i = 0; i < PCF_FILTER_SAMPLE_COUNT; i++) {
       visibilitySum = visibilitySum.add(
-        sampleDepth(
+        compareDepth(
           shadowCoord.xy.add(
             vogelDiskSample(int(i), int(PCF_FILTER_SAMPLE_COUNT), rotationRadians).mul(
               filterRadiusUv,
             ),
           ),
-        ).compare(shadowCoord.z).r,
+        ),
       );
     }
-    return visibilitySum.mul(1 / PCF_FILTER_SAMPLE_COUNT);
+    const pcfVisibility = visibilitySum.mul(1 / PCF_FILTER_SAMPLE_COUNT);
+    return mix(float(1.0), pcfVisibility, inFrustumFade);
   });
 }
 

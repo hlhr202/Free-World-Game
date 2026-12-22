@@ -88,9 +88,9 @@ export interface WorldBoundaryAirWallState {
   colliderCount: number;
 }
 
-export const WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M = 784.0;
+export const WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M = 1248.0;
 export const WORLD_BOUNDARY_AIR_WALL_MIN_HALF_EXTENT_M = 16.0;
-export const WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M = 792.0;
+export const WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M = 1272.0;
 export const WORLD_BOUNDARY_AIR_WALL_THICKNESS_M = 8.0;
 export const WORLD_BOUNDARY_AIR_WALL_MIN_Y_M = -150.0;
 export const WORLD_BOUNDARY_AIR_WALL_MAX_Y_M = 400.0;
@@ -102,14 +102,13 @@ export function clampWorldBoundaryHalfExtentM(
   const finiteRequested = Number.isFinite(requestedHalfExtentM)
     ? requestedHalfExtentM
     : WORLD_BOUNDARY_AIR_WALL_DEFAULT_HALF_EXTENT_M;
-  const maxByDomain =
+  const upperBound =
     domainHalfExtentM !== undefined && Number.isFinite(domainHalfExtentM) && domainHalfExtentM > 0
       ? Math.max(
           WORLD_BOUNDARY_AIR_WALL_MIN_HALF_EXTENT_M,
           domainHalfExtentM - WORLD_BOUNDARY_AIR_WALL_THICKNESS_M,
         )
       : WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M;
-  const upperBound = Math.min(WORLD_BOUNDARY_AIR_WALL_MAX_HALF_EXTENT_M, maxByDomain);
   return Math.max(WORLD_BOUNDARY_AIR_WALL_MIN_HALF_EXTENT_M, Math.min(upperBound, finiteRequested));
 }
 

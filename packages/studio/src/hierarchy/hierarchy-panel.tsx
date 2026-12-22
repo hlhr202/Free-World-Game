@@ -396,7 +396,12 @@ export function HierarchyPanel({
                       type="button"
                       onClick={() =>
                         onSelect(
-                          { kind: 'constraint', constraintIndex: idx, pointIndex: 0 },
+                          {
+                            kind: 'constraint',
+                            constraintIndex: idx,
+                            pointIndex: 0,
+                            handlePart: 'center',
+                          },
                           'node',
                         )
                       }
@@ -413,7 +418,7 @@ export function HierarchyPanel({
                         {kindLabel} · {c.id}
                       </span>
                       <span className="ml-auto text-[10px] text-muted-foreground">
-                        {c.pointsXzM.length} 点
+                        {c.nodes.length} 点
                       </span>
                     </button>
                   );

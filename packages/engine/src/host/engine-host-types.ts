@@ -161,6 +161,7 @@ export interface EngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasElement
   isAutoTerrainRebuildEnabled(): boolean;
 
   getDiagnosticsSnapshot(): LiveDebugSnapshot | null;
+  resetRenderProfilePeaks(): void;
 }
 
 export interface EngineHostController<
@@ -194,20 +195,25 @@ export interface CreateEngineHostOptions<TViewport = HTMLElement, TCanvas = HTML
   getQualityTier: () => QualityTier;
   setQualityTier: (tier: QualityTier) => void;
   getDiagnosticsSnapshot: () => LiveDebugSnapshot | null;
+  onResetRenderProfilePeaks?: (() => void) | undefined;
   onStepSingleFrame: (fixedDt: number) => void;
 }
 
 const UP = new Vector3(0, 1, 0);
+const NADIR_FALLBACK_UP = new Vector3(0, 0, -1);
 const DEFAULT_OVERVIEW_TARGET_XZ: readonly [number, number] = [0, -6];
 
 export function lookAtQuaternion(
   eye: readonly [number, number, number],
   target: readonly [number, number, number],
 ): [number, number, number, number] {
+  const horizontalSpan = Math.hypot(eye[0] - target[0], eye[2] - target[2]);
+  const verticalSpan = Math.abs(eye[1] - target[1]);
+  const referenceUp = horizontalSpan < 1e-4 && verticalSpan > 1e-4 ? NADIR_FALLBACK_UP : UP;
   const m = new Matrix4().lookAt(
     new Vector3(eye[0], eye[1], eye[2]),
     new Vector3(target[0], target[1], target[2]),
-    UP,
+    referenceUp,
   );
   const q = new Quaternion().setFromRotationMatrix(m).normalize();
   return [q.x, q.y, q.z, q.w];

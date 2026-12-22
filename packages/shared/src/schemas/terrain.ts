@@ -131,13 +131,20 @@ export const TerrainOperatorSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+export const TerrainConstraintNodeSchema = z.object({
+  xzM: Vec2Schema,
+  elevationM: z.number().min(-200).max(600),
+  halfWidthM: z.number().min(0.5).max(120),
+});
+
 export const TerrainConstraintSchema = z.object({
   id: z.string(),
   kind: z.enum(['Road', 'Platform', 'Flatten']),
-  pointsXzM: z.array(Vec2Schema).min(1),
-  radiusM: z.number().positive(),
-  blendM: z.number().min(0),
-  targetHeightM: z.number(),
+  nodes: z.array(TerrainConstraintNodeSchema).min(1),
+  blendM: z.number().min(0).max(80),
+  cutSlopeRatio: z.number().min(0.5).max(8.0),
+  fillSlopeRatio: z.number().min(0.5).max(8.0),
+  roundingM: z.number().min(0).max(40),
 });
 
 export const WATER_OPTICAL_PRESET_IDS = [
@@ -159,7 +166,10 @@ export const WaterOpticalOverrideSchema = z.object({
 export const OceanConfigSchema = z.object({
   enabled: z.boolean(),
   seaLevelM: z.number().min(-120).max(120),
-  airWallHalfExtentM: z.number().min(160).max(792),
+  airWallHalfExtentM: z.number().min(160).max(1272),
+  coastlinePointsXzM: z.array(Vec2Schema).min(4),
+  coastlineMicroPerturbM: z.number().min(0).max(45),
+  coastalLowlandWidthM: z.number().min(40).max(600),
   coastalBeachWidthM: z.number().min(0).max(120),
   waveAmplitudeScale: z.number().min(0).max(3),
   opticalPreset: WaterOpticalPresetIdSchema,
@@ -202,6 +212,8 @@ export const RiverWaterBodySchema = z.object({
   minHydraulicSlope: z.number().min(0).max(0.2),
   incisionDepthM: z.number().min(0).max(20),
   bankBlendM: z.number().min(0.5).max(80),
+  bankSlopeRatio: z.number().min(1.2).max(8.0),
+  alluvialFanScale: z.number().min(0).max(2.5),
   flowSpeedScale: z.number().min(0).max(4),
   opticalPreset: WaterOpticalPresetIdSchema,
   opticalOverride: WaterOpticalOverrideSchema.nullable(),
@@ -279,8 +291,16 @@ export const TerrainMaterialSchema = z.object({
     albedoArrayPath: z.string(),
     normalRoughnessArrayPath: z.string(),
     layers: z.tuple([z.literal('Grass'), z.literal('DirtPath'), z.literal('Rock')]),
+    sedimentAlbedoArrayPath: z.string(),
+    sedimentNormalRoughnessArrayPath: z.string(),
+    sedimentLayers: z.tuple([
+      z.literal('CoastalSand'),
+      z.literal('RiverPebble'),
+      z.literal('SiltMud'),
+    ]),
   }),
   physicalTextureScalePerM: z.number().positive(),
+  physicalSedimentScalePerM: z.number().positive(),
   macroSurface: z.object({
     algorithm: z.literal('SnapshotSignalsV1'),
     grass: MacroSurfaceChannelSchema,
@@ -325,6 +345,7 @@ export type WaterBody = z.infer<typeof WaterBodySchema>;
 export type ShoreWetnessConfig = z.infer<typeof ShoreWetnessConfigSchema>;
 export type TerrainProfile = z.infer<typeof TerrainProfileSchema>;
 export type TerrainOperator = z.infer<typeof TerrainOperatorSchema>;
+export type TerrainConstraintNode = z.infer<typeof TerrainConstraintNodeSchema>;
 export type TerrainConstraint = z.infer<typeof TerrainConstraintSchema>;
 export type TerrainRecipe = z.infer<typeof TerrainRecipeSchema>;
 export type TerrainRecipeCatalog = z.infer<typeof TerrainRecipeCatalogSchema>;

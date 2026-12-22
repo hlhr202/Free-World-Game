@@ -38,6 +38,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import type { ResolvedQualityPolicy } from '../quality';
+import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 import type { CloudTextures } from './cloud-textures';
 import { cloudSampleCoordinates, type CloudWeatherState } from './cloud-weather';
 
@@ -361,6 +362,7 @@ export class CloudShadowCompute {
     });
 
     this.computeNode = computeKernel(kernelFn(), [8, 8, 1]);
+    tagRenderStageResource(this.computeNode, RENDER_STAGES.cloudShadowCompute);
   }
 
   sampleCloudShadow(worldPosNode: N3): NF {

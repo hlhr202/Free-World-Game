@@ -10,8 +10,10 @@ import {
   deleteWaterBody,
   detectRiverConfluence,
   duplicateWaterBody,
+  insertCoastlineMidpoint,
   insertWaterBodyMidpoint,
   renameWaterBody,
+  resetOceanCoastlineToDefault,
   restoreShowcaseWaterBodies,
   reverseRiverDirection,
   toggleWaterBodyEnabled,
@@ -27,6 +29,8 @@ import {
 } from '../viewport/spline-mutations';
 import {
   buildClosedBasinPreviewGeometry,
+  buildCoastlineRibbonPreviewGeometry,
+  buildConstraintRibbonPreviewGeometry,
   buildOceanAirWallBoundaryLine,
   buildRiverFlowChevrons,
   buildRiverRibbonPreviewGeometry,
@@ -34,6 +38,7 @@ import {
   FLOW_COLOR_MODERATE_HEX,
   FLOW_COLOR_RAPID_HEX,
   FLOW_COLOR_SLOW_HEX,
+  sampleConstraintRibbonCurve,
   sampleRiverPreviewCurve,
 } from '../viewport/water-preview-geometry';
 
@@ -52,14 +57,18 @@ describe('Studio water workbench mutations, dual-speed handles, and preview geom
       (ocean) => {
         ocean.enabled = false;
         ocean.seaLevelM = -18.5;
-        ocean.airWallHalfExtentM = 640;
+        ocean.airWallHalfExtentM = 1180;
+        ocean.coastalLowlandWidthM = 320;
+        ocean.coastlineMicroPerturbM = 24;
       },
       '切换环岛海洋开关',
     );
     let recipe = getActiveTerrainRecipeEntry(store).recipe;
     expect(recipe?.ocean.enabled).toBe(false);
     expect(recipe?.ocean.seaLevelM).toBe(-18.5);
-    expect(recipe?.ocean.airWallHalfExtentM).toBe(640);
+    expect(recipe?.ocean.airWallHalfExtentM).toBe(1180);
+    expect(recipe?.ocean.coastalLowlandWidthM).toBe(320);
+    expect(recipe?.ocean.coastlineMicroPerturbM).toBe(24);
 
     const lakeId = createLakeInFrontOfPoint(store, [40, 30], () => 6.0);
     expect(lakeId).not.toBeNull();
@@ -157,6 +166,9 @@ describe('Studio water workbench mutations, dual-speed handles, and preview geom
     const river = recipe?.waterBodies.find((b) => b.id === riverId);
     expect(river?.kind).toBe('River');
     if (river?.kind === 'River' && recipe) {
+      expect(river.bankBlendM).toBe(24.0);
+      expect(river.bankSlopeRatio).toBe(3.4);
+      expect(river.alluvialFanScale).toBe(1.0);
       const confluence = detectRiverConfluence(river, recipe, flatHeight);
       expect(confluence?.targetKind).toBe('Lake');
       expect(confluence?.targetName).toBe('测试汇流湖');
@@ -269,8 +281,70 @@ describe('Studio water workbench mutations, dual-speed handles, and preview geom
       chevrons.rapidPositions.length;
     expect(totalChevronFloats).toBeGreaterThan(0);
 
-    const airWallBox = buildOceanAirWallBoundaryLine(784, -28);
+    const airWallBox = buildOceanAirWallBoundaryLine(1248, -28);
     expect(airWallBox.geometry.getAttribute('position').count).toBe(24);
     airWallBox.geometry.dispose();
+
+    const coastRibbon = buildCoastlineRibbonPreviewGeometry(
+      [
+        [0, 900],
+        [900, 0],
+        [0, -900],
+        [-900, 0],
+      ],
+      -28,
+      20,
+    );
+    expect(coastRibbon).not.toBeNull();
+    expect(coastRibbon?.getAttribute('position').count).toBeGreaterThan(32);
+    coastRibbon?.dispose();
+
+    const roadSamples = sampleConstraintRibbonCurve([
+      { xzM: [-80, 0], elevationM: 12, halfWidthM: 4 },
+      { xzM: [0, 0], elevationM: 4, halfWidthM: 7 },
+      { xzM: [80, 20], elevationM: 18, halfWidthM: 5 },
+    ]);
+    expect(roadSamples.length).toBeGreaterThan(15);
+    const roadRibbon = buildConstraintRibbonPreviewGeometry(roadSamples);
+    expect(roadRibbon).not.toBeNull();
+    expect(roadRibbon?.getAttribute('position').count).toBe(roadSamples.length * 2);
+    roadRibbon?.dispose();
+  });
+
+  it('edits, inserts, deletes, and resets closed coastline spline control points', () => {
+    const store = createDocumentStore();
+    const initialCount =
+      getActiveTerrainRecipeEntry(store).recipe?.ocean.coastlinePointsXzM.length ?? 0;
+    expect(initialCount).toBeGreaterThanOrEqual(4);
+
+    const sel0 = { kind: 'coastline' as const, pointIndex: 0 };
+    const worldPos = getActiveSplinePointWorldPos(store, sel0, () => 0);
+    expect(worldPos).not.toBeNull();
+    expect(worldPos?.y).toBeCloseTo(-28 + 0.55, 2);
+
+    updateSplinePointPosition(store, sel0, 120, 1010);
+    expect(getActiveTerrainRecipeEntry(store).recipe?.ocean.coastlinePointsXzM[0]).toEqual([
+      120, 1010,
+    ]);
+
+    const insertedIdx = insertCoastlineMidpoint(store, 0, [230, 995]);
+    expect(insertedIdx).toBe(1);
+    expect(getActiveTerrainRecipeEntry(store).recipe?.ocean.coastlinePointsXzM.length).toBe(
+      initialCount + 1,
+    );
+
+    const appended = appendSplinePoint(store, sel0, -300, 920);
+    expect(appended).toEqual({ kind: 'coastline', pointIndex: initialCount + 1 });
+
+    const del = deleteActiveSplinePoint(store, appended);
+    expect(del.removed).toBe(true);
+
+    const bounds = computeSplineSelectionBounds(store, { kind: 'coastline' }, () => 0);
+    expect(bounds?.radius).toBeGreaterThan(500);
+
+    resetOceanCoastlineToDefault(store);
+    expect(getActiveTerrainRecipeEntry(store).recipe?.ocean.coastlinePointsXzM.length).toBe(
+      initialCount,
+    );
   });
 });

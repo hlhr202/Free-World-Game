@@ -35,8 +35,20 @@ export const TERRAIN_MATERIAL_FIELD_META: Record<string, FieldMeta> = Object.fro
     txt('法线粗糙度贴图路径', M_TX, 'KTX2 地表法线与粗糙度纹理数组文件路径'),
   ],
   [
+    'materials.*.textures.sedimentAlbedoArrayPath',
+    txt('沉积层颜色贴图路径', M_TX, 'KTX2 沙滩、鹅卵石与淤泥反照率纹理数组路径'),
+  ],
+  [
+    'materials.*.textures.sedimentNormalRoughnessArrayPath',
+    txt('沉积层法线粗糙度路径', M_TX, 'KTX2 沉积层法线与粗糙度纹理数组路径'),
+  ],
+  [
     'materials.*.physicalTextureScalePerM',
     num('每米贴图平铺率', M_TX, '数值越大地面纹理细节越密集', 0.005, 2, 0.005),
+  ],
+  [
+    'materials.*.physicalSedimentScalePerM',
+    num('沉积层每米平铺率', M_TX, '河床与沙滩沉积纹理每米重复密度', 0.02, 4, 0.01),
   ],
   ['materials.*.macroSurface.grass', grp('草地层材质', M_CH, '平缓草地区域的宏观色彩与粗糙度')],
   [

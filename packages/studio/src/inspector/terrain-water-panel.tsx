@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Copy,
+  Crosshair,
   Droplets,
   Eye,
   EyeOff,
@@ -24,16 +25,19 @@ import {
   Separator,
   studioToast,
 } from '@free-world/ui';
+import { roundNum } from '../state/level-actions';
 import {
   clearAllWaterBodies,
   deleteWaterBody,
   duplicateWaterBody,
   renameWaterBody,
+  resetOceanCoastlineToDefault,
   restoreShowcaseWaterBodies,
   toggleWaterBodyEnabled,
   updateActiveOceanConfig,
 } from '../state/water-mutations';
 import { SliderScrubberField, SwitchRow } from './inspector-utils';
+import { SplinePointList } from './spline-point-list';
 import type {
   StudioInspectorTab,
   StudioLogEntry,
@@ -84,7 +88,9 @@ export function TerrainWaterPanel({
   const [renameDraft, setRenameDraft] = useState('');
 
   const ocean = recipe.ocean;
-  const oceanFocused = selection?.kind === 'world' && selection.section === 'water';
+  const coastlineSelected = selection?.kind === 'coastline';
+  const oceanFocused =
+    coastlineSelected || (selection?.kind === 'world' && selection.section === 'water');
 
   const commitRename = (bodyId: string) => {
     renameWaterBody(store, bodyId, renameDraft);
@@ -127,12 +133,51 @@ export function TerrainWaterPanel({
             checked={ocean.enabled}
             onCheckedChange={(enabled) => {
               updateActiveOceanConfig(store, (o) => void (o.enabled = enabled), '切换环岛海洋开关');
-              onLog?.(enabled ? '已启用环岛海洋' : '已关闭环岛海洋（纯内陆模式）', 'info');
+              onLog?.(enabled ? '已启用环岛海洋' : '已停用环岛海洋（纯内陆模式）', 'info');
             }}
           />
 
           {ocean.enabled && (
             <>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  size="xs"
+                  data-testid="studio-edit-coastline-btn"
+                  variant={coastlineSelected ? 'active' : 'secondary'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (coastlineSelected) {
+                      onSelect({ kind: 'world', section: 'water' });
+                    } else {
+                      const nextSel: StudioSelection = { kind: 'coastline', pointIndex: 0 };
+                      onSelect(nextSel);
+                      onActivateSplineTool?.();
+                      onFocusSelection?.(nextSel);
+                      studioToast.info(
+                        '已开启海岸线闭合样条编辑（可拖拽球形节点或按住 Alt+点击线段插点）',
+                      );
+                    }
+                  }}
+                >
+                  <Crosshair className="size-3" />
+                  {coastlineSelected ? '完成海岸线编辑' : '编辑地图海岸线节点'}
+                </Button>
+                <Button
+                  size="xs"
+                  data-testid="studio-reset-coastline-btn"
+                  variant="outline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    resetOceanCoastlineToDefault(store);
+                    studioToast.success('已重置为默认海岛海岸线轮廓');
+                    onLog?.('已重置默认海岸线轮廓', 'info');
+                  }}
+                >
+                  <RotateCcw className="size-3" />
+                  重置默认海岸线
+                </Button>
+              </div>
+
               <SliderScrubberField
                 label="海平面高度"
                 value={ocean.seaLevelM}
@@ -148,10 +193,10 @@ export function TerrainWaterPanel({
               />
               <SliderScrubberField
                 label="远海空气墙半径"
-                description="选中海洋卡片时在三维视口显示虚线边界框"
+                description="选中海洋卡片或编辑海岸线时在三维视口显示虚线边界框"
                 value={ocean.airWallHalfExtentM}
                 min={160}
-                max={792}
+                max={1272}
                 step={2}
                 unit="m"
                 onChange={(v) =>
@@ -165,10 +210,44 @@ export function TerrainWaterPanel({
                 onTransactionEnd={endTx}
               />
               <SliderScrubberField
+                label="滨海缓坡平原宽度"
+                value={ocean.coastalLowlandWidthM}
+                min={40}
+                max={600}
+                step={5}
+                unit="m"
+                onChange={(v) =>
+                  updateActiveOceanConfig(
+                    store,
+                    (o) => void (o.coastalLowlandWidthM = v),
+                    '调整滨海缓坡平原宽度',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整滨海缓坡平原宽度')}
+                onTransactionEnd={endTx}
+              />
+              <SliderScrubberField
+                label="岸线自然微扰"
+                value={ocean.coastlineMicroPerturbM}
+                min={0}
+                max={45}
+                step={0.5}
+                unit="m"
+                onChange={(v) =>
+                  updateActiveOceanConfig(
+                    store,
+                    (o) => void (o.coastlineMicroPerturbM = v),
+                    '调整岸线自然微扰',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整岸线自然微扰')}
+                onTransactionEnd={endTx}
+              />
+              <SliderScrubberField
                 label="海岸沙滩宽度"
                 value={ocean.coastalBeachWidthM}
                 min={0}
-                max={60}
+                max={120}
                 step={0.5}
                 unit="m"
                 onChange={(v) =>
@@ -197,6 +276,75 @@ export function TerrainWaterPanel({
                 onTransactionStart={() => beginTx('调整外海波浪倍率')}
                 onTransactionEnd={endTx}
               />
+
+              {coastlineSelected && (
+                <div
+                  data-testid="studio-coastline-node-editor"
+                  className="flex flex-col gap-2 rounded-md border border-amber-400/40 bg-neutral-950/60 p-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="text-[10.5px] text-amber-200/85">
+                    提示：在 3D 视口拖动黄色球形节点即可塑形海岸线，按住 Alt + 点击海岸线插入中点。
+                  </div>
+                  <SplinePointList
+                    title="闭合海岸线控制点"
+                    points={ocean.coastlinePointsXzM}
+                    selectedPointIndex={selection.pointIndex}
+                    minPoints={4}
+                    step={5}
+                    accentColor="amber"
+                    onSelectPoint={(pointIndex) => {
+                      const nextSel: StudioSelection = { kind: 'coastline', pointIndex };
+                      onSelect(nextSel);
+                      onActivateSplineTool?.();
+                    }}
+                    onAddPoint={() => {
+                      const pts = ocean.coastlinePointsXzM;
+                      const last = pts.at(-1) ?? [0, 900];
+                      const first = pts[0] ?? [last[0] + 100, last[1]];
+                      const mid: [number, number] = [
+                        roundNum((last[0] + first[0]) * 0.5, 1),
+                        roundNum((last[1] + first[1]) * 0.5, 1),
+                      ];
+                      updateActiveOceanConfig(
+                        store,
+                        (o) => void o.coastlinePointsXzM.push(mid),
+                        '新增海岸线控制点',
+                      );
+                      onSelect({ kind: 'coastline', pointIndex: pts.length });
+                    }}
+                    onUpdatePoint={(idx, pt) =>
+                      updateActiveOceanConfig(
+                        store,
+                        (o) => void (o.coastlinePointsXzM[idx] = pt),
+                        '移动海岸线控制点',
+                      )
+                    }
+                    onSwapPoints={(a, b) =>
+                      updateActiveOceanConfig(
+                        store,
+                        (o) => {
+                          const pa = o.coastlinePointsXzM[a];
+                          const pb = o.coastlinePointsXzM[b];
+                          if (!pa || !pb) return;
+                          o.coastlinePointsXzM[a] = pb;
+                          o.coastlinePointsXzM[b] = pa;
+                        },
+                        '调整海岸线节点顺序',
+                      )
+                    }
+                    onDeletePoint={(idx) =>
+                      updateActiveOceanConfig(
+                        store,
+                        (o) => void o.coastlinePointsXzM.splice(idx, 1),
+                        '删除海岸线控制点',
+                      )
+                    }
+                    onScrubStart={() => beginTx('移动海岸线控制点')}
+                    onScrubEnd={endTx}
+                  />
+                </div>
+              )}
 
               <WaterOpticalFields
                 opticalPreset={ocean.opticalPreset}

@@ -12,6 +12,7 @@ import {
   NumberScrubber,
   Switch,
 } from '@free-world/ui';
+import { roundNum } from '../state/level-actions';
 import { SliderScrubberField, useDocumentState } from './inspector-utils';
 import { TerrainLandformErosionPanels } from './terrain-landform-panel';
 import { TerrainMaterialPanel } from './terrain-material-panel';
@@ -91,7 +92,7 @@ export function TerrainEnvInspector({
     const nextIdx = recipe.constraints.length;
     const prefix = kind === 'Road' ? 'road' : 'flatten_zone';
     const nextId = `${prefix}_${nextIdx + 1}`;
-    const points: [number, number][] =
+    const rawPts: ReadonlyArray<readonly [number, number]> =
       kind === 'Road'
         ? [
             [-60, -40],
@@ -102,19 +103,26 @@ export function TerrainEnvInspector({
             [-20, -20],
             [20, 20],
           ];
+    const halfWidthM = kind === 'Road' ? 5.5 : 16;
+    const nodes = rawPts.map(([x, z]) => ({
+      xzM: [x, z] as [number, number],
+      elevationM: roundNum(engineHost ? engineHost.sampleTerrainHeight(x, z) : 0, 2),
+      halfWidthM,
+    }));
     updateRecipe(
       (r) =>
         void r.constraints.push({
           id: nextId,
           kind,
-          pointsXzM: points,
-          radiusM: kind === 'Road' ? 6 : 16,
-          blendM: kind === 'Road' ? 4 : 8,
-          targetHeightM: 0,
+          nodes,
+          blendM: kind === 'Road' ? 4.5 : 8,
+          cutSlopeRatio: 2.7,
+          fillSlopeRatio: 2.3,
+          roundingM: 8.0,
         }),
       kind === 'Road' ? '新增地形道路' : '新增平整场地',
     );
-    onSelect({ kind: 'constraint', constraintIndex: nextIdx, pointIndex: 0 });
+    onSelect({ kind: 'constraint', constraintIndex: nextIdx, pointIndex: 0, handlePart: 'center' });
     onActivateSplineTool?.();
     onLog?.(`已创建${CONSTRAINT_TYPE_CN[kind]}「${nextId}」`, 'success');
   };
@@ -277,12 +285,18 @@ export function TerrainEnvInspector({
                           <Button
                             size="xs"
                             variant="ghost"
+                            data-testid={`constraint-edit-nodes-btn-${idx}`}
                             onClick={() => {
-                              onSelect({ kind: 'constraint', constraintIndex: idx, pointIndex: 0 });
+                              onSelect({
+                                kind: 'constraint',
+                                constraintIndex: idx,
+                                pointIndex: 0,
+                                handlePart: 'center',
+                              });
                               onTabChange('node');
                             }}
                           >
-                            节点 ({c.pointsXzM.length})
+                            节点 ({c.nodes.length})
                           </Button>
                           <Button
                             size="icon"
@@ -303,22 +317,7 @@ export function TerrainEnvInspector({
 
                       <div className="grid grid-cols-3 gap-1.5">
                         <NumberScrubber
-                          label="宽"
-                          unit="m"
-                          min={0.5}
-                          max={80}
-                          step={0.5}
-                          value={c.radiusM}
-                          onChange={(v) =>
-                            updateRecipe((r) => {
-                              if (r.constraints[idx]) r.constraints[idx].radiusM = v;
-                            }, '调整路面半宽')
-                          }
-                          onScrubStart={() => beginTx('调整路面半宽')}
-                          onScrubEnd={endTx}
-                        />
-                        <NumberScrubber
-                          label="坡"
+                          label="融合"
                           unit="m"
                           min={0}
                           max={80}
@@ -327,24 +326,38 @@ export function TerrainEnvInspector({
                           onChange={(v) =>
                             updateRecipe((r) => {
                               if (r.constraints[idx]) r.constraints[idx].blendM = v;
-                            }, '调整边坡过渡')
+                            }, '调整路肩融合宽度')
                           }
-                          onScrubStart={() => beginTx('调整边坡过渡')}
+                          onScrubStart={() => beginTx('调整路肩融合宽度')}
                           onScrubEnd={endTx}
                         />
                         <NumberScrubber
-                          label="高"
-                          unit="m"
-                          min={-80}
-                          max={260}
-                          step={0.2}
-                          value={c.targetHeightM}
+                          label="挖坡"
+                          min={0.5}
+                          max={8}
+                          step={0.1}
+                          value={c.cutSlopeRatio}
                           onChange={(v) =>
                             updateRecipe((r) => {
-                              if (r.constraints[idx]) r.constraints[idx].targetHeightM = v;
-                            }, '调整目标高度')
+                              if (r.constraints[idx]) r.constraints[idx].cutSlopeRatio = v;
+                            }, '调整挖方切坡坡比')
                           }
-                          onScrubStart={() => beginTx('调整目标高度')}
+                          onScrubStart={() => beginTx('调整挖方切坡坡比')}
+                          onScrubEnd={endTx}
+                        />
+                        <NumberScrubber
+                          label="圆角"
+                          unit="m"
+                          min={0}
+                          max={40}
+                          step={0.5}
+                          value={c.roundingM}
+                          onChange={(v) =>
+                            updateRecipe((r) => {
+                              if (r.constraints[idx]) r.constraints[idx].roundingM = v;
+                            }, '调整边坡圆角宽度')
+                          }
+                          onScrubStart={() => beginTx('调整边坡圆角宽度')}
                           onScrubEnd={endTx}
                         />
                       </div>

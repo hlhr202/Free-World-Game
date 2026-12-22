@@ -1,3 +1,4 @@
+import { WebGPUCoordinateSystem } from 'three/webgpu';
 import type { EditorHandle, EditorMode } from '../core/editor-host';
 import type { QualityTier } from '../rendering/quality';
 import {
@@ -90,6 +91,7 @@ export function createEngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasEl
         -halfH,
         camera.near,
         camera.far,
+        WebGPUCoordinateSystem,
       );
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       return;
@@ -386,6 +388,7 @@ export function createEngineHost<TViewport = HTMLElement, TCanvas = HTMLCanvasEl
     ),
     isAutoTerrainRebuildEnabled: () => opts.terrainRebuild.isAutoRebuildEnabled(),
     getDiagnosticsSnapshot: () => opts.getDiagnosticsSnapshot(),
+    resetRenderProfilePeaks: () => opts.onResetRenderProfilePeaks?.(),
 
     attachEditorHandle(handle: EditorHandle | null): void {
       editorHandle = handle;

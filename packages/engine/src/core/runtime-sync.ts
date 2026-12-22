@@ -15,10 +15,11 @@ import type {
   SparseFoliageSystem,
 } from '../rendering/foliage/sparse-foliage';
 import type { QualityTier } from '../rendering/quality';
-import { WebGPUCapabilityError } from '../rendering/render-pipeline';
+import { WebGPUCapabilityError, type WebGPUDeviceLossReport } from '../rendering/render-pipeline';
+import type { RenderProfileSnapshot } from '../rendering/render-stage-profiler';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
 import type { WaterSystem, WaterSystemDiagnostics } from '../rendering/water/water-system';
-import { badgeVariants, shadcnSurface } from '../ui/variants';
+import { badgeVariants, buttonVariants, shadcnSurface } from '../ui/variants';
 import type { LiveDebugSnapshot } from './live-debug-bridge';
 import { serializeCloudProceduralNoiseSignature } from '../workers/cloud-noise-generator';
 import type { TerrainHotRebuildController } from './terrain-hot-rebuild';
@@ -62,6 +63,99 @@ export function renderWebGPUFailureOverlay(container: HTMLElement, err: unknown)
   }
   banner.append(card);
   container.append(banner);
+}
+
+export interface WebGPUDeviceLostOverlayOptions {
+  readonly container: HTMLElement;
+  readonly report: WebGPUDeviceLossReport;
+  readonly hasUnsavedDrafts: boolean;
+  readonly isStudioOpen: boolean;
+  readonly onOpenStudio?: (() => void) | undefined;
+  readonly onReloadPage?: (() => void) | undefined;
+}
+
+export function renderWebGPUDeviceLostOverlay(
+  options: WebGPUDeviceLostOverlayOptions,
+): HTMLElement {
+  const existing = options.container.querySelector('[data-testid="webgpu-device-lost-banner"]');
+  existing?.remove();
+
+  const banner = document.createElement('div');
+  banner.setAttribute('role', 'alert');
+  banner.dataset['testid'] = 'webgpu-device-lost-banner';
+  banner.className =
+    'pointer-events-none fixed inset-x-0 bottom-4 z-[95] flex justify-center px-4 text-foreground';
+
+  const card = document.createElement('div');
+  card.className = `${shadcnSurface.card} pointer-events-auto w-full max-w-[560px] border-destructive/45 p-5`;
+
+  const badge = document.createElement('span');
+  badge.className = `${badgeVariants({ variant: 'destructive' })} mb-2.5`;
+  badge.textContent = options.report.isSystemGpuResetVictim
+    ? 'WebGPU 设备被动断开 (InnocentVictim)'
+    : 'WebGPU 设备已断开';
+
+  const heading = document.createElement('h2');
+  heading.textContent = 'WebGPU 渲染上下文已终止，实时画面已安全暂停';
+  heading.className = 'mb-1.5 text-base font-semibold tracking-tight text-foreground';
+
+  const summary = document.createElement('p');
+  summary.className = 'mb-2 text-xs leading-relaxed text-muted-foreground';
+  summary.textContent = options.report.isSystemGpuResetVictim
+    ? '检测到系统其他进程触发了 GPU 硬件重置，浏览器已丢弃当前页面的命令缓冲并销毁 WebGPU 设备。'
+    : '浏览器报告当前 WebGPU 设备已丢失，渲染提交与时间戳采样已自动停止。';
+
+  card.append(badge, heading, summary);
+
+  if (options.hasUnsavedDrafts) {
+    const draftNotice = document.createElement('p');
+    draftNotice.className =
+      'mb-2.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200';
+    draftNotice.textContent = options.isStudioOpen
+      ? '未保存的工作台草稿仍保留在内存中，可先在工作台保存草稿，再点击下方按钮重新加载页面。'
+      : '检测到内存中存在未保存草稿，可先打开工作台执行保存，再重新加载页面恢复渲染。';
+    card.append(draftNotice);
+  }
+
+  const detailEl = document.createElement('p');
+  detailEl.textContent = `${options.report.message} (reason: ${options.report.reason ?? 'unknown'})`;
+  detailEl.className =
+    'mb-3 max-h-24 overflow-auto rounded-md border border-border bg-neutral-900/75 p-2 font-mono text-[11px] leading-relaxed text-muted-foreground';
+  card.append(detailEl);
+
+  const actionsRow = document.createElement('div');
+  actionsRow.className = 'flex flex-wrap items-center justify-end gap-2';
+
+  if (options.hasUnsavedDrafts && !options.isStudioOpen && options.onOpenStudio) {
+    const openStudioBtn = document.createElement('button');
+    openStudioBtn.type = 'button';
+    openStudioBtn.dataset['testid'] = 'webgpu-device-lost-open-studio';
+    openStudioBtn.className = buttonVariants({ variant: 'outline', size: 'sm' });
+    openStudioBtn.textContent = '打开工作台保存草稿';
+    openStudioBtn.addEventListener('click', () => {
+      options.onOpenStudio?.();
+    });
+    actionsRow.append(openStudioBtn);
+  }
+
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.dataset['testid'] = 'webgpu-device-lost-reload';
+  reloadBtn.className = buttonVariants({ variant: 'default', size: 'sm' });
+  reloadBtn.textContent = '重新加载恢复渲染';
+  reloadBtn.addEventListener('click', () => {
+    if (options.onReloadPage) {
+      options.onReloadPage();
+    } else {
+      window.location.reload();
+    }
+  });
+  actionsRow.append(reloadBtn);
+
+  card.append(actionsRow);
+  banner.append(card);
+  options.container.append(banner);
+  return banner;
 }
 
 const SAVE_KEY_TO_DOMAIN: Record<string, AuthoringDomain> = Object.fromEntries(
@@ -329,6 +423,8 @@ export interface DebugSnapshotInputs {
   sparse: SparseFoliageDiagnostics;
   gameplay: GameplayDiagnosticsSnapshot;
   waterDiag?: WaterSystemDiagnostics | undefined;
+  renderProfile?: RenderProfileSnapshot | undefined;
+  deviceLost?: WebGPUDeviceLossReport | null | undefined;
   editorOpen: boolean;
   playMode: boolean;
 }
@@ -378,6 +474,8 @@ export function buildLiveDebugSnapshot(inp: DebugSnapshotInputs): LiveDebugSnaps
       playerWaterMode: inp.gameplay.playerWaterMode,
       activeRippleImpulses: waterDiag?.activeRippleImpulses ?? 0,
     },
+    renderProfile: inp.renderProfile,
+    deviceLost: inp.deviceLost ?? null,
     editorMode: {
       editorOpen: inp.editorOpen,
       playMode: inp.playMode,

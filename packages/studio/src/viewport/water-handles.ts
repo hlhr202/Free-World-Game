@@ -1,7 +1,9 @@
 import {
   BoxGeometry,
+  BufferAttribute,
   BufferGeometry,
   DoubleSide,
+  DynamicDrawUsage,
   Float32BufferAttribute,
   Group,
   Line,
@@ -25,6 +27,7 @@ import { detectRiverConfluence, resolveLakeEffectiveElevationM } from '../state/
 import { LAKE_ELEVATION_HANDLE_LIFT_M, type SplineHandleTag } from './spline-mutations';
 import {
   buildClosedBasinPreviewGeometry,
+  buildCoastlineRibbonPreviewGeometry,
   buildOceanAirWallBoundaryLine,
   buildRiverFlowChevrons,
   buildRiverRibbonPreviewGeometry,
@@ -41,10 +44,13 @@ import {
 const LAKE_COLOR = 0x22d3ee;
 const RIVER_COLOR = 0x38bdf8;
 const ISLAND_COLOR = 0x34d399;
+const COASTLINE_COLOR = 0xfde047;
 const ELEVATION_HANDLE_COLOR = 0xfef08a;
 const WIDTH_WING_HANDLE_COLOR = 0xfb923c;
 const SELECTED_HANDLE_COLOR = 0xffffff;
 const DRAFT_COLOR = 0x67e8f9;
+
+const MIN_DYNAMIC_CHEVRON_CAPACITY_FLOATS = 96;
 
 interface AnimatedRiverOverlay {
   readonly samples: readonly SampledRiverPoint[];
@@ -53,10 +59,61 @@ interface AnimatedRiverOverlay {
   readonly rapidLine: LineSegments;
 }
 
-function updateSegmentLinePositions(line: LineSegments, positions: number[]): void {
+function computeChevronBufferCapacityFloats(requiredFloats: number): number {
+  let capacity = MIN_DYNAMIC_CHEVRON_CAPACITY_FLOATS;
+  while (capacity < requiredFloats) {
+    capacity *= 2;
+  }
+  return capacity;
+}
+
+export function updateSegmentLinePositions(line: LineSegments, positions: readonly number[]): void {
   const geo = line.geometry;
-  geo.setAttribute('position', new Float32BufferAttribute(positions, 3));
-  geo.computeBoundingSphere();
+  const vertexCount = Math.floor(positions.length / 6) * 2;
+  if (vertexCount < 2) {
+    geo.setDrawRange(0, 0);
+    line.visible = false;
+    return;
+  }
+
+  const usedFloats = vertexCount * 3;
+  let positionAttr = geo.getAttribute('position') as BufferAttribute | undefined;
+  if (!positionAttr || positionAttr.array.length < usedFloats) {
+    positionAttr?.dispatchEvent({ type: 'dispose' });
+    const nextBuffer = new Float32Array(computeChevronBufferCapacityFloats(usedFloats));
+    positionAttr = new BufferAttribute(nextBuffer, 3);
+    positionAttr.setUsage(DynamicDrawUsage);
+    geo.setAttribute('position', positionAttr);
+  }
+
+  const targetArray = positionAttr.array as Float32Array;
+  for (let i = 0; i < usedFloats; i += 1) {
+    targetArray[i] = positions[i] ?? 0;
+  }
+  positionAttr.clearUpdateRanges();
+  positionAttr.addUpdateRange(0, usedFloats);
+  positionAttr.needsUpdate = true;
+  geo.setDrawRange(0, vertexCount);
+  line.visible = true;
+}
+
+function createDynamicChevronLineSegments(
+  initialPositions: readonly number[],
+  color: number,
+  opacity: number,
+): LineSegments {
+  const geo = new BufferGeometry();
+  const initialBuffer = new Float32Array(
+    computeChevronBufferCapacityFloats(initialPositions.length),
+  );
+  const positionAttr = new BufferAttribute(initialBuffer, 3);
+  positionAttr.setUsage(DynamicDrawUsage);
+  geo.setAttribute('position', positionAttr);
+  const mat = new LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
+  const line = new LineSegments(geo, mat);
+  line.frustumCulled = false;
+  updateSegmentLinePositions(line, initialPositions);
+  return line;
 }
 
 function disposeMaterial(mat: Material | Material[]): void {
@@ -115,13 +172,24 @@ export class EditorWaterOverlaySystem {
     color: number,
     opacity: number,
     asSegments = false,
-  ): Line | LineSegments {
+  ): Line | LineSegments | null {
+    if (coords.length < 6) return null;
     const geo = new BufferGeometry();
     geo.setAttribute('position', new Float32BufferAttribute(coords, 3));
     const mat = new LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
     const obj = asSegments ? new LineSegments(geo, mat) : new Line(geo, mat);
     this.group.add(obj);
     return obj;
+  }
+
+  private addDynamicChevronLine(
+    initialPositions: readonly number[],
+    color: number,
+    opacity: number,
+  ): LineSegments {
+    const line = createDynamicChevronLineSegments(initialPositions, color, opacity);
+    this.group.add(line);
+    return line;
   }
 
   private addHandleMesh(
@@ -251,24 +319,21 @@ export class EditorWaterOverlaySystem {
       );
 
       const batch = buildRiverFlowChevrons(samples, this.lastScrollSec);
-      const slowLine = this.addLineFromCoords(
+      const slowLine = this.addDynamicChevronLine(
         batch.slowPositions,
         FLOW_COLOR_SLOW_HEX,
         active ? 0.95 : 0.72,
-        true,
-      ) as LineSegments;
-      const moderateLine = this.addLineFromCoords(
+      );
+      const moderateLine = this.addDynamicChevronLine(
         batch.moderatePositions,
         FLOW_COLOR_MODERATE_HEX,
         active ? 0.95 : 0.72,
-        true,
-      ) as LineSegments;
-      const rapidLine = this.addLineFromCoords(
+      );
+      const rapidLine = this.addDynamicChevronLine(
         batch.rapidPositions,
         FLOW_COLOR_RAPID_HEX,
         active ? 1.0 : 0.78,
-        true,
-      ) as LineSegments;
+      );
       this.animatedRivers.push({ samples, slowLine, moderateLine, rapidLine });
     }
 
@@ -333,6 +398,58 @@ export class EditorWaterOverlaySystem {
     });
   }
 
+  private buildCoastlineOverlay(recipe: TerrainRecipe, selection: StudioSelection): void {
+    const ocean = recipe.ocean;
+    if (!ocean.enabled || ocean.coastlinePointsXzM.length < 4) return;
+    const active = selection?.kind === 'coastline';
+    const seaY = ocean.seaLevelM;
+
+    const halfBandM = Math.max(12, ocean.coastalBeachWidthM * 1.4);
+    const ribbonGeo = buildCoastlineRibbonPreviewGeometry(
+      ocean.coastlinePointsXzM,
+      seaY,
+      halfBandM,
+      0.28,
+    );
+    if (ribbonGeo) {
+      const ribbonMat = new MeshBasicMaterial({
+        color: COASTLINE_COLOR,
+        transparent: true,
+        opacity: active ? 0.34 : 0.16,
+        side: DoubleSide,
+        depthWrite: false,
+      });
+      this.group.add(new Mesh(ribbonGeo, ribbonMat));
+    }
+
+    const ring = sampleCentripetalCatmullRom(ocean.coastlinePointsXzM, true, 10);
+    if (ring.length >= 2) {
+      const coords: number[] = [];
+      for (const [x, z] of ring) coords.push(x, seaY + 0.45, z);
+      const first = ring[0];
+      if (first) coords.push(first[0], seaY + 0.45, first[1]);
+      this.addLineFromCoords(coords, COASTLINE_COLOR, active ? 0.98 : 0.68);
+    }
+
+    ocean.coastlinePointsXzM.forEach(([x, z], pointIndex) => {
+      const ptSelected =
+        active &&
+        (selection.pointIndex === undefined
+          ? pointIndex === 0
+          : selection.pointIndex === pointIndex);
+      this.addHandleMesh(
+        this.sphereGeo,
+        x,
+        seaY + 0.55,
+        z,
+        COASTLINE_COLOR,
+        ptSelected,
+        active ? 3.2 : 2.1,
+        { kind: 'coastline', pointIndex },
+      );
+    });
+  }
+
   private buildCreationDraftOverlay(
     mode: WaterCreationMode,
     draftPoints: ReadonlyArray<readonly [number, number]>,
@@ -380,11 +497,14 @@ export class EditorWaterOverlaySystem {
 
     const showOceanBox =
       recipe.ocean.enabled &&
-      (forceOceanBox || (selection?.kind === 'world' && selection.section === 'water'));
+      (forceOceanBox ||
+        selection?.kind === 'coastline' ||
+        (selection?.kind === 'world' && selection.section === 'water'));
     if (showOceanBox) {
       this.group.add(
         buildOceanAirWallBoundaryLine(recipe.ocean.airWallHalfExtentM, recipe.ocean.seaLevelM),
       );
+      this.buildCoastlineOverlay(recipe, selection);
     }
 
     for (const body of recipe.waterBodies) {

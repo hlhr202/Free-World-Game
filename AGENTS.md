@@ -10,6 +10,7 @@
 
 - Agent 的工作目标是在不堆积历史包袱的前提下高速自主推进迭代：独立完成上下文调研、旧结构重构、功能实现、静态门禁与单测（`pnpm check && pnpm test`）、运行时真实验证及文档同步改写。
 - **运行时真实验证**：凡涉及 WebGPU 渲染、TSL 着色器、Rapier3D 物理、角色动作与战斗数值、地形生成 Worker 或 Studio 界面交互的改动，不得仅满足于编译通过；必须主动使用开发服务器实时调试接口（`/__debug/health`、`/__debug/snapshot`、`/__debug/command`、`/__debug/screenshot`）或运行 Playwright WebGPU 端到端测试，核对真实画面输出、运行状态快照与帧耗时后再交付。
+- **渲染子流程强制接入阶段延迟监控**：凡新增或重构任何 WebGPU Render Pass、Compute Pass 或逐帧渲染子系统，必须在资源创建处通过 [render-stage-profiler.ts](./packages/engine/src/rendering/render-stage-profiler.ts)（`tagRenderStageResource`、`registerRenderStageOwner` 或 `measureCpuStage`）登记具名阶段标识，并在运行时验证中确认 `/__debug/snapshot` 的 `renderProfile.unclassifiedPassCount === 0`，保证所有子流程的 GPU 硬件时间戳与 CPU 编码耗时在调试接口与 Studio「性能监控」面板中实时可观测。
 - **将经验转化为自动检查**：修复隐蔽缺陷或理清隐含前置条件后，优先将其固化为单元测试、更严格的 TypeScript 类型约束或静态检查规则，由机器在后续迭代中自动拦截同类问题，禁止在文档中堆砌踩坑记录。
 
 ## 3. 代码表达、文件体量与严格 TypeScript

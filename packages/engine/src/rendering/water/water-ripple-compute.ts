@@ -42,6 +42,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import type { ResolvedQualityPolicy } from '../quality';
+import { RENDER_STAGES, tagRenderStageResource } from '../render-stage-profiler';
 
 export const WATER_RIPPLE_RESOLUTION = 256;
 export const WATER_RIPPLE_WINDOW_SIZE_M = 32.0;
@@ -50,6 +51,7 @@ export const WATER_RIPPLE_MAX_IMPULSES = 16;
 
 const PDE_FIXED_STEP_SEC = 1 / 60;
 const PDE_MAX_SUBSTEPS_PER_FRAME = 2;
+const PDE_ACTIVE_DECAY_STEPS = 360;
 const PDE_WAVE_SPEED_SQ = 0.22;
 const PDE_DAMPING_GAMMA = 0.986;
 const PDE_HEIGHT_CLAMP_M = 0.35;
@@ -125,7 +127,8 @@ export class WaterRippleCompute {
   );
   readonly uAnalyticImpulseCount = uniform(0);
 
-  private readonly uShiftAndMeta = uniform(new Vector4(0, 0, 0, WATER_RIPPLE_RESOLUTION));
+  private readonly uShiftAndMetaA = uniform(new Vector4(0, 0, 0, WATER_RIPPLE_RESOLUTION));
+  private readonly uShiftAndMetaB = uniform(new Vector4(0, 0, 0, WATER_RIPPLE_RESOLUTION));
   private readonly uDomain = uniform(new Vector4(-800, -800, 1600, 1600));
   private readonly uGridAndOcean = uniform(new Vector4(513, 512, -28.0, 1.0));
   private readonly pingTexture: StorageTexture;
@@ -140,6 +143,7 @@ export class WaterRippleCompute {
   private prevOriginTexelZ: number | null = null;
   private pingIsCurrent = true;
   private stepAccumulatorSec = 0;
+  private remainingActiveSteps = 0;
   private lastActiveImpulseCount = 0;
   private disposed = false;
 
@@ -147,6 +151,7 @@ export class WaterRippleCompute {
     this.pingTexture = createRippleStorageTexture('WaterRippleStateA');
     this.pongTexture = createRippleStorageTexture('WaterRippleStateB');
     this.outputSamplerNode = texture<'vec4'>(this.pingTexture);
+    this.outputSamplerNode.mergeable = false;
     this.impulseAttr = new StorageBufferAttribute(
       new Float32Array(WATER_RIPPLE_MAX_IMPULSES * 8),
       4,
@@ -155,15 +160,19 @@ export class WaterRippleCompute {
     this.stepAtoB = this.buildStepCompute(
       this.pingTexture,
       this.pongTexture,
+      this.uShiftAndMetaA,
       heightTexNode,
       waterFieldTexNode,
     );
     this.stepBtoA = this.buildStepCompute(
       this.pongTexture,
       this.pingTexture,
+      this.uShiftAndMetaB,
       heightTexNode,
       waterFieldTexNode,
     );
+    tagRenderStageResource(this.stepAtoB, RENDER_STAGES.waterRippleCompute);
+    tagRenderStageResource(this.stepBtoA, RENDER_STAGES.waterRippleCompute);
   }
 
   getRippleTextureNode(): TexVec4 {
@@ -259,10 +268,17 @@ export class WaterRippleCompute {
       impulseArr[base + 7] = 0;
     }
     this.queuedImpulses.length = 0;
-    this.impulseAttr.needsUpdate = true;
+    if (impulseCount > 0) {
+      this.impulseAttr.needsUpdate = true;
+      this.remainingActiveSteps = PDE_ACTIVE_DECAY_STEPS;
+    }
     this.uAnalyticImpulseCount.value = impulseCount;
 
     if (!quality.water.enabled || quality.water.rippleMode !== 'pde') {
+      return;
+    }
+    if (this.remainingActiveSteps <= 0) {
+      this.stepAccumulatorSec = 0;
       return;
     }
 
@@ -275,18 +291,29 @@ export class WaterRippleCompute {
     } else if (impulseCount > 0 || shift.shiftTexelX !== 0 || shift.shiftTexelZ !== 0) {
       substeps = 1;
     }
+    if (substeps <= 0) {
+      return;
+    }
 
     const groups = Math.ceil(WATER_RIPPLE_RESOLUTION / 8);
+    const batchedKernels: ComputeNode[] = [];
     for (let step = 0; step < substeps; step++) {
-      this.uShiftAndMeta.value.set(
+      this.remainingActiveSteps = Math.max(0, this.remainingActiveSteps - 1);
+      const restClearKeepFactor = this.remainingActiveSteps === 0 ? 0.0 : 1.0;
+      const targetUniform = this.pingIsCurrent ? this.uShiftAndMetaA : this.uShiftAndMetaB;
+      targetUniform.value.set(
         step === 0 ? shift.shiftTexelX : 0,
         step === 0 ? shift.shiftTexelZ : 0,
         step === 0 ? impulseCount : 0,
-        WATER_RIPPLE_RESOLUTION,
+        restClearKeepFactor,
       );
-      const kernel = this.pingIsCurrent ? this.stepAtoB : this.stepBtoA;
-      void renderer.compute(kernel, [groups, groups, 1]);
+      batchedKernels.push(this.pingIsCurrent ? this.stepAtoB : this.stepBtoA);
       this.pingIsCurrent = !this.pingIsCurrent;
+    }
+    if (batchedKernels.length === 1 && batchedKernels[0]) {
+      void renderer.compute(batchedKernels[0], [groups, groups, 1]);
+    } else {
+      void renderer.compute(batchedKernels, [groups, groups, 1]);
     }
     this.outputSamplerNode.value = this.pingIsCurrent ? this.pingTexture : this.pongTexture;
   }
@@ -294,6 +321,7 @@ export class WaterRippleCompute {
   private buildStepCompute(
     srcTex: StorageTexture,
     dstTex: StorageTexture,
+    shiftAndMetaUniform: typeof this.uShiftAndMetaA,
     heightTexNode: TexVec4,
     waterFieldTexNode: TexVec4,
   ): ComputeNode {
@@ -331,8 +359,8 @@ export class WaterRippleCompute {
         const ix = int(gx);
         const iz = int(gz);
         const maxIdx = int(WATER_RIPPLE_RESOLUTION - 1);
-        const shiftX = int(this.uShiftAndMeta.x);
-        const shiftZ = int(this.uShiftAndMeta.y);
+        const shiftX = int(shiftAndMetaUniform.x);
+        const shiftZ = int(shiftAndMetaUniform.y);
         const srcX = ix.add(shiftX);
         const srcZ = iz.add(shiftZ);
 
@@ -394,11 +422,13 @@ export class WaterRippleCompute {
             float(PDE_EDGE_ABSORB_TEXELS),
             min(borderDistX, borderDistZ),
           );
-          const damping = mix(float(0.82), float(PDE_DAMPING_GAMMA), edgeMask);
+          const damping = mix(float(0.82), float(PDE_DAMPING_GAMMA), edgeMask).mul(
+            shiftAndMetaUniform.w,
+          );
 
           const hNext = hCurr.mul(2.0).sub(hPrev).add(cSq.mul(laplacian)).mul(damping).toVar();
 
-          const impulseCount = int(this.uShiftAndMeta.z);
+          const impulseCount = int(shiftAndMetaUniform.z);
           If(impulseCount.greaterThan(int(0)), () => {
             Loop(
               { start: int(0), end: int(WATER_RIPPLE_MAX_IMPULSES), type: 'int', condition: '<' },

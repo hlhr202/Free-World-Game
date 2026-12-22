@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, Cloud, Dices, Loader2, RotateCcw, Sparkles, Sun, Wind } from 'lucide-react';
+import { Clock, Cloud, Dices, Loader2, Moon, RotateCcw, Sparkles, Sun, Wind } from 'lucide-react';
 import type { CloudNoiseBuildState, EngineHost } from '@free-world/engine';
 import {
   DEFAULT_CLOUD_PROCEDURAL_NOISE,
@@ -56,6 +56,7 @@ export function TerrainSkyPanel({
   const cloud = envCat.clouds[cloudKey] ?? Object.values(envCat.clouds)[0];
   const cloudNoise = envCat.cloudNoise;
 
+  const [, setHostRev] = useState(0);
   const [cloudNoiseState, setCloudNoiseState] = useState<CloudNoiseBuildState>(
     () =>
       engineHost?.getCloudNoiseBuildState() ?? {
@@ -69,7 +70,12 @@ export function TerrainSkyPanel({
     if (!engineHost) {
       return undefined;
     }
-    return engineHost.subscribeCloudNoiseBuildState((next) => setCloudNoiseState(next));
+    const unsubHost = engineHost.subscribe(() => setHostRev((n) => n + 1));
+    const unsubCloud = engineHost.subscribeCloudNoiseBuildState((next) => setCloudNoiseState(next));
+    return () => {
+      unsubHost();
+      unsubCloud();
+    };
   }, [engineHost]);
 
   const updateCloudNoise = (
@@ -97,10 +103,12 @@ export function TerrainSkyPanel({
   const currentNormTime = engineHost?.getTimeOfDay() ?? tod?.startNormalizedTime ?? 0.25;
   const activeKeyframeIndex = useMemo(() => {
     if (!tod || tod.keyframes.length === 0) return 0;
+    const wrapped = ((currentNormTime % 1) + 1) % 1;
     let bestIdx = 0;
     let bestDist = Infinity;
     tod.keyframes.forEach((kf, idx) => {
-      const dist = Math.abs(kf.normalizedTime - currentNormTime);
+      const raw = Math.abs(kf.normalizedTime - wrapped);
+      const dist = Math.min(raw, 1 - raw);
       if (dist < bestDist) {
         bestDist = dist;
         bestIdx = idx;
@@ -109,7 +117,8 @@ export function TerrainSkyPanel({
     return bestIdx;
   }, [tod, currentNormTime]);
 
-  const activeSample = tod?.keyframes[activeKeyframeIndex]?.sample;
+  const activeKeyframe = tod?.keyframes[activeKeyframeIndex];
+  const activeSample = activeKeyframe?.sample;
 
   return (
     <AccordionItem value="sky-clouds">
@@ -484,6 +493,88 @@ export function TerrainSkyPanel({
             onTransactionStart={() => beginTx('调整大气雾效浓度')}
             onTransactionEnd={endTx}
           />
+        )}
+
+        {activeSample && activeKeyframe && (
+          <>
+            <Separator />
+            <div data-testid="studio-moonlight-controls" className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <Moon className="size-3.5 text-sky-300" />
+                  <span>夜间月光照明</span>
+                </span>
+                <span className="font-mono text-[10.5px] text-muted-foreground">
+                  关键帧 {formatClock24(activeKeyframe.normalizedTime)}
+                </span>
+              </div>
+              <SliderScrubberField
+                label="月光照度"
+                value={activeSample.moon.illuminanceLux}
+                min={0}
+                max={1.5}
+                step={0.01}
+                unit="lux"
+                precision={2}
+                onChange={(v) =>
+                  store.getState().updateDraft(
+                    'environment',
+                    (draft) => {
+                      const t = draft.timeOfDay[todKey] ?? Object.values(draft.timeOfDay)[0];
+                      const kf = t?.keyframes[activeKeyframeIndex];
+                      if (kf) kf.sample.moon.illuminanceLux = v;
+                    },
+                    '调整夜间月光照度',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整夜间月光照度')}
+                onTransactionEnd={endTx}
+              />
+              <SliderScrubberField
+                label="月相盈亏"
+                value={activeSample.moon.phase}
+                min={0}
+                max={1}
+                step={0.01}
+                precision={2}
+                onChange={(v) =>
+                  store.getState().updateDraft(
+                    'environment',
+                    (draft) => {
+                      const t = draft.timeOfDay[todKey] ?? Object.values(draft.timeOfDay)[0];
+                      const kf = t?.keyframes[activeKeyframeIndex];
+                      if (kf) kf.sample.moon.phase = v;
+                    },
+                    '调整月相盈亏',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整月相盈亏')}
+                onTransactionEnd={endTx}
+              />
+              <SliderScrubberField
+                label="月亮高度角"
+                value={activeSample.moon.elevationDeg}
+                min={-90}
+                max={90}
+                step={0.5}
+                unit="°"
+                precision={1}
+                onChange={(v) =>
+                  store.getState().updateDraft(
+                    'environment',
+                    (draft) => {
+                      const t = draft.timeOfDay[todKey] ?? Object.values(draft.timeOfDay)[0];
+                      const kf = t?.keyframes[activeKeyframeIndex];
+                      if (kf) kf.sample.moon.elevationDeg = v;
+                    },
+                    '调整月亮高度角',
+                  )
+                }
+                onTransactionStart={() => beginTx('调整月亮高度角')}
+                onTransactionEnd={endTx}
+              />
+            </div>
+          </>
         )}
 
         {sky && (

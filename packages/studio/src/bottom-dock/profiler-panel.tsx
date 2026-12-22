@@ -3,14 +3,23 @@ import {
   Activity,
   Cpu,
   Gauge,
+  Layers,
   Mountain,
+  RotateCcw,
   Shield,
   Sparkles,
   Sprout,
   Trees,
   Waves,
 } from 'lucide-react';
-import type { EngineHost, LiveDebugSnapshot, QualityTier } from '@free-world/engine';
+import type {
+  EngineHost,
+  LiveDebugSnapshot,
+  QualityTier,
+  RenderProfileSnapshot,
+  RenderStageCategory,
+  RenderStageTimingEntry,
+} from '@free-world/engine';
 import { Badge, Button, Progress, ScrollArea } from '@free-world/ui';
 
 export interface ProfilerPanelProps {
@@ -31,6 +40,169 @@ const ENCOUNTER_PHASE_CN: Record<string, string> = {
   completed: '目标已完成',
   defeated: '玩家倒地',
 };
+
+const STAGE_CATEGORY_LABELS_CN: Record<RenderStageCategory, string> = {
+  'host-cpu': 'CPU 主循环',
+  compute: 'Compute',
+  shadow: '阴影',
+  geometry: '主几何',
+  lighting: '光照反射',
+  atmosphere: '云水大气',
+  post: '后处理',
+};
+
+function RenderStageBreakdownCard({
+  profile,
+  onResetPeaks,
+}: {
+  profile: RenderProfileSnapshot;
+  onResetPeaks: () => void;
+}) {
+  const hostStages = profile.stages.filter((stage) => stage.category === 'host-cpu');
+  const gpuStages = profile.stages
+    .filter(
+      (stage) =>
+        stage.category !== 'host-cpu' &&
+        (stage.active || (stage.gpuMs ?? 0) >= 0.005 || stage.cpuMs >= 0.005),
+    )
+    .toSorted((left, right) => {
+      const leftPrimary = left.gpuMs ?? left.cpuMs;
+      const rightPrimary = right.gpuMs ?? right.cpuMs;
+      return rightPrimary - leftPrimary;
+    });
+
+  const dominantStage = profile.stages.find((stage) => stage.id === profile.dominantStageId);
+
+  const renderStageRow = (stage: RenderStageTimingEntry, isHostCpu: boolean) => {
+    const primaryMs = isHostCpu ? stage.cpuMs : (stage.gpuMs ?? stage.cpuMs);
+    const peakMs = isHostCpu ? stage.cpuPeakMs : (stage.gpuPeakMs ?? stage.cpuPeakMs);
+    const isDominant = !isHostCpu && stage.id === profile.dominantStageId;
+    const isUnclassified = stage.id.endsWith('.unclassified');
+    const barWidthPct = Math.max(2, Math.min(100, stage.sharePct));
+    return (
+      <div
+        key={stage.id}
+        className={`flex flex-col gap-1 rounded border px-2 py-1.5 ${
+          isUnclassified
+            ? 'border-rose-500/60 bg-rose-950/25'
+            : isDominant
+              ? 'border-amber-400/50 bg-amber-950/20'
+              : 'border-border/50 bg-neutral-950/45'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap rounded bg-neutral-800 px-1 py-0.2 text-[9px] text-muted-foreground">
+              {STAGE_CATEGORY_LABELS_CN[stage.category]}
+            </span>
+            <span className="truncate font-medium text-foreground">{stage.label}</span>
+            {!isHostCpu && (
+              <span className="font-mono text-[10px] text-muted-foreground">
+                ×{stage.passCount}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
+            <span className={isDominant ? 'font-semibold text-amber-300' : 'text-foreground'}>
+              {primaryMs.toFixed(2)} ms
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              峰 {peakMs.toFixed(2)} · {stage.sharePct.toFixed(1)}%
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-800">
+            <div
+              className={`h-full rounded-full ${
+                isUnclassified ? 'bg-rose-400' : isDominant ? 'bg-amber-400' : 'bg-emerald-400/80'
+              }`}
+              style={{ width: `${barWidthPct}%` }}
+            />
+          </div>
+          {!isHostCpu && stage.gpuMs !== null && (
+            <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
+              CPU编码 {stage.cpuMs.toFixed(2)}ms
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="col-span-full flex flex-col gap-2.5 rounded-lg border border-border/75 bg-neutral-900/60 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Layers className="size-3.5 text-amber-300" />
+          <span className="text-xs font-semibold text-foreground">
+            渲染子流程延迟拆解（WebGPU 硬件时间戳 + CPU 编码）
+          </span>
+          <Badge variant={profile.gpuTimestampSupported ? 'success' : 'warning'}>
+            {profile.gpuTimestampSupported ? 'GPU Timestamp 已启用' : 'CPU 编码回退计时'}
+          </Badge>
+          <Badge variant={profile.unclassifiedPassCount === 0 ? 'secondary' : 'destructive'}>
+            {profile.unclassifiedPassCount === 0
+              ? '全阶段已纳管 (0 未归类)'
+              : `未归类 Pass: ${profile.unclassifiedPassCount}`}
+          </Badge>
+          {dominantStage && <Badge variant="warning">最高开销：{dominantStage.label}</Badge>}
+        </div>
+        <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+          <span className="font-mono">
+            GPU 总计:{' '}
+            <strong className="text-foreground">
+              {profile.totalGpuMs !== null ? `${profile.totalGpuMs.toFixed(2)} ms` : '--'}
+            </strong>
+            {profile.totalGpuPeakMs !== null && ` (峰 ${profile.totalGpuPeakMs.toFixed(2)} ms)`}
+          </span>
+          <span className="font-mono">
+            CPU 帧逻辑:{' '}
+            <strong className="text-foreground">{profile.totalCpuFrameMs.toFixed(2)} ms</strong>
+          </span>
+          <span className="font-mono">
+            Pass: R{profile.totalRenderPasses} / C{profile.totalComputePasses}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-5 gap-1 px-1.5 text-[10px]"
+            onClick={onResetPeaks}
+          >
+            <RotateCcw className="size-2.5" />
+            重置峰值
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-3">
+        <div className="flex flex-col gap-1.5 lg:col-span-2">
+          <span className="text-[10px] font-medium text-muted-foreground">
+            GPU Render / Compute 子流程耗时排行（按当前耗时降序）
+          </span>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {gpuStages.length > 0 ? (
+              gpuStages.map((stage) => renderStageRow(stage, false))
+            ) : (
+              <div className="text-[11px] text-muted-foreground">
+                正在采集首帧 GPU Pass 时间戳...
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[10px] font-medium text-muted-foreground">
+            主线程 CPU 帧阶段耗时拆解
+          </span>
+          <div className="flex flex-col gap-1.5">
+            {hostStages.map((stage) => renderStageRow(stage, true))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function readNum(bag: Record<string, unknown> | undefined, key: string, fallback = 0): number {
   const v = bag?.[key];
@@ -106,6 +278,12 @@ export function ProfilerPanel({ engineHost }: ProfilerPanelProps) {
   return (
     <ScrollArea className="h-full w-full bg-neutral-950/90">
       <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {snap.renderProfile && (
+          <RenderStageBreakdownCard
+            profile={snap.renderProfile}
+            onResetPeaks={() => engineHost?.resetRenderProfilePeaks()}
+          />
+        )}
         <MetricCard
           icon={<Gauge className="size-3.5 text-emerald-400" />}
           title="帧率与耗时"

@@ -91,7 +91,8 @@ export function focusViewportOnSelection(params: {
   if (
     selection.kind === 'constraint' ||
     selection.kind === 'mountainChain' ||
-    selection.kind === 'waterBody'
+    selection.kind === 'waterBody' ||
+    selection.kind === 'coastline'
   ) {
     const b = splines.computeBounds(selection);
     if (b) cameraCtrl.focusPoint(b.center, b.radius);

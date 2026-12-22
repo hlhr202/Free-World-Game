@@ -109,13 +109,19 @@ export class ViewportGizmoDriver {
       return;
     }
 
-    if (sel.kind === 'constraint' || sel.kind === 'mountainChain' || sel.kind === 'waterBody') {
+    if (
+      sel.kind === 'constraint' ||
+      sel.kind === 'mountainChain' ||
+      sel.kind === 'waterBody' ||
+      sel.kind === 'coastline'
+    ) {
       const pos = this.opts.splines.getActivePointWorldPos(sel);
       if (!pos) {
         this.detach();
         return;
       }
-      const isVerticalElevationHandle = sel.kind === 'waterBody' && sel.handlePart === 'elevation';
+      const isVerticalElevationHandle =
+        (sel.kind === 'waterBody' || sel.kind === 'constraint') && sel.handlePart === 'elevation';
       this.gizmoPivot.position.copy(pos);
       this.gizmoPivot.quaternion.identity();
       this.gizmoPivot.scale.set(1, 1, 1);
@@ -230,10 +236,15 @@ export class ViewportGizmoDriver {
       } else if (
         this.selection?.kind === 'constraint' ||
         this.selection?.kind === 'mountainChain' ||
-        this.selection?.kind === 'waterBody'
+        this.selection?.kind === 'waterBody' ||
+        this.selection?.kind === 'coastline'
       ) {
         const txLabel =
-          this.selection.kind === 'waterBody' ? '拖动水体样条手柄' : '拖动地形路径控制点';
+          this.selection.kind === 'waterBody'
+            ? '拖动水体样条手柄'
+            : this.selection.kind === 'coastline'
+              ? '拖动海岸线控制点'
+              : '拖动地形路径控制点';
         storeApi.beginTransaction(txLabel);
       }
       return;
@@ -254,21 +265,26 @@ export class ViewportGizmoDriver {
     if (
       this.selection.kind === 'constraint' ||
       this.selection.kind === 'mountainChain' ||
-      this.selection.kind === 'waterBody'
+      this.selection.kind === 'waterBody' ||
+      this.selection.kind === 'coastline'
     ) {
       const px = this.gizmoPivot.position.x;
       const py = this.gizmoPivot.position.y;
       const pz = this.gizmoPivot.position.z;
-      const isVerticalElevation =
-        this.selection.kind === 'waterBody' && this.selection.handlePart === 'elevation';
-      if (!isVerticalElevation && this.selection.kind !== 'waterBody') {
-        this.gizmoPivot.position.y = this.opts.sampleTerrainHeight(px, pz) + 0.45;
+      if (this.selection.kind === 'mountainChain') {
+        this.gizmoPivot.position.y = this.opts.sampleTerrainHeight(px, pz) + 0.65;
       }
       const confluence = this.opts.splines.updatePointPosition(this.selection, px, pz, py);
       if (this.selection.kind === 'waterBody') {
         this.opts.onConfluenceSnapChange?.(confluence);
         this.opts.splines.rebuild(this.selection, undefined, confluence?.targetKind === 'Ocean');
         this.scheduleDualSpeedPauseCommit('拖动水体样条手柄');
+      } else if (this.selection.kind === 'coastline') {
+        this.opts.splines.rebuild(this.selection, undefined, true);
+        this.scheduleDualSpeedPauseCommit('拖动海岸线控制点');
+      } else if (this.selection.kind === 'constraint') {
+        this.opts.splines.rebuild(this.selection);
+        this.scheduleDualSpeedPauseCommit('拖动地形路径控制点');
       } else {
         this.opts.splines.rebuild(this.selection);
       }

@@ -29,6 +29,7 @@ import {
 import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
 import type { EnvironmentCatalog, SkyProfile, TimeOfDayProfile } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
+import { RENDER_STAGES, registerRenderStageOwner } from '../render-stage-profiler';
 import { cascadeShadowLayerMask } from '../shadow-layers';
 import {
   SunCloudColorNode,
@@ -59,32 +60,60 @@ const SHADOW_NORMAL_BIAS = 0.16;
 const DYNAMIC_IBL_AMBIENT_FALLBACK_MULTIPLIER = 0.15;
 const CELESTIAL_LIGHT_DISTANCE_M = 24.0;
 const SKY_SUN_DISK_INTENSITY = 0.24;
-const SKY_ENV_REBAKE_DISTANCE_THRESHOLD_M = 1000;
-const SKY_ENV_REBAKE_ANGULAR_THRESHOLD_DEG = 2.5;
+const SKY_ENV_REBAKE_DISTANCE_THRESHOLD_M = 1_000_000;
+const SKY_ENV_REBAKE_ANGULAR_THRESHOLD_DEG = 3.0;
+
+function stabilizeSkyNodeCacheKey(skyNode: SkyNode): void {
+  const cacheableSkyNode = skyNode as SkyNode & {
+    getCacheKey: () => number;
+    readonly id: number;
+  };
+  cacheableSkyNode.getCacheKey = () =>
+    (Math.imul(cacheableSkyNode.id, 31) ^ skyNode.customCacheKey()) >>> 0;
+}
 
 class WorldLockedCsmShadowNode extends CSMShadowNode {
+  pcssFilterNode: ShadowFilterFnNode | null = null;
+
   override updateFrustums(): void {
     super.updateFrustums();
+    const depthSpanM = Math.max(100, SHADOW_CAMERA_FAR_M - SHADOW_CAMERA_NEAR_M);
     this.lights.forEach((light, cascadeIndex) => {
       if (light.shadow) {
         light.shadow.camera.layers.mask = cascadeShadowLayerMask(cascadeIndex);
+        if (this.pcssFilterNode) {
+          (light.shadow as WebGPUDirectionalShadow).filterNode = this.pcssFilterNode;
+        }
       }
     });
-    if (!this.fade || !this.camera) return;
+    if (!this.camera) return;
     const lastCascadeIndex = this.frustums.length - 1;
-    for (let i = 0; i < lastCascadeIndex; i++) {
-      const shadowCam = this.lights[i]?.shadow?.camera;
+    for (let i = 0; i <= lastCascadeIndex; i++) {
+      const cascadeLight = this.lights[i];
+      const shadowCam = cascadeLight?.shadow?.camera;
       const frustum = this.frustums[i];
-      if (!shadowCam || !frustum) continue;
+      if (!cascadeLight?.shadow || !shadowCam || !frustum) continue;
+      const mapResolutionPx = Math.max(512, cascadeLight.shadow.mapSize.x || 2048);
       const farCorner0 = frustum.vertices.far[0];
       const farCorner2 = frustum.vertices.far[2];
+      const nearCorner0 = frustum.vertices.near[0];
       const nearCorner2 = frustum.vertices.near[2];
-      if (!farCorner0 || !farCorner2 || !nearCorner2) continue;
-      const baseWidth = Math.max(
-        farCorner0.distanceTo(farCorner2),
-        farCorner0.distanceTo(nearCorner2),
+      const superExtent = Math.max(
+        Math.abs(shadowCam.left),
+        Math.abs(shadowCam.right),
+        Math.abs(shadowCam.top),
+        Math.abs(shadowCam.bottom),
       );
-      const halfExtent = (baseWidth * (1 + 0.28 * (this.breaks[i] ?? 1))) / 2;
+      let halfExtent = superExtent;
+      if (this.fade && i < lastCascadeIndex && farCorner0 && farCorner2 && nearCorner2) {
+        const spaceDiagonal = nearCorner0 ? nearCorner0.distanceTo(farCorner2) : 0;
+        const baseWidth = Math.max(
+          farCorner0.distanceTo(farCorner2),
+          farCorner0.distanceTo(nearCorner2),
+          spaceDiagonal,
+        );
+        halfExtent = Math.max(superExtent, (baseWidth * (1 + 0.28 * (this.breaks[i] ?? 1))) / 2);
+      }
       Object.assign(shadowCam, {
         left: -halfExtent,
         right: halfExtent,
@@ -92,6 +121,10 @@ class WorldLockedCsmShadowNode extends CSMShadowNode {
         bottom: -halfExtent,
       });
       shadowCam.updateProjectionMatrix();
+
+      const texelSizeM = (halfExtent * 2) / mapResolutionPx;
+      cascadeLight.shadow.bias = Math.min(SHADOW_DEPTH_BIAS, -(texelSizeM * 1.45) / depthSpanM);
+      cascadeLight.shadow.normalBias = Math.max(SHADOW_NORMAL_BIAS, texelSizeM * 0.85);
     }
   }
 }
@@ -203,6 +236,7 @@ export class AtmosphereSystem {
 
     applySkyProfileToAtmosphereParameters(this.skyProfile, this.parameters);
     this.atmosphereContext = new AtmosphereContext(this.parameters);
+    registerRenderStageOwner(this.atmosphereContext.lutNode, RENDER_STAGES.atmosphereLutCompute);
     this.atmosphereContext.camera = this.camera;
     this.atmosphereContext.correctAltitude = false;
     buildMatrixWorldToECEF(
@@ -250,6 +284,7 @@ export class AtmosphereSystem {
     if (skyBg.sunNode?.intensity) {
       skyBg.sunNode.intensity.value = SKY_SUN_DISK_INTENSITY;
     }
+    stabilizeSkyNodeCacheKey(skyBg);
     this.skyBackgroundNode = skyBg;
     this.skyBackgroundAssignedNode = tsl.context(skyBg as SkyNode & Node<'vec3'>, { getUV: null });
     this.scene.backgroundNode = this.skyBackgroundAssignedNode;
@@ -364,7 +399,15 @@ export class AtmosphereSystem {
     normalNode?: Node<'vec3'> | null,
     options: AerialPerspectiveOptions = {},
   ): AerialPerspectiveNode {
-    const node = aerialPerspective(colorNode, depthNode, normalNode ?? null);
+    const isOrthographicProjection = tsl
+      .abs(tsl.cameraProjectionMatrix.mul(tsl.vec4(0.0, 0.0, -1.0, 0.0)).w)
+      .lessThan(0.5);
+    const normalizedAerialDepthNode = tsl.select(
+      isOrthographicProjection,
+      depthNode.mul(0.5).add(0.5),
+      depthNode,
+    );
+    const node = aerialPerspective(colorNode, normalizedAerialDepthNode, normalNode ?? null);
     node.lighting = options.lighting ?? false;
     node.transmittance = options.transmittance ?? true;
     node.inscattering = options.inscattering ?? true;
@@ -383,6 +426,7 @@ export class AtmosphereSystem {
       if (node.skyNode.sunNode?.intensity) {
         node.skyNode.sunNode.intensity.value = SKY_SUN_DISK_INTENSITY;
       }
+      stabilizeSkyNodeCacheKey(node.skyNode);
     }
     return node;
   }
@@ -413,6 +457,25 @@ export class AtmosphereSystem {
     );
   }
 
+  getShadowCascadePasses(): ReadonlyArray<{
+    readonly camera: Camera;
+    readonly map: NonNullable<DirectionalLightShadow['map']>;
+  }> {
+    if (!this.csmShadowNode) return [];
+    const passes: Array<{
+      readonly camera: Camera;
+      readonly map: NonNullable<DirectionalLightShadow['map']>;
+    }> = [];
+    for (const cascadeLight of this.csmShadowNode.lights) {
+      const shadowMap = cascadeLight.shadow?.map;
+      const shadowCam = cascadeLight.shadow?.camera;
+      if (shadowMap && shadowCam) {
+        passes.push({ camera: shadowCam, map: shadowMap });
+      }
+    }
+    return passes;
+  }
+
   private rebuildCsmShadowNode(): void {
     const prev = this.csmShadowNode;
     this.pcssInstalledForCascades = false;
@@ -421,6 +484,9 @@ export class AtmosphereSystem {
     this.sunLight.shadow.radius = this.quality.shadows.pcss ? 2.5 : 1.0;
     this.sunLight.shadow.camera.near = SHADOW_CAMERA_NEAR_M;
     this.sunLight.shadow.camera.far = SHADOW_CAMERA_FAR_M;
+    if (this.quality.shadows.pcss && !this.pcssFilterNode) {
+      this.pcssFilterNode = createVogelDiskPcssFilterNode();
+    }
 
     const csm = new WorldLockedCsmShadowNode(this.sunLight, {
       cascades: this.quality.shadows.cascades,
@@ -428,13 +494,12 @@ export class AtmosphereSystem {
       mode: 'practical',
       lightMargin: SHADOW_LIGHT_MARGIN_M,
     });
+    csm.pcssFilterNode = this.quality.shadows.pcss ? this.pcssFilterNode : null;
     csm.fade = this.quality.shadows.cascades >= 3;
+    registerRenderStageOwner(csm, RENDER_STAGES.csmShadows);
     (this.sunLight.shadow as WebGPUDirectionalShadow).shadowNode = csm;
     this.csmShadowNode = csm;
     if (prev) this.retireCsmShadowNode(prev);
-    if (this.quality.shadows.pcss && !this.pcssFilterNode) {
-      this.pcssFilterNode = createVogelDiskPcssFilterNode();
-    }
   }
 
   private retireCsmShadowNode(prev: CSMShadowNode): void {
@@ -475,6 +540,8 @@ export class AtmosphereSystem {
     skyEnv.distanceThreshold = SKY_ENV_REBAKE_DISTANCE_THRESHOLD_M;
     skyEnv.angularThreshold = MathUtils.degToRad(SKY_ENV_REBAKE_ANGULAR_THRESHOLD_DEG);
     skyEnv.skyNode.moonScattering = true;
+    stabilizeSkyNodeCacheKey(skyEnv.skyNode);
+    registerRenderStageOwner(skyEnv, RENDER_STAGES.skyIbl);
     this.skyEnvNode = skyEnv;
     this.scene.environmentNode = skyEnv as SkyEnvironmentNode & Node<'vec3'>;
   }

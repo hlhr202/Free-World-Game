@@ -11,6 +11,8 @@ import type {
   SparseFoliageSystem,
 } from '../rendering/foliage/sparse-foliage';
 import type { QualityTier } from '../rendering/quality';
+import type { WebGPUDeviceLossReport } from '../rendering/render-pipeline';
+import type { RenderProfileSnapshot } from '../rendering/render-stage-profiler';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
 import type { WaterSystem } from '../rendering/water/water-system';
 import type { LiveDebugWaterSnapshot } from './live-debug-bridge';
@@ -39,6 +41,8 @@ export interface SceneRuntimeSnapshot extends M2RuntimeSnapshot {
   sparse: SparseFoliageDiagnostics;
   gameplay: GameplayDiagnosticsSnapshot;
   water?: LiveDebugWaterSnapshot | undefined;
+  renderProfile?: RenderProfileSnapshot | undefined;
+  deviceLost?: WebGPUDeviceLossReport | null | undefined;
 }
 
 declare global {

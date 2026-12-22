@@ -265,6 +265,18 @@ describe('AtmosphereSystem background, AerialPerspective & cloud shadow wiring',
 
     expect(scene.backgroundNode).not.toBeNull();
     expect(renderer.contextNode).not.toBeNull();
+    const bgNode = scene.backgroundNode;
+    if (!bgNode) {
+      throw new Error('Expected scene.backgroundNode to be assigned.');
+    }
+    const initialBgCacheKey = bgNode.getCacheKey(true);
+    const wrappedSkyNode = (
+      bgNode as typeof bgNode & { node?: { sunNode?: Record<string, unknown> } }
+    ).node;
+    if (wrappedSkyNode?.sunNode) {
+      wrappedSkyNode.sunNode['rayDirectionECEF'] = vec3(0, 1, 0);
+    }
+    expect(bgNode.getCacheKey(true)).toBe(initialBgCacheKey);
 
     const apNode = system.createAerialPerspectiveNode(vec4(1, 1, 1, 1), float(0.5), vec3(0, 1, 0));
     expect(apNode.skyNode).not.toBeNull();

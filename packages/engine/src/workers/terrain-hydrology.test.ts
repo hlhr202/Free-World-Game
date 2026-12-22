@@ -15,7 +15,11 @@ import {
   sampleClosedCatmullRom,
   signedDistanceToClosedPolygon,
 } from './terrain-hydrology-geometry';
-import { ISLAND_SHORE_INDENT_AMP_M } from './terrain-hydrology-solvers';
+import { isPointInsideAlluvialFanFootprint } from './terrain-hydrology-fan';
+import {
+  ISLAND_SHORE_INDENT_AMP_M,
+  evaluateCompositeRiverbankFraction,
+} from './terrain-hydrology-solvers';
 import { bilinearSampleField, generateTerrainSnapshot } from './terrain-noise';
 import {
   generateEcosystemPlacements,
@@ -47,11 +51,11 @@ describe('terrain-hydrology', () => {
     expect(signedDistanceToClosedPolygon(40, 0, poly)).toBeGreaterThan(15);
   });
 
-  it('never artificially raises terrain outside Island footprints across all 513x513 cells', () => {
+  it('never artificially raises terrain outside Island and AlluvialFan footprints across all 769x769 cells', () => {
     const preSnap = generateTerrainSnapshot({ ...baseRecipe, waterBodies: [] });
     const preHeights = new Float32Array(preSnap.heights513);
     const postHeights = new Float32Array(preSnap.heights513);
-    applyHydrologyToTerrain(baseRecipe, postHeights, preSnap.domain);
+    const hydrology = applyHydrologyToTerrain(baseRecipe, postHeights, preSnap.domain);
 
     const islandPolys: Array<{
       polygon: Array<[number, number]>;
@@ -70,7 +74,8 @@ describe('terrain-hydrology', () => {
     const { originX, originZ, extentX, extentZ, samplesX, samplesZ } = preSnap.domain;
     const dxM = extentX / (samplesX - 1);
     const dzM = extentZ / (samplesZ - 1);
-    let raisedOutsideIslandCount = 0;
+    let raisedOutsideAllowedCount = 0;
+    let raisedInsideFanCount = 0;
     let maxRaiseM = 0;
     let maxRaiseCoords: [number, number] = [0, 0];
 
@@ -81,15 +86,24 @@ describe('terrain-hydrology', () => {
         const idx = z * samplesX + x;
         const delta = (postHeights[idx] ?? 0) - (preHeights[idx] ?? 0);
         if (delta <= 1e-4) continue;
-        let insideIslandFootprint = false;
+        let insideAllowedFootprint = false;
         for (const isl of islandPolys) {
           if (signedDistanceToClosedPolygon(wx, wz, isl.polygon) <= isl.reachM) {
-            insideIslandFootprint = true;
+            insideAllowedFootprint = true;
             break;
           }
         }
-        if (!insideIslandFootprint) {
-          raisedOutsideIslandCount++;
+        if (!insideAllowedFootprint) {
+          for (const fan of hydrology.alluvialFans) {
+            if (isPointInsideAlluvialFanFootprint(wx, wz, fan)) {
+              insideAllowedFootprint = true;
+              raisedInsideFanCount++;
+              break;
+            }
+          }
+        }
+        if (!insideAllowedFootprint) {
+          raisedOutsideAllowedCount++;
           if (delta > maxRaiseM) {
             maxRaiseM = delta;
             maxRaiseCoords = [wx, wz];
@@ -97,9 +111,11 @@ describe('terrain-hydrology', () => {
         }
       }
     }
+    expect(hydrology.alluvialFans.length).toBeGreaterThanOrEqual(1);
+    expect(raisedInsideFanCount).toBeGreaterThan(400);
     expect(
-      raisedOutsideIslandCount,
-      `Raised ${raisedOutsideIslandCount} cells outside islands; maxRaise=${maxRaiseM} at ${maxRaiseCoords[0]},${maxRaiseCoords[1]}`,
+      raisedOutsideAllowedCount,
+      `Raised ${raisedOutsideAllowedCount} cells outside Island U AlluvialFan; maxRaise=${maxRaiseM} at ${maxRaiseCoords[0]},${maxRaiseCoords[1]}`,
     ).toBe(0);
   }, 15_000);
 
@@ -170,20 +186,19 @@ describe('terrain-hydrology', () => {
       const wz = originZ + z * cellM;
       for (let x = 0; x < samplesX; x++) {
         const wx = originX + x * cellM;
-        if (Math.max(Math.abs(wx), Math.abs(wz)) >= 735.0) {
+        if (Math.max(Math.abs(wx), Math.abs(wz)) >= 1215.0) {
           const h = snap.heights513[z * samplesX + x] ?? 0;
           if (h > maxOuterShelfY) maxOuterShelfY = h;
         }
       }
     }
-    expect(maxOuterShelfY).toBeLessThan(baseRecipe.ocean.seaLevelM - 24.0);
+    expect(maxOuterShelfY).toBeLessThan(baseRecipe.ocean.seaLevelM - 30.0);
 
     for (const [ex, ez] of [
-      [-525, -525],
-      [-560, -560],
-      [-640, -640],
-      [-740, -720],
-      [-780, -780],
+      [-1040, -1040],
+      [-1100, -1100],
+      [-1180, -1180],
+      [-1240, -1240],
     ] as const) {
       const estuarySample = sampleWater(ex, ez);
       expect(estuarySample.terrainY).toBeLessThan(baseRecipe.ocean.seaLevelM);
@@ -332,13 +347,118 @@ describe('terrain-hydrology', () => {
     expect(lakeConf?.id).toBe('alpine_basin_lake');
 
     const oceanConf = detectRiverConfluenceTarget(
-      [-525, -525],
+      [-900, -900],
       baseRecipe.ocean,
       baseRecipe.waterBodies,
       snap.heights513,
       snap.domain,
     );
     expect(oceanConf?.kind).toBe('Ocean');
+  });
+
+  it('shapes gentle <= 26 deg composite riverbanks and a sorted SW coastal alluvial fan delta', () => {
+    expect(evaluateCompositeRiverbankFraction(0)).toBeCloseTo(0, 5);
+    expect(evaluateCompositeRiverbankFraction(0.35)).toBeCloseTo(0.17, 2);
+    expect(evaluateCompositeRiverbankFraction(1)).toBeCloseTo(1, 5);
+
+    const snap = getBaseSnap();
+    const { originX, originZ, extentX, samplesX, samplesZ } = snap.domain;
+    const cellM = extentX / (samplesX - 1);
+    const sampleCell = (wx: number, wz: number) => {
+      const gx = Math.max(0, Math.min(samplesX - 1, Math.round((wx - originX) / cellM)));
+      const gz = Math.max(0, Math.min(samplesZ - 1, Math.round((wz - originZ) / cellM)));
+      const idx = gz * samplesX + gx;
+      return {
+        h: snap.heights513[idx] ?? 0,
+        ny: snap.normals513[idx * 3 + 1] ?? 1,
+        vx: snap.waterField513[idx * 4] ?? 0,
+        vz: snap.waterField513[idx * 4 + 1] ?? 0,
+        waterY: snap.waterField513[idx * 4 + 2] ?? DRY_NO_WATER_SURFACE_Y,
+        sand: snap.sediment513[idx * 4] ?? 0,
+        pebble: snap.sediment513[idx * 4 + 1] ?? 0,
+        silt: snap.sediment513[idx * 4 + 2] ?? 0,
+        sedBlend: snap.sediment513[idx * 4 + 3] ?? 0,
+      };
+    };
+
+    let maxBankSlopeDeg = 0;
+    for (const [cx, cz] of [
+      [-42, -36],
+      [-130, -172],
+      [-250, -280],
+      [-385, -405],
+      [-530, -540],
+    ] as const) {
+      for (let off = 14; off <= 36; off += 4) {
+        for (const sign of [-1, 1] as const) {
+          const cell = sampleCell(cx + sign * off * Math.SQRT1_2, cz - sign * off * Math.SQRT1_2);
+          const slopeDeg = (Math.acos(Math.min(1, cell.ny)) * 180) / Math.PI;
+          if (slopeDeg > maxBankSlopeDeg) maxBankSlopeDeg = slopeDeg;
+        }
+      }
+    }
+    expect(maxBankSlopeDeg).toBeLessThanOrEqual(26.0);
+
+    const apex = sampleCell(-780, -780);
+    const rightChannel = sampleCell(-888, -848);
+    const mouthBar = sampleCell(-888, -888);
+    const foreset = sampleCell(-932, -932);
+
+    expect(apex.h).toBeLessThan(apex.waterY - 0.8);
+    expect(apex.pebble).toBeGreaterThan(apex.sand);
+    expect(apex.pebble).toBeGreaterThan(apex.silt);
+
+    expect(rightChannel.h).toBeLessThan(rightChannel.waterY - 0.3);
+    expect(Math.hypot(rightChannel.vx, rightChannel.vz)).toBeGreaterThan(0.25);
+
+    expect(mouthBar.h).toBeGreaterThan(baseRecipe.ocean.seaLevelM);
+    expect(mouthBar.h).toBeLessThan(baseRecipe.ocean.seaLevelM + 0.45);
+    expect(mouthBar.sand).toBeGreaterThan(mouthBar.pebble);
+    expect(mouthBar.sand).toBeGreaterThan(mouthBar.silt);
+    expect(mouthBar.sedBlend).toBeGreaterThan(120);
+
+    expect(foreset.h).toBeLessThan(baseRecipe.ocean.seaLevelM - 1.2);
+    expect(foreset.silt).toBeGreaterThan(foreset.sand);
+    expect(foreset.silt).toBeGreaterThan(foreset.pebble);
+    expect(foreset.sedBlend).toBeGreaterThan(120);
+
+    const visitedWet = new Uint8Array(samplesX * samplesZ);
+    const startGx = Math.round((-680 - originX) / cellM);
+    const startGz = Math.round((-685 - originZ) / cellM);
+    const targetGx = Math.round((-960 - originX) / cellM);
+    const targetGz = Math.round((-960 - originZ) / cellM);
+    const startIdx = startGz * samplesX + startGx;
+    const targetIdx = targetGz * samplesX + targetGx;
+    const isNavigableWet = (cellIndex: number): boolean => {
+      const wy = snap.waterField513[cellIndex * 4 + 2] ?? DRY_NO_WATER_SURFACE_Y;
+      const th = snap.heights513[cellIndex] ?? 0;
+      return wy > DRY_NO_WATER_SURFACE_Y + 1.0 && wy - th >= 0.2;
+    };
+    expect(isNavigableWet(startIdx)).toBe(true);
+    expect(isNavigableWet(targetIdx)).toBe(true);
+    const bfsQueue = [startIdx];
+    visitedWet[startIdx] = 1;
+    let head = 0;
+    while (head < bfsQueue.length) {
+      const cur = bfsQueue[head++] ?? 0;
+      if (cur === targetIdx) break;
+      const cx = cur % samplesX;
+      const cz = (cur - cx) / samplesX;
+      for (let dz = -1; dz <= 1; dz++) {
+        const nz = cz + dz;
+        if (nz < 0 || nz >= samplesZ) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = cx + dx;
+          if (nx < 0 || nx >= samplesX) continue;
+          const nIdx = nz * samplesX + nx;
+          if ((visitedWet[nIdx] ?? 0) === 1 || !isNavigableWet(nIdx)) continue;
+          visitedWet[nIdx] = 1;
+          bfsQueue.push(nIdx);
+        }
+      }
+    }
+    expect(visitedWet[targetIdx]).toBe(1);
   });
 
   it('enforces underwater zero-foliage rules for trees and sparse species 0..3', () => {

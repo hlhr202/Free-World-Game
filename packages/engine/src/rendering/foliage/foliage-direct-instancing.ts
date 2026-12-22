@@ -45,7 +45,8 @@ export type FoliageFieldTextureTuple = [
   THREE.DataTexture,
 ];
 
-const QUADRANT_SLOT_HEIGHT_SCALES = [1.06, 0.93, 1.01, 0.97] as const;
+const QUADRANT_SLOT_HEIGHT_SCALES = [1.04, 0.91, 0.99, 0.87] as const;
+const QUADRANT_SLOT_TILT_RAD = [0.065, 0.105, 0.082, 0.118] as const;
 
 export function makeNearestTex(
   data: Float32Array | Uint8Array,
@@ -278,18 +279,11 @@ export function buildWildflowerClusterGeometry(
     const gwAttr = src.getAttribute('_ground_wind');
     if (!posAttr || !uvAttr) continue;
 
-    let [bx, by, bz, bCnt] = [0, 0, 0, 0];
+    let maxSrcY = 0.05;
     for (let i = 0; i < posAttr.count; i++) {
       const y = posAttr.getY(i);
-      if (y > 0.16) {
-        bx += posAttr.getX(i);
-        by += y;
-        bz += posAttr.getZ(i);
-        bCnt++;
-      }
+      if (y > maxSrcY) maxSrcY = y;
     }
-    if (bCnt > 0) [bx, by, bz] = [bx / bCnt, by / bCnt, bz / bCnt];
-    else [bx, by, bz] = [-0.01, 0.21, 0.07];
 
     const quadrantAngle = (slot / 4) * Math.PI * 2 + 0.42;
     const [dirX, dirZ] = [Math.cos(quadrantAngle), Math.sin(quadrantAngle)];
@@ -297,36 +291,50 @@ export function buildWildflowerClusterGeometry(
     const yaw = slot * 2.18 + 0.35;
     const [cy, sy] = [Math.cos(yaw), Math.sin(yaw)];
     const hScale = QUADRANT_SLOT_HEIGHT_SCALES[slot];
+    const tiltRad = QUADRANT_SLOT_TILT_RAD[slot];
+    const [cosTilt, sinTilt] = [Math.cos(tiltRad), Math.sin(tiltRad)];
     const isSecondary = slot === 1 || slot === 3;
 
     for (let i = 0; i < posAttr.count; i++) {
-      let [px, py, pz] = [posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)];
-      const t = Math.min(1, Math.max(0, (py - 0.125) / 0.045));
-      const blossomW = t * t * (3 - 2 * t);
-      px = px + (px - bx) * 0.84 * blossomW;
-      py = (py + (py - by) * 0.26 * blossomW) * hScale;
-      pz = pz + (pz - bz) * 0.84 * blossomW;
+      const sx = posAttr.getX(i) * hScale;
+      const syVal = posAttr.getY(i) * hScale;
+      const sz = posAttr.getZ(i) * hScale;
 
-      const lean = Math.max(0, py) * 0.22;
-      const rx = px * cy + pz * sy + offX + dirX * lean;
-      const rz = pz * cy - px * sy + offZ + dirZ * lean;
-      posList.push(rx, py, rz);
+      const yawX = sx * cy + sz * sy;
+      const yawZ = sz * cy - sx * sy;
+
+      const radialProj = yawX * dirX + yawZ * dirZ;
+      const tangX = yawX - dirX * radialProj;
+      const tangZ = yawZ - dirZ * radialProj;
+      const tiltedRadial = radialProj * cosTilt + syVal * sinTilt;
+      const tiltedY = syVal * cosTilt - radialProj * sinTilt;
+
+      const rx = tangX + dirX * tiltedRadial + offX;
+      const rz = tangZ + dirZ * tiltedRadial + offZ;
+      posList.push(rx, tiltedY, rz);
 
       const [nx, ny, nz] = nrmAttr
         ? [nrmAttr.getX(i), nrmAttr.getY(i), nrmAttr.getZ(i)]
         : [0, 1, 0];
       const rnx = nx * cy + nz * sy;
       const rnz = nz * cy - nx * sy;
-      const nLen = Math.hypot(rnx, ny, rnz) || 1;
-      nrmList.push(rnx / nLen, ny / nLen, rnz / nLen);
+      const nRadial = rnx * dirX + rnz * dirZ;
+      const nTangX = rnx - dirX * nRadial;
+      const nTangZ = rnz - dirZ * nRadial;
+      const tnRadial = nRadial * cosTilt + ny * sinTilt;
+      const tny = ny * cosTilt - nRadial * sinTilt;
+      const tnx = nTangX + dirX * tnRadial;
+      const tnz = nTangZ + dirZ * tnRadial;
+      const nLen = Math.hypot(tnx, tny, tnz) || 1;
+      nrmList.push(tnx / nLen, tny / nLen, tnz / nLen);
       uvList.push(uvAttr.getX(i), uvAttr.getY(i));
 
       const gwX = gwAttr ? gwAttr.getX(i) : 0.7;
       const gwZ = gwAttr ? gwAttr.getZ(i) : 0.0;
-      const hNorm = Math.min(1, Math.max(0, posAttr.getY(i) / 0.248));
-      const bend = Math.min(1, Math.max(0, gwX)) * Math.min(1, hNorm * 1.45);
+      const hNorm = Math.min(1, Math.max(0, posAttr.getY(i) / maxSrcY));
+      const compliance = Math.min(1, Math.max(0, gwX));
       metaList.push(
-        bend,
+        compliance,
         slot * 1.7 + gwZ * Math.PI * 2,
         slot * 0.22 + (isSecondary ? 2.0 : 0.0),
         hNorm,

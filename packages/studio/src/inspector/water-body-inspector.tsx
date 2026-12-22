@@ -437,12 +437,34 @@ export function WaterBodyInspector({
           <SliderScrubberField
             label="两岸边坡过渡宽度"
             value={body.bankBlendM}
-            min={1}
-            max={40}
+            min={0.5}
+            max={80}
             step={0.5}
             unit="m"
             onChange={(v) => updateRiver((r) => void (r.bankBlendM = v), '调整河岸过渡宽度')}
             onTransactionStart={() => beginTx('调整河岸过渡宽度')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="河岸缓坡坡比"
+            value={body.bankSlopeRatio}
+            min={1.2}
+            max={8.0}
+            step={0.1}
+            onChange={(v) => updateRiver((r) => void (r.bankSlopeRatio = v), '调整河岸缓坡坡比')}
+            onTransactionStart={() => beginTx('调整河岸缓坡坡比')}
+            onTransactionEnd={endTx}
+          />
+          <SliderScrubberField
+            label="入海冲积扇规模"
+            value={body.alluvialFanScale}
+            min={0}
+            max={2.5}
+            step={0.05}
+            onChange={(v) =>
+              updateRiver((r) => void (r.alluvialFanScale = v), '调整入海冲积扇规模')
+            }
+            onTransactionStart={() => beginTx('调整入海冲积扇规模')}
             onTransactionEnd={endTx}
           />
           <SliderScrubberField

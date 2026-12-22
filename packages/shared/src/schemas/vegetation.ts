@@ -237,6 +237,12 @@ export const VegetationFamilyArtifactSchema = z.object({
   windAttribute: z.string().nullable(),
 });
 
+export const WildflowerLayerSchema = z.object({
+  enabled: z.boolean(),
+  density: z.number().min(0).max(2),
+  colonyFloor: z.number().min(0).max(1),
+});
+
 export const VegetationProfileSchema = z.object({
   seed: z.number().int(),
   wind: z.object({
@@ -255,6 +261,7 @@ export const VegetationProfileSchema = z.object({
   }),
   dense: z.object({ enabled: z.boolean(), layers: z.array(DenseLayerSchema) }),
   sparse: z.object({ enabled: z.boolean(), layers: z.array(SparseLayerSchema) }),
+  wildflowers: WildflowerLayerSchema,
   tree: z.object({ enabled: z.boolean(), layers: z.array(TreeLayerSchema) }),
   structural: z.object({ enabled: z.boolean(), layers: z.array(StructuralLayerSchema) }),
 });
@@ -272,5 +279,6 @@ export const VegetationCatalogSchema = z.object({
 export type TreeMaterial = z.infer<typeof TreeMaterialSchema>;
 export type TreeSpecies = z.infer<typeof TreeSpeciesSchema>;
 export type VegetationFamilyArtifact = z.infer<typeof VegetationFamilyArtifactSchema>;
+export type WildflowerLayer = z.infer<typeof WildflowerLayerSchema>;
 export type VegetationProfile = z.infer<typeof VegetationProfileSchema>;
 export type VegetationCatalog = z.infer<typeof VegetationCatalogSchema>;

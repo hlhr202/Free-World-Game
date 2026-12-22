@@ -1,27 +1,56 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
+  BufferGeometry,
+  CompressedTexture,
+  FloatType,
   LinearMipmapLinearFilter,
+  Mesh,
+  NoColorSpace,
   PerspectiveCamera,
   RepeatWrapping,
+  RGBAFormat,
+  RGFormat,
+  SRGBColorSpace,
+  WebGPUCoordinateSystem,
+  type InstancedBufferGeometry,
   type Vector4,
 } from 'three/webgpu';
+import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '@free-world/shared';
+import { inspectKtx2MipTailPrefix } from '../../core/ktx2-progressive-stream';
 import { resolveQualityPolicy } from '../quality';
+import { buildFoliageFieldTextures } from '../foliage/foliage-direct-instancing';
 import {
   buildAllStitchedPatchGeometries,
   buildCdlodHierarchy,
   buildStitchedPatchIndices,
+  CDLOD_BASE_DEPTH,
   CDLOD_DOMAIN_EXTENT_XZ,
   CDLOD_DOMAIN_ORIGIN_XZ,
   CDLOD_FRUSTUM_GUARD_BAND_M_V1,
+  CDLOD_MAX_DEPTH,
+  CDLOD_NEAR_SUBDIV_RADIUS_M,
+  CDLOD_PATCH_QUADS_PER_AXIS,
   CDLOD_PATCH_STRIDE,
   CDLOD_SAMPLES_PER_AXIS,
   CdlodEdgeMaskV1,
   CdlodQuadtreeSelector,
   computeMorphRange,
   evaluateMorphFactor,
+  extractCdlodCameraInput,
 } from './cdlod-quadtree';
 import { bakeMeadowCanopyMips, createMeadowCanopyTexture } from './meadow-canopy-bake';
-import { TerrainSystem } from './terrain-system';
+import {
+  evaluateCatmullRomDerivativesCpu,
+  evaluateCatmullRomWeightsCpu,
+  sampleBicubicHeightAndNormalCpu,
+} from './terrain-hex-sampling';
+import {
+  SEDIMENT_PREVIEW_MAX_DIMENSION_PX,
+  TerrainSystem,
+  type TerrainTextureAssetSource,
+} from './terrain-system';
 
 function requireAt<T>(items: ArrayLike<T>, index: number): T {
   const value = items[index];
@@ -224,7 +253,7 @@ describe('CDLOD quadtree selector & geomorphing', () => {
   });
 
   it('produces monotonic geomorphing factor and non-overlapping LOD morph intervals', () => {
-    for (let lod = 0; lod < 3; lod++) {
+    for (let lod = -2; lod < 3; lod++) {
       const [start, end] = computeMorphRange(lod);
       const [nextStart, nextEnd] = computeMorphRange(lod + 1);
       expect(start).toBeGreaterThan(0);
@@ -243,6 +272,189 @@ describe('CDLOD quadtree selector & geomorphing', () => {
       expect(evaluateMorphFactor(start, start, end)).toBe(0);
       expect(evaluateMorphFactor(end, start, end)).toBe(1);
     }
+  });
+
+  it('builds exact 3x3 integer-aligned roots on 769x769 2560m domain and bounds depth-5 near subdivision to <= 24 extra patches', () => {
+    const samples = 769;
+    const extent = 2560;
+    const origin = -1280;
+    const heights = new Float32Array(samples * samples);
+    const cellM = extent / (samples - 1);
+    for (let z = 0; z < samples; z++) {
+      const wz = origin + z * cellM;
+      for (let x = 0; x < samples; x++) {
+        const wx = origin + x * cellM;
+        const ridge = Math.exp(-((wx - 80) ** 2 + (wz + 60) ** 2) / (160 * 160)) * 180;
+        const cutSlope = Math.tanh((wx - 10) / 14) * 18;
+        heights[z * samples + x] =
+          ridge + cutSlope + Math.sin(wx * 0.018) * Math.cos(wz * 0.015) * 24;
+      }
+    }
+    const hierarchy = buildCdlodHierarchy(heights, [origin, origin], [extent, extent], samples);
+    expect(hierarchy.roots).toHaveLength(9);
+    expect(hierarchy.maxDepth).toBe(CDLOD_MAX_DEPTH);
+    for (const node of hierarchy.nodes) {
+      const expectedSpan = 256 >> node.depth;
+      expect(node.quadRect[2]).toBe(expectedSpan);
+      expect(node.quadRect[3]).toBe(expectedSpan);
+      expect(node.lodLevel).toBe(CDLOD_BASE_DEPTH - node.depth);
+    }
+
+    const selector = new CdlodQuadtreeSelector(hierarchy);
+    const camera = new PerspectiveCamera(55, 16 / 9, 0.1, 4000);
+    const policy = resolveQualityPolicy('balanced');
+    const shadowCasterBounds = {
+      sunDir: [0.45, 0.8, 0.38] as const,
+      rangeM: 384,
+      sweepM: 384,
+    };
+
+    const sampleGridY = (wx: number, wz: number): number => {
+      const gx = Math.min(samples - 1, Math.max(0, Math.round((wx - origin) / cellM)));
+      const gz = Math.min(samples - 1, Math.max(0, Math.round((wz - origin) / cellM)));
+      return requireAt(heights, gz * samples + gx);
+    };
+    const cameraPositionsXZ: ReadonlyArray<readonly [number, number]> = [
+      [10, 10],
+      [0, 0],
+      [53, 53],
+      [106, 53],
+    ];
+    for (const [cx, cz] of cameraPositionsXZ) {
+      const cy = sampleGridY(cx, cz) + 6;
+      selector.resetHysteresis();
+      camera.position.set(cx, cy, cz);
+      camera.lookAt(cx + 80, sampleGridY(cx + 80, cz + 60) + 2, cz + 60);
+      camera.updateMatrixWorld();
+      const result = selector.select(camera, policy, {
+        viewportHeightPx: 1080,
+        shadowCasterBounds,
+      });
+      expect(result.diagnostics.coverageHoles).toBe(0);
+      expect(result.diagnostics.maxNeighborDelta).toBeLessThanOrEqual(1);
+
+      const depth5Patches = result.patches.filter((p) => p.depth === 5);
+      expect(depth5Patches.length).toBeGreaterThan(0);
+      const minSpacingM = Math.min(
+        ...depth5Patches.map((p) => p.sizeM / CDLOD_PATCH_QUADS_PER_AXIS),
+      );
+      expect(minSpacingM).toBeCloseTo(extent / 768 / 4, 4);
+
+      let depth3EquivalentCount = 0;
+      const depth3Parents = new Set<string>();
+      for (const patch of result.patches) {
+        if (patch.depth <= CDLOD_BASE_DEPTH) {
+          depth3EquivalentCount++;
+        } else {
+          const node = requireAt(hierarchy.nodes, patch.nodeId);
+          const parentTileX = Math.floor(node.quadRect[0] / 32);
+          const parentTileZ = Math.floor(node.quadRect[1] / 32);
+          const parentSizeM = 32 * cellM;
+          const parentOriginX = origin + parentTileX * parentSizeM;
+          const parentOriginZ = origin + parentTileZ * parentSizeM;
+          const pdx = Math.max(0, parentOriginX - cx, cx - (parentOriginX + parentSizeM));
+          const pdz = Math.max(0, parentOriginZ - cz, cz - (parentOriginZ + parentSizeM));
+          expect(Math.hypot(pdx, pdz)).toBeLessThan(CDLOD_NEAR_SUBDIV_RADIUS_M);
+          depth3Parents.add(`${parentTileX}:${parentTileZ}`);
+        }
+      }
+      const addedPatches = result.patches.length - (depth3EquivalentCount + depth3Parents.size);
+      expect(addedPatches).toBeGreaterThan(0);
+      expect(addedPatches).toBeLessThanOrEqual(24);
+    }
+  });
+});
+
+describe('Bicubic Catmull-Rom terrain height and continuous normal reconstruction', () => {
+  it('interpolates grid samples exactly, reproduces planar slopes, and keeps C1 continuity across cell edges', () => {
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const w = evaluateCatmullRomWeightsCpu(t);
+      const dw = evaluateCatmullRomDerivativesCpu(t);
+      expect(w[0] + w[1] + w[2] + w[3]).toBeCloseTo(1, 6);
+      expect(dw[0] + dw[1] + dw[2] + dw[3]).toBeCloseTo(0, 6);
+    }
+
+    const samples = 17;
+    const origin = -40;
+    const extent = 80;
+    const cellM = extent / (samples - 1);
+    const planarHeights = new Float32Array(samples * samples);
+    const slopeX = 0.6;
+    const slopeZ = -0.35;
+    for (let z = 0; z < samples; z++) {
+      const wz = origin + z * cellM;
+      for (let x = 0; x < samples; x++) {
+        const wx = origin + x * cellM;
+        planarHeights[z * samples + x] = 12 + slopeX * wx + slopeZ * wz;
+      }
+    }
+    const samplePlanar = sampleBicubicHeightAndNormalCpu(
+      planarHeights,
+      samples,
+      origin,
+      origin,
+      extent,
+      extent,
+      6.25,
+      -3.75,
+    );
+    expect(samplePlanar.heightM).toBeCloseTo(12 + slopeX * 6.25 + slopeZ * -3.75, 4);
+    const invLen = 1 / Math.hypot(slopeX, 1, slopeZ);
+    expect(samplePlanar.normal[0]).toBeCloseTo(-slopeX * invLen, 4);
+    expect(samplePlanar.normal[1]).toBeCloseTo(invLen, 4);
+    expect(samplePlanar.normal[2]).toBeCloseTo(-slopeZ * invLen, 4);
+
+    const curvedHeights = new Float32Array(samples * samples);
+    for (let z = 0; z < samples; z++) {
+      const wz = origin + z * cellM;
+      for (let x = 0; x < samples; x++) {
+        const wx = origin + x * cellM;
+        curvedHeights[z * samples + x] = Math.tanh(wx / 8) * 14 + Math.sin(wz * 0.12) * 5;
+      }
+    }
+    for (let gx = 2; gx <= 12; gx++) {
+      const wx = origin + gx * cellM;
+      const wz = origin + 7 * cellM;
+      const onGrid = sampleBicubicHeightAndNormalCpu(
+        curvedHeights,
+        samples,
+        origin,
+        origin,
+        extent,
+        extent,
+        wx,
+        wz,
+      );
+      expect(onGrid.heightM).toBeCloseTo(requireAt(curvedHeights, 7 * samples + gx), 5);
+    }
+
+    const eps = 1e-4;
+    const seamX = origin + 6 * cellM;
+    const seamZ = origin + 8.35 * cellM;
+    const leftSide = sampleBicubicHeightAndNormalCpu(
+      curvedHeights,
+      samples,
+      origin,
+      origin,
+      extent,
+      extent,
+      seamX - eps,
+      seamZ,
+    );
+    const rightSide = sampleBicubicHeightAndNormalCpu(
+      curvedHeights,
+      samples,
+      origin,
+      origin,
+      extent,
+      extent,
+      seamX + eps,
+      seamZ,
+    );
+    expect(Math.abs(leftSide.heightM - rightSide.heightM)).toBeLessThan(1e-3);
+    expect(Math.abs(leftSide.normal[0] - rightSide.normal[0])).toBeLessThan(1e-3);
+    expect(Math.abs(leftSide.normal[1] - rightSide.normal[1])).toBeLessThan(1e-3);
+    expect(Math.abs(leftSide.normal[2] - rightSide.normal[2])).toBeLessThan(1e-3);
   });
 });
 
@@ -306,5 +518,280 @@ describe('Meadow canopy bake & TerrainSystem', () => {
     expect(rect.z).toBeGreaterThan(0);
 
     sys.dispose();
+  });
+
+  it('updates bounding sphere for 2560m domain, streams main and sediment KTX2 arrays in parallel, and verifies <= 350 KB sediment preview prefix', async () => {
+    const repoRoot = resolve(process.cwd());
+    for (const relPath of [
+      DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.textures.sedimentAlbedoArrayPath,
+      DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.textures.sedimentNormalRoughnessArrayPath,
+    ]) {
+      const ktxBytes = new Uint8Array(readFileSync(resolve(repoRoot, 'assets', relPath)));
+      const inspection = inspectKtx2MipTailPrefix(ktxBytes, SEDIMENT_PREVIEW_MAX_DIMENSION_PX);
+      expect(inspection.status).toBe('ready');
+      if (inspection.status === 'ready') {
+        expect(inspection.layout.fullWidthPx).toBe(1024);
+        expect(inspection.layout.fullHeightPx).toBe(1024);
+        expect(inspection.layout.layerCount).toBe(3);
+        expect(inspection.layout.totalLevelCount).toBe(11);
+        expect(inspection.layout.previewWidthPx).toBe(SEDIMENT_PREVIEW_MAX_DIMENSION_PX);
+        expect(inspection.layout.requiredPrefixByteLength).toBeLessThanOrEqual(350 * 1024);
+      }
+    }
+
+    const sys = new TerrainSystem({ poolSize: 32 });
+    expect(sys.materialHandle.uniforms.physicalSedimentScalePerM.value).toBeCloseTo(
+      DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.physicalSedimentScalePerM,
+      5,
+    );
+
+    const size = 9;
+    const heights = new Float32Array(size * size).fill(2);
+    sys.applyWorkerResponse({
+      heights513: heights,
+      domain: {
+        originX: -1280,
+        originZ: -1280,
+        extentX: 2560,
+        extentZ: 2560,
+        samplesX: size,
+        samplesZ: size,
+      },
+    });
+    const firstChild = requireAt(sys.group.children, 0);
+    expect(firstChild).toBeInstanceOf(Mesh);
+    if (firstChild instanceof Mesh && firstChild.geometry instanceof BufferGeometry) {
+      expect(firstChild.geometry.boundingSphere?.radius).toBeCloseTo(Math.hypot(2560, 2560), 2);
+    }
+
+    const requestedUrls: string[] = [];
+    const requestedPreviewDims: number[] = [];
+    const requestedColorSpaces: string[] = [];
+    const releaseTexture = vi.fn();
+    const fakeAssets: TerrainTextureAssetSource = {
+      loadProgressiveKtx2: (url, opts) => {
+        requestedUrls.push(url);
+        requestedPreviewDims.push(opts?.previewMaxDimensionPx ?? 0);
+        requestedColorSpaces.push(opts?.colorSpace ?? '');
+        const previewTex = new CompressedTexture([], 256, 256);
+        const fullTex = new CompressedTexture([], 1024, 1024);
+        return {
+          initialTexturePromise: Promise.resolve(previewTex),
+          highResolutionUpgradePromise: Promise.resolve(fullTex),
+        };
+      },
+      releaseTexture,
+    };
+
+    await sys.loadTextures(fakeAssets);
+    await sys.waitForHighResolutionTextures();
+
+    expect(requestedUrls).toEqual([
+      `/assets/${DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.textures.albedoArrayPath}`,
+      `/assets/${DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.textures.normalRoughnessArrayPath}`,
+      `/assets/${DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.textures.sedimentAlbedoArrayPath}`,
+      `/assets/${DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default.textures.sedimentNormalRoughnessArrayPath}`,
+    ]);
+    expect(requestedPreviewDims[2]).toBe(SEDIMENT_PREVIEW_MAX_DIMENSION_PX);
+    expect(requestedPreviewDims[3]).toBe(SEDIMENT_PREVIEW_MAX_DIMENSION_PX);
+    expect(requestedColorSpaces).toEqual([
+      SRGBColorSpace,
+      NoColorSpace,
+      SRGBColorSpace,
+      NoColorSpace,
+    ]);
+
+    sys.dispose();
+    expect(releaseTexture).toHaveBeenCalledTimes(4);
+  });
+
+  it('uploads waterField513/waterPreset513/sediment513 on TerrainSystem and toggles wading heatmap', () => {
+    const system = new TerrainSystem({ poolSize: 16 });
+    const size = 9;
+    const count = size * size;
+    const heights513 = new Float32Array(count).fill(2.0);
+    const waterField513 = new Float32Array(count * 4);
+    const waterPreset513 = new Uint8Array(count * 4);
+    const sediment513 = new Uint8Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      waterField513[i * 4] = 0.5;
+      waterField513[i * 4 + 1] = -0.25;
+      waterField513[i * 4 + 2] = 3.0;
+      waterField513[i * 4 + 3] = -4.0;
+      waterPreset513[i * 4 + 1] = 255;
+      sediment513[i * 4 + 1] = 255;
+      sediment513[i * 4 + 3] = 200;
+    }
+
+    system.applyWorkerResponse({
+      heights513,
+      waterField513,
+      waterPreset513,
+      sediment513,
+      domain: {
+        originX: -16,
+        originZ: -16,
+        extentX: 32,
+        extentZ: 32,
+        samplesX: size,
+        samplesZ: size,
+      },
+    });
+
+    expect(system.getWaterField513()?.length).toBe(count * 4);
+    expect(system.getWaterPreset513()?.length).toBe(count * 4);
+    expect(system.getSediment513()?.length).toBe(count * 4);
+    expect(system.getWaterFieldTexture()?.format).toBe(RGBAFormat);
+    expect(system.getWaterFieldTexture()?.type).toBe(FloatType);
+    expect(system.getWaterPresetTexture()).not.toBeNull();
+    expect(system.getSedimentTexture()).not.toBeNull();
+    expect(system.getHeightTexture()).not.toBeNull();
+
+    expect(system.isWadingHeatmapEnabled()).toBe(false);
+    system.setWadingHeatmapEnabled(true);
+    expect(system.isWadingHeatmapEnabled()).toBe(true);
+    system.setWadingHeatmapEnabled(false);
+    expect(system.isWadingHeatmapEnabled()).toBe(false);
+    system.dispose();
+  });
+
+  it('packs RG32Float [terrainY, dilatedWaterSurfaceY] into foliage height texture', () => {
+    const size = 5;
+    const count = size * size;
+    const heights513 = new Float32Array(count).fill(4.5);
+    const waterField513 = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) waterField513[i * 4 + 2] = 1.25;
+    const { textures } = buildFoliageFieldTextures({
+      domain: {
+        originX: -10,
+        originZ: -10,
+        extentX: 20,
+        extentZ: 20,
+        samplesX: size,
+        samplesZ: size,
+        minHeight: 4.5,
+        maxHeight: 4.5,
+      },
+      heights513,
+      normals513: new Float32Array(count * 3),
+      semantic513: new Uint8Array(count * 4),
+      vegMacro513: new Uint8Array(count * 4),
+      moisture513: new Uint8Array(count),
+      exposure513: new Uint8Array(count),
+      gameplayMask513: new Uint8Array(count),
+      waterField513,
+    });
+    const hTex = textures[0];
+    expect(hTex.format).toBe(RGFormat);
+    expect(hTex.type).toBe(FloatType);
+    const raw = hTex.image.data as Float32Array;
+    expect(raw.length).toBe(count * 2);
+    expect(raw[0]).toBeCloseTo(4.5, 5);
+    expect(raw[1]).toBeCloseTo(1.25, 5);
+    for (const tex of textures) tex.dispose();
+  });
+
+  it('renders full 2560x2560 m rugged terrain from high-altitude nadir view without patch pool truncation', () => {
+    const samplesPerAxis = 769;
+    const originX = -1280;
+    const originZ = -1280;
+    const extentM = 2560;
+    const cellM = extentM / (samplesPerAxis - 1);
+    const heights = new Float32Array(samplesPerAxis * samplesPerAxis);
+    for (let z = 0; z < samplesPerAxis; z++) {
+      const wz = originZ + z * cellM;
+      for (let x = 0; x < samplesPerAxis; x++) {
+        const wx = originX + x * cellM;
+        heights[z * samplesPerAxis + x] =
+          Math.sin(wx * 0.018) * Math.cos(wz * 0.017) * 95 + Math.sin((wx + wz) * 0.042) * 28;
+      }
+    }
+
+    const system = new TerrainSystem({ poolSize: 64 });
+    system.applyWorkerResponse({
+      heights513: heights,
+      domain: {
+        originX,
+        originZ,
+        extentX: extentM,
+        extentZ: extentM,
+        samplesX: samplesPerAxis,
+        samplesZ: samplesPerAxis,
+      },
+    });
+
+    const camera = new PerspectiveCamera(55, 16 / 9, 0.25, 32_000);
+    camera.coordinateSystem = WebGPUCoordinateSystem;
+    camera.updateProjectionMatrix();
+    camera.position.set(0, 1400, 0.01);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    const selection = system.update(camera, resolveQualityPolicy('high'), 1080);
+    expect(selection.diagnostics.coverageHoles).toBe(0);
+    expect(selection.patches.length).toBeGreaterThan(320);
+
+    const mesh = system.group.children.find(
+      (child): child is Mesh => child instanceof Mesh && child.name === 'cdlod_instanced_terrain',
+    );
+    expect(mesh).toBeDefined();
+    const instancedGeo = mesh?.geometry as InstancedBufferGeometry;
+    expect(instancedGeo.instanceCount).toBe(selection.patches.length);
+    const rectAttr = instancedGeo.getAttribute('aCdlodRect');
+    expect(rectAttr.count).toBeGreaterThanOrEqual(selection.patches.length);
+
+    let coveredAreaSqM = 0;
+    for (const patch of selection.patches) {
+      coveredAreaSqM += patch.sizeM * patch.sizeM;
+    }
+    expect(coveredAreaSqM).toBeCloseTo(extentM * extentM, 1);
+    system.dispose();
+  });
+
+  it('extracts orthographic half-height and selects crack-free CDLOD patches for WebGPU orthographic top-down view', () => {
+    const heights = buildSteepTestHeightfield();
+    const selector = new CdlodQuadtreeSelector(buildCdlodHierarchy(heights));
+    const camera = new PerspectiveCamera(55, 16 / 9, 0.25, 32_000);
+    camera.position.set(0, 900, 0);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    const applyOrthoHalfHeight = (halfHeightM: number): void => {
+      const halfWidthM = halfHeightM * (16 / 9);
+      camera.projectionMatrix.makeOrthographic(
+        -halfWidthM,
+        halfWidthM,
+        halfHeightM,
+        -halfHeightM,
+        camera.near,
+        camera.far,
+        WebGPUCoordinateSystem,
+      );
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    };
+
+    applyOrthoHalfHeight(900);
+    const wideInput = extractCdlodCameraInput(camera, 1080);
+    expect(wideInput.orthoHalfHeightM).toBeCloseTo(900, 3);
+    const wideSelection = selector.select(camera, resolveQualityPolicy('high'), {
+      viewportHeightPx: 1080,
+      includeCoarseShadowCasters: false,
+    });
+    expect(wideSelection.diagnostics.coverageHoles).toBe(0);
+    expect(wideSelection.patches.length).toBeGreaterThan(0);
+
+    selector.resetHysteresis();
+    applyOrthoHalfHeight(220);
+    const zoomedInput = extractCdlodCameraInput(camera, 1080);
+    expect(zoomedInput.orthoHalfHeightM).toBeCloseTo(220, 3);
+    const zoomedSelection = selector.select(camera, resolveQualityPolicy('high'), {
+      viewportHeightPx: 1080,
+      includeCoarseShadowCasters: false,
+    });
+    expect(zoomedSelection.diagnostics.coverageHoles).toBe(0);
+    const wideMinLod = Math.min(...wideSelection.patches.map((patch) => patch.lodLevel));
+    const zoomedMinLod = Math.min(...zoomedSelection.patches.map((patch) => patch.lodLevel));
+    expect(zoomedMinLod).toBeLessThanOrEqual(wideMinLod);
   });
 });

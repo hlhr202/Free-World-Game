@@ -5,6 +5,7 @@ import type { SkyProfile, TimeOfDayProfile, TimeOfDaySample } from '@free-world/
 export type Vec3Tuple = [number, number, number];
 
 const MAX_ARTISTIC_ILLUMINANCE_MULTIPLIER = 2.0;
+const MAX_MOON_ILLUMINANCE_LUX = 2.0;
 const HORIZON_FADE_END_DEG = 3.0;
 const ANCHOR_MATCH_EPSILON = 1e-4;
 const DEG_TO_RAD = Math.PI / 180;
@@ -73,6 +74,7 @@ export interface CelestialLightingState {
   finalMoonIlluminanceLux: number;
   exposureEv100: number;
   iblIntensity: number;
+  cloudFillMultiplier: number;
   ambientIntensity: number;
   ambientFallbackColor: Vec3Tuple;
   ambientFallbackBrightness: number;
@@ -443,7 +445,7 @@ export class TimeOfDayController {
     const moonHorizonVis = geometricHorizonVisibility(moonElev);
     const moonPhase = clamp(sample.moon.phase, 0, 1);
     const finalMoonIlluminanceLux =
-      clamp(sample.moon.illuminanceLux, 0, 0.3) *
+      clamp(sample.moon.illuminanceLux, 0, MAX_MOON_ILLUMINANCE_LUX) *
       moonPhase *
       moonHorizonVis *
       clamp(look?.moonIlluminanceMultiplier ?? 1, 0, 4);
@@ -488,6 +490,7 @@ export class TimeOfDayController {
       finalMoonIlluminanceLux,
       exposureEv100: clamp(baseEv + clamp(look?.exposureCompensationEv ?? 0, -8, 8), -16, 32),
       iblIntensity: clamp(sample.iblIntensity * cloudFill * iblScale, 0, 4),
+      cloudFillMultiplier: cloudFill,
       ambientIntensity: clamp(sample.ambientIntensity * ambientScale, 0, 4),
       ambientFallbackColor: ambientColor,
       ambientFallbackBrightness: clamp(

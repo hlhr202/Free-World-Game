@@ -8,19 +8,20 @@
 
 主渲染入口位于 [render-pipeline.ts](../packages/engine/src/rendering/render-pipeline.ts) 与 [post-processing.ts](../packages/engine/src/rendering/post-processing.ts)，基于 Three.js `WebGPURenderer` 与 TSL `RenderPipeline` 组织帧渲染：
 
-1. **主场景单遍多渲染目标（MRT）输出**：一次不透明/裁切几何绘制同时写出线性 HDR 颜色、视图空间法线与金属粗糙度、屏幕运动速度（Velocity）及深度缓冲。
+1. **主场景单遍多渲染目标（MRT）输出与异步管线预热**：一次不透明/裁切几何绘制同时写出线性 HDR 颜色、视图空间法线与金属粗糙度、屏幕运动速度（Velocity）及深度缓冲；首屏就绪与画质档位切换后由 `prewarmScenePipelinesAsync` 在主场景 MRT 上下文下异步预编译初始隐藏或零实例数的网格着色器，避免运行期首次进入涉水海岸或刷怪区域时触发同步管线编译卡顿。
 2. **光影与大气合成**：
-   - `high` 档启用半分辨率屏幕空间全局光照（SSGI，3 切片 × 12 步）与半分辨率屏幕空间反射（SSR）；`balanced` 档启用半分辨率 GTAO 环境光遮挡（2 切片 × 8 步）与粗糙度/金属度门控 SSR；两者均关闭无历史缓冲的逐帧切片旋转，并对半分辨率 GI/AO 施加 `3 × 3` 连续空间核联合深度与法线双边降噪，消除稀疏枝叶与阴影草叶的高频明暗闪烁；`low` 档仅使用顶点根部解析遮挡。
-   - 体积云节点在深度缓冲约束下完成光线步进与时域重投影，随后叠加 `@takram/three-atmosphere/webgpu` 的瑞利/米氏空气透视，并经 `waterCompositeHook` 完成物理水体合成与合并深度/速度输出（水体光学与三级波浪见 [water/rendering-and-waves.md](./water/rendering-and-waves.md)）。
-3. **时域重投影稳定与抗锯齿色调映射**：`balanced` / `high` 档经无视锥亚像素抖动的时域速度重投影稳定节点（[stabilized-traa-node.ts](../packages/engine/src/rendering/stabilized-traa-node.ts)，在感知压缩 YCoCg 空间执行邻域方差裁剪与深度遮挡剔除）与物理阈值 Bloom 后，执行动态曝光、AgX 色调映射及屏幕空间 FXAA 边缘抗锯齿（`low` 档直接执行 Bloom、色调映射与 FXAA）。画质档位参数由 [quality.ts](../packages/engine/src/rendering/quality.ts) 统一解析。
+   - `high` 档启用半分辨率屏幕空间全局光照（SSGI，3 切片 × 12 步）与半分辨率屏幕空间反射（SSR）；`balanced` 档启用半分辨率 GTAO 环境光遮挡（2 切片 × 8 步）与粗糙度/金属度门控 SSR；两者均关闭无历史缓冲的逐帧切片旋转，仅在前景像素分支上对半分辨率 GI/AO 施加 `3 × 3` 连续空间核联合深度与法线双边降噪（天空背景瓦片动态早退），消除稀疏枝叶与阴影草叶的高频明暗闪烁；`low` 档仅使用顶点根部解析遮挡。
+   - 体积云节点在地球曲率地平线下方早退、两阶段保守邻域前景深度遮挡跳过、空域三倍粗步进精确两步回退及远距高频侵蚀细节渐隐约束下完成光线步进与双缓冲零拷贝时域重投影，随后叠加 `@takram/three-atmosphere/webgpu` 的瑞利/米氏空气透视，并经 `waterCompositeHook` 完成物理水体合成与合并深度/速度输出（视锥内无可见水块与外海裙边时直接零拷贝透传上游纹理节点；水体光学与三级波浪见 [water/rendering-and-waves.md](./water/rendering-and-waves.md)）。
+3. **时域重投影稳定、双金字塔 Bloom 与抗锯齿色调映射**：`balanced` / `high` 档经无视锥亚像素抖动的双缓冲颜色乒乓零拷贝时域速度重投影节点（[stabilized-traa-node.ts](../packages/engine/src/rendering/stabilized-traa-node.ts)，在感知压缩 YCoCg 空间执行邻域方差裁剪与深度遮挡剔除）与 8 遍离屏加内联 4-tap 硬件双线性帐篷顶层融合的展开式 Jimenez 13-tap 降采样 / 9-tap 帐篷升采样双金字塔物理阈值 Bloom（[physical-bloom-node.ts](../packages/engine/src/rendering/physical-bloom-node.ts)）后，执行动态曝光、AgX 色调映射及屏幕空间 FXAA 边缘抗锯齿（`low` 档直接执行双金字塔 Bloom、色调映射与 FXAA）。画质档位参数由 [quality.ts](../packages/engine/src/rendering/quality.ts) 统一解析。
+4. **逐子流程 WebGPU 硬件时间戳监控、帧节拍对齐调度与设备丢失保护**（[render-stage-profiler.ts](../packages/engine/src/rendering/render-stage-profiler.ts)、[render-pipeline.ts](../packages/engine/src/rendering/render-pipeline.ts)）：`WebGPURenderPipeline` 默认挂载继承自 `InspectorBase` 的 `RenderStageProfiler`；各渲染与 Compute 子系统通过 `tagRenderStageResource` / `registerRenderStageOwner` 声明所属阶段（覆盖大气散射 LUT、地形远影、云影图、水面 IFFT 频谱与 PDE 涟漪、草海/森林/野花 GPU 剔除、4 级联 PCSS 方向光阴影、动态天空 IBL、主场景 MRT、SSGI/GTAO、SSR、3D 体积云、物理水体合成、TRAA、Bloom 及最终色调映射输出），主循环通过 `measureCpuStage` 计量地形 LOD、玩法物理、世界系统更新与渲染编码四段 CPU 耗时。采样器每 15 帧对单帧开启硬件 `timestamp-query` 异步回读（其余 14 帧关闭 `trackTimestamp` 以避免 TBDR 瓦片通道时间戳屏障开销），聚合各阶段 EMA 平滑耗时、60 帧滚动峰值、Pass 次数与未归类 Pass 计数（`unclassifiedPassCount`，正常运行时恒为 `0`），同时将时间戳回读延迟反馈至 `paceCompletedFrame`，仅在连续检测为无外部 VSync 限帧的高负载场景下于提交 GPU 命令后对齐帧节拍，防止 Dawn 跨进程环形缓冲堆积引发阻塞抖动。当系统发生外部 GPU 硬件重置或 WebGPU 设备断开（`onDeviceLost`）时，管线立即中止后续主循环渲染与时间戳查询提交，并挂载不遮挡工作台保存操作的恢复提示条（[runtime-sync.ts](../packages/engine/src/core/runtime-sync.ts)），保护内存中未保存的编辑草稿。
 
 ---
 
 ## 2. 大气、昼夜时间轴与 3D 体积云
 
-- **昼夜与地平线太阳遮挡**（[atmosphere-system.ts](../packages/engine/src/rendering/atmosphere/atmosphere-system.ts)、[time-of-day.ts](../packages/engine/src/rendering/atmosphere/time-of-day.ts)）：
-  - 在夜晚（`0.0`）、晴日（`0.25`）与黄昏（`0.72`）关键锚点间平滑插值太阳高度角、色温与照度。
-  - 沿太阳方位角在 `1600 × 1600 m` 地形高度场上按 `4 m` 步长步进计算山体遮挡，驱动 `1.0°` 太阳软边缘消光，并分帧烘焙动态天空 PMREM 环境贴图。
+- **昼夜、双天体月光与地平线太阳遮挡**（[atmosphere-system.ts](../packages/engine/src/rendering/atmosphere/atmosphere-system.ts)、[time-of-day.ts](../packages/engine/src/rendering/atmosphere/time-of-day.ts)）：
+  - 在夜晚（`0.0`）、清晨（`0.12`）、晴日（`0.25`）与黄昏（`0.72`）关键锚点间平滑插值太阳高度角、色温、照度以及月亮高度角、月相（`0..1`）与月光照度（`TimeOfDaySample.moon`），并向水体与场景同步双天体光照状态。
+  - 沿太阳方位角在 `2560 × 2560 m` 地形高度场上按 `4 m` 步长步进计算山体遮挡，驱动 `1.0°` 太阳软边缘消光，并分帧烘焙动态天空 PMREM 环境贴图。
   - 主方向光使用 4 级联阴影（`CSMShadowNode`，`low` 档为 2 级），叠加太阳正交投影域下的体积云透射阴影图（[cloud-shadow-compute.ts](../packages/engine/src/rendering/clouds/cloud-shadow-compute.ts)）。
 - **体积云与程序化噪声纹理规格**（[cloud-textures.ts](../packages/engine/src/rendering/clouds/cloud-textures.ts)、[cloud-raymarch.ts](../packages/engine/src/rendering/clouds/cloud-raymarch.ts)、[cloud-noise-generator.ts](../packages/engine/src/workers/cloud-noise-generator.ts)、[cloud-noise.worker.ts](../packages/engine/src/workers/cloud-noise.worker.ts)）：
   - 启动时在独立 WebWorker 中按 `EnvironmentCatalog.cloudNoise` 确定性参数与周期折叠格点表直接生成原生 WebGPU `Data3DTexture` 与 `DataTexture`（硬件三线性 `RepeatWrapping` 过滤，通过 `Transferable` 零拷贝回传主线程，零静态云图网络下载）：
@@ -33,14 +34,16 @@
 
 ## 3. 7 阶段程序化地形与 CDLOD 材质
 
-1. **WebWorker 地形与生态生成**（[terrain.worker.ts](../packages/engine/src/workers/terrain.worker.ts)、[terrain-ecosystem.ts](../packages/engine/src/workers/terrain-ecosystem.ts)）：
-   - 按 `TerrainRecipe` 顺序执行基础地貌、域扭曲、山脊走向遮罩、多级山脊合成、32 步确定性热力/下切侵蚀、水文雕刻与沉积分类（[water/hydrology-and-terrain.md](./water/hydrology-and-terrain.md)）、道路与场地平整雕刻、地表语义分类（`Grass / Dirt / Rock / Damp` 及 `CoastalSand / RiverPebble / SiltMud` 权重与湿度、暴露度信号）。
-   - 同时产出 `1600 × 1600 m`（`513 × 513`）视觉地形图、`200 × 200 m`（`129 × 129`）核心玩法区高度场，以及全图树木与稀疏植被的确定性实例变换表，通过 `Transferable` 零拷贝移交主线程。
-2. **无缝 CDLOD 与连续顶点过渡**（[cdlod-quadtree.ts](../packages/engine/src/rendering/terrain/cdlod-quadtree.ts)、[terrain-system.ts](../packages/engine/src/rendering/terrain/terrain-system.ts)）：
-   - 使用共享 `32 × 32` 网格配合 16 套边界缝合索引缓冲消除跨级 T 型裂缝，并在顶点着色器中开启父子级高度连续插值（Geomorphing）。
-3. **随机六边形去平铺材质、单文件渐进流式加载与远景草毯**（[terrain-material.ts](../packages/engine/src/rendering/terrain/terrain-material.ts)、[ktx2-progressive-stream.ts](../packages/engine/src/core/ktx2-progressive-stream.ts)、[meadow-canopy-bake.ts](../packages/engine/src/rendering/terrain/meadow-canopy-bake.ts)）：
-   - 对 `assets/textures/terrain/` 下的 `terrain_albedo_array.ktx2` 与 `terrain_normal_roughness_array.ktx2`（`2048² × 3` 层：`Grass`、`DirtPath`、`Rock`，可由 [convert_terrain_ktx2.sh](../tools/asset-pipeline/convert_terrain_ktx2.sh) 打包）及水岸沉积 PBR 阵列执行随机六边形方差保持混合与跨水线湿润着色（详见 [water/hydrology-and-terrain.md](./water/hydrology-and-terrain.md)），消除远景周期性摩尔纹。
-   - 首屏加载时利用 KTX2 从小到大的 Mip 物理排列顺序，通过单次 `fetch` `ReadableStream` 在接收完前约 `1 MB`（`512² .. 1²` 共 10 级 Mip）字节前缀后立即无损重封装并转码出 `512² × 3` 预览纹理放行进入场景；同一连接在后台继续读完完整 `2048² × 3` 数据后无缝热替换 GPU 纹理绑定并回收预览显存。
+1. **WebWorker 地形与生态生成**（[terrain.worker.ts](../packages/engine/src/workers/terrain.worker.ts)、[terrain-noise.ts](../packages/engine/src/workers/terrain-noise.ts)、[terrain-erosion.ts](../packages/engine/src/workers/terrain-erosion.ts)、[terrain-ecosystem.ts](../packages/engine/src/workers/terrain-ecosystem.ts)）：
+   - 按 `TerrainRecipe` 顺序执行基础地貌、域扭曲、山脊走向遮罩、多级山脊合成、32 步确定性热力/下切侵蚀（跳过深于 `seaLevelM - 4.0 m` 的外海海底网格点以控制耗时）、水文与海岸雕刻（[water/hydrology-and-terrain.md](./water/hydrology-and-terrain.md)）、三维逐节点道路与场地平整雕刻、地表语义分类（`Grass / Dirt / Rock / Damp` 及 `CoastalSand / RiverPebble / SiltMud` 权重与湿度、暴露度信号）。
+   - `TerrainConstraint` 采用逐节点三维结构 `nodes: Array<{ xzM, elevationM, halfWidthM }>`（`>= 2` 节点按向心 Catmull-Rom $\alpha = 0.5$ 连续插值平面位置、高程与路面半宽），配合 `blendM`、`cutSlopeRatio`、`fillSlopeRatio`、`roundingM` 参数；`GameplayCarve` 先以滑动窗口低通滤波地形高程决定单调平滑的挖填边坡包络宽度，压制切坡区高频岩脊尖刺，并在受约束窄带内执行 3 轮保路肩热力圆角松弛。
+   - 同时产出 `2560 × 2560 m`（`769 × 769`，基础步长 `3.333 m`，桌面端典型单次构建耗时 `<= 550 ms`）视觉地形图、`200 × 200 m`（`129 × 129`）核心玩法区高度场，以及全图树木与稀疏植被的确定性实例变换表，通过 `Transferable` 零拷贝移交主线程。
+2. **无缝 CDLOD、近景双三次超细分与片元连续法线**（[cdlod-quadtree.ts](../packages/engine/src/rendering/terrain/cdlod-quadtree.ts)、[terrain-system.ts](../packages/engine/src/rendering/terrain/terrain-system.ts)、[terrain-hex-sampling.ts](../packages/engine/src/rendering/terrain/terrain-hex-sampling.ts)）：
+   - 根级四叉树对齐 `3 × 3` 个 `256 × 256` 格整数块，使用共享 `32 × 32` 网格、16 套边界缝合索引缓冲与连续顶点过渡（Geomorphing）消除跨级裂缝，同时兼容透视与 WebGPU `[0, 1]` 深度正交俯视投影的屏幕像素误差度量；实例池默认预分配 `1024` 块并在高空全图俯视超出容量时按 2 倍幂次自动扩容，杜绝高空俯视丢块，包围球半径随地形域尺寸动态派生。
+   - 在相机近场（`< 90 m`）将最大细分深度扩展至 `depth = 5`（顶点间距约 `0.833 m`，新增活跃块数 `<= 24`），顶点着色器对 `depth >= 4` 块启用 `4 × 4` Catmull-Rom 双三次曲面高度重构；近中景片元（`mesoVis > 0.01`）直接求取双三次解析几何法线，并在高挖方陡切坡带混入风化岩层与坡积碎石细节法线，消除陡坡三角面折棱与马赫带。
+3. **随机六边形去平铺材质、双阵列并行流式加载与远景草毯**（[terrain-material.ts](../packages/engine/src/rendering/terrain/terrain-material.ts)、[ktx2-progressive-stream.ts](../packages/engine/src/core/ktx2-progressive-stream.ts)、[meadow-canopy-bake.ts](../packages/engine/src/rendering/terrain/meadow-canopy-bake.ts)）：
+   - `assets/textures/terrain/` 下主地形阵列（`terrain_albedo_array.ktx2` / `terrain_normal_roughness_array.ktx2`，`2048² × 3`：`Grass`、`DirtPath`、`Rock`）与 CC0 1.0 真实扫描沉积阵列（`terrain_sediment_albedo_array.ktx2` / `terrain_sediment_normal_roughness_array.ktx2`，`1024² × 3`：`CoastalSand`、`RiverPebble`、`SiltMud`，授权与来源登记于 [sources.md](../assets/textures/terrain/sources.md)，由 [convert_terrain_ktx2.sh](../tools/asset-pipeline/convert_terrain_ktx2.sh) 打包）统一执行随机六边形方差保持混合与跨水线湿润着色（详见 [water/hydrology-and-terrain.md](./water/hydrology-and-terrain.md)）。
+   - 首屏加载时并行流式读取主地形（`512²` 预览前缀约 `1 MB`）与沉积阵列（`256²` 预览前缀 `<= 350 KB`）低分辨率 Mip 前缀即放行进入场景，后台静默完成全分辨率热替换并回收预览显存。
    - 中远景按屏幕像素空间尺度平滑混入 `1.52x` 覆盖系数的草毯贴图，保持近景几何草海与远山草坡的色调与草浪法线一致。
 
 ---
@@ -50,9 +53,10 @@
 - **实时草海**（[grass-compute.ts](../packages/engine/src/rendering/foliage/grass-compute.ts)、[meadow-tuft-geo.ts](../packages/engine/src/rendering/foliage/meadow-tuft-geo.ts)、[grass-material.ts](../packages/engine/src/rendering/foliage/grass-material.ts)）：
   - Compute Shader（Safari/WebKit 下自动回退至兼容实例化提交路径以规避驱动死锁）围绕相机环形网格实时采样地形高度、水面高程、坡度、湿度与道路排除遮罩，完成水下零植被剔除（[water/hydrology-and-terrain.md](./water/hydrology-and-terrain.md)）、视锥剔除与三档投影误差 LOD 分桶（近景 22 叶折脊草簇 `675 / 364 / 255` 顶点）。
   - 顶点阶段采用绕叶鞘连续 Rodrigues 旋转模型，同时响应连续风浪与最多 4 个角色接触球压草，结合双面次表面漫透射着色。
-- **4-LOD 森林与稀疏植被**（[forest-system.ts](../packages/engine/src/rendering/foliage/forest-system.ts)、[sparse-foliage.ts](../packages/engine/src/rendering/foliage/sparse-foliage.ts)）：
-  - 树木家族（`assets/environment/trees/families/evergreen_broadleaf_v1/`）包含 6 变体 × `Lod0/Lod1/Lod2` 网格与 `Lod3`（`8 × 8` 共 64 视角半球八面体 Impostor 图集），跨级切换采用 16 级抖动交叉淡入，并由自定义顶点属性 `_tree_wind` 驱动主干与枝叶双频摇曳。
-  - 灌木、蕨类、种子草、野花与苔石家族（`assets/environment/vegetation/families/`）采用实例化近中景双档 LOD 与 `_ground_wind` 顶点风场。
+- **4-LOD 森林、稀疏植被与高茎草甸野花**（[forest-system.ts](../packages/engine/src/rendering/foliage/forest-system.ts)、[sparse-foliage.ts](../packages/engine/src/rendering/foliage/sparse-foliage.ts)、[wildflower-system.ts](../packages/engine/src/rendering/foliage/wildflower-system.ts)、[sparse-foliage-material.ts](../packages/engine/src/rendering/foliage/sparse-foliage-material.ts)）：
+  - 树木家族（`assets/environment/trees/families/evergreen_broadleaf_v1/`）默认密度为 `90.0 / ha`（候选晶格间距 `10.54 m`，总驻留上限 `6144` 棵），包含 6 变体 × `Lod0/Lod1/Lod2` 网格与 `Lod3`（`8 × 8` 共 64 视角半球八面体 Impostor 图集），跨级切换采用 16 级抖动交叉淡入，并由自定义顶点属性 `_tree_wind` 驱动主干与枝叶双频摇曳。
+  - 灌木、蕨类、种子草与苔石由 `TerrainWorker` 稀疏晶格全额分配给实际渲染物种并采用近中景双档 LOD 与 `_ground_wind` 顶点风场。
+  - 草甸野花家族（`meadow_flower_accent_v1`，由仓库自有离线脚本 [bake_generated_meadow_flowers.py](../tools/asset-pipeline/bake_generated_meadow_flowers.py) 确定性程序化生成）提供 6 个 `0.48 ~ 0.72 m` 原生高茎三维变体（`Near <= 420` 面、`Mid <= 140` 面、`512²` UASTC+Zstd 器官图集，UV `v < 0.55` 茎叶与 `v >= 0.55` 花冠分离）；由 `VegetationProfile.wildflowers`（默认 `density = 0.5`、`colonyFloor = 0.025`）控制聚落留白节奏，近景全高模等比缩放（`0.85 ~ 1.18x`），采用 `0.42` 近景 Alpha 裁切阈值与随茎高 $h^2$ 弯曲的悬臂梁柔性风摆。
 - **植被高光抗闪烁、亚像素法线收敛与 Mip 稳定性**（[foliage-specular-aa.ts](../packages/engine/src/rendering/foliage/foliage-specular-aa.ts)）：
   - 乔木、Impostor、草海、稀疏植被与野花统一采用基于屏幕空间法线导数方差（`dFdx`/`dFdy`）的 Toksvig/Kaplanyan 粗糙度滤波，随法线方差与视距自动展宽 PBR 粗糙度与自定义高光/逆光边缘瓣；草叶、树叶卡片与野花随 UV 屏幕导数足迹增大平滑向宏观冠层法线收敛并抬升根部遮挡下限，配合导数稳定化 Alpha 覆盖率、各向异性 KTX2 过滤与屏幕空间 IGN 跨级淡入，消除风场摆动及阴影状态下的亚像素法线翻转噪点。
 

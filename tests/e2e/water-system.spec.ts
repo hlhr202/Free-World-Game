@@ -161,7 +161,7 @@ async function measureMultiFramePixelOscillation(
 }
 
 test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
-  test('a) renders endless ocean coastline, HorizonOceanSkirt, waves/foam, /__debug/snapshot.water, and ±784 m Rapier air-wall', async ({
+  test('a) renders endless ocean coastline, HorizonOceanSkirt, waves/foam, /__debug/snapshot.water, and ±1248 m Rapier air-wall', async ({
     page,
     request,
   }) => {
@@ -211,8 +211,8 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     expect(snapJson.snapshot.water.activeWaterPatches).toBeGreaterThan(0);
 
     await setDebugCamera(page, {
-      position: [-665, 18, -645],
-      target: [-860, -28, -840],
+      position: [-960, 26, -960],
+      target: [-1220, -28, -1220],
     });
     await page.waitForTimeout(450);
     await saveOptionalScreenshot(page, 'water-01-ocean-coastline.png');
@@ -231,18 +231,18 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
       const host = window.__DEBUG_CTRL__?.['engineHost'] as DebugEngineHostView | undefined;
       if (!host) throw new Error('Missing engineHost');
       const candidates: Array<[number, number]> = [
-        [-780, -720],
-        [-780, 0],
-        [780, 0],
-        [0, 780],
-        [0, -780],
+        [-1242, -1180],
+        [-1242, 0],
+        [1242, 0],
+        [0, 1242],
+        [0, -1242],
       ];
       for (const [cx, cz] of candidates) {
         if (host.sampleTerrainHeight(cx, cz) < -32) {
           return { x: cx, z: cz };
         }
       }
-      return { x: -780, z: -720 };
+      return { x: -1242, z: -1180 };
     });
     const teleportEdge = await sendDebugCommand(request, 'teleportPlayer', {
       x: oceanEdgeCoords.x,
@@ -262,8 +262,8 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     await page.keyboard.up('KeyW');
 
     const edgeState = await readSceneState(page);
-    expect(Math.abs(edgeState.gameplay.playerPosition[0])).toBeLessThanOrEqual(784.5);
-    expect(Math.abs(edgeState.gameplay.playerPosition[2])).toBeLessThanOrEqual(784.5);
+    expect(Math.abs(edgeState.gameplay.playerPosition[0])).toBeLessThanOrEqual(1248.5);
+    expect(Math.abs(edgeState.gameplay.playerPosition[2])).toBeLessThanOrEqual(1248.5);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -599,6 +599,13 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     }
     await expect(oceanCard).toBeVisible();
     await expect(oceanCard.getByText('海岛模式', { exact: true })).toBeVisible();
+    await expect(oceanCard.locator('[data-testid="studio-edit-coastline-btn"]')).toBeVisible();
+    await expect(oceanCard.locator('[data-testid="studio-reset-coastline-btn"]')).toBeVisible();
+    await oceanCard.locator('[data-testid="studio-edit-coastline-btn"]').click();
+    await expect(oceanCard.locator('[data-testid="studio-coastline-node-editor"]')).toBeVisible();
+    await oceanCard.locator('[data-testid="studio-reset-coastline-btn"]').click();
+    await oceanCard.locator('[data-testid="studio-edit-coastline-btn"]').click();
+    await expect(oceanCard.locator('[data-testid="studio-coastline-node-editor"]')).toHaveCount(0);
 
     for (const id of [
       'glacier_headwater_creek',
@@ -621,6 +628,13 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
 
     await oceanSwitch.click();
     await expect(oceanCard.getByText('海岛模式', { exact: true })).toBeVisible();
+    await expect(oceanCard.locator('[data-testid="studio-edit-coastline-btn"]')).toBeVisible();
+    await expect(oceanCard.locator('[data-testid="studio-reset-coastline-btn"]')).toBeVisible();
+    await oceanCard.locator('[data-testid="studio-edit-coastline-btn"]').click();
+    await expect(oceanCard.locator('[data-testid="studio-coastline-node-editor"]')).toBeVisible();
+    await oceanCard.locator('[data-testid="studio-reset-coastline-btn"]').click();
+    await oceanCard.locator('[data-testid="studio-edit-coastline-btn"]').click();
+    await expect(oceanCard.locator('[data-testid="studio-coastline-node-editor"]')).toHaveCount(0);
     await page.waitForFunction(() => window.__SCENE_STATE__?.water?.oceanEnabled === true, {
       timeout: 30_000,
     });
@@ -647,6 +661,8 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     await expect(
       riverInspector.locator('[data-testid="river-reverse-direction-btn"]'),
     ).toBeVisible();
+    await expect(riverInspector.getByRole('textbox', { name: '河岸缓坡坡比' })).toBeVisible();
+    await expect(riverInspector.getByRole('textbox', { name: '入海冲积扇规模' })).toBeVisible();
 
     const halfWidthInput = riverInspector.getByRole('textbox', { name: '半宽' }).first();
     await expect(halfWidthInput).toBeVisible();
@@ -656,6 +672,39 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     await expect(halfWidthInput).toHaveValue('8.5');
 
     await inspector.getByRole('tab', { name: '地形环境', exact: true }).click();
+    const roadNodesBtn = inspector.locator('[data-testid="constraint-edit-nodes-btn-0"]');
+    if (await roadNodesBtn.isVisible()) {
+      await roadNodesBtn.click();
+      const roadInspector = inspector.locator('[data-testid="spline-inspector-constraint"]');
+      await expect(roadInspector).toBeVisible();
+      await expect(
+        roadInspector.locator('[data-testid="constraint-snap-all-elevation-btn"]'),
+      ).toBeVisible();
+      await expect(roadInspector.getByRole('textbox', { name: '高程 Y' }).first()).toBeVisible();
+      await expect(roadInspector.getByRole('textbox', { name: '半宽' }).first()).toBeVisible();
+    }
+
+    await inspector.getByRole('tab', { name: '地形环境', exact: true }).click();
+    const moonControls = inspector.locator('[data-testid="studio-moonlight-controls"]');
+    await expect(moonControls).toBeVisible();
+    const moonLuxInput = moonControls.getByRole('textbox', { name: '月光照度' });
+    await expect(moonLuxInput).toBeVisible();
+    await expect(moonControls.getByRole('textbox', { name: '月相盈亏' })).toBeVisible();
+    await expect(moonControls.getByRole('textbox', { name: '月亮高度角' })).toBeVisible();
+
+    await inspector.getByRole('button', { name: '夜晚', exact: true }).click();
+    await page.waitForTimeout(950);
+    await moonLuxInput.click();
+    await moonLuxInput.fill('0.8');
+    await moonLuxInput.press('Enter');
+    await expect(moonLuxInput).toHaveValue('0.8');
+    await moonLuxInput.click();
+    await moonLuxInput.fill('0');
+    await moonLuxInput.press('Enter');
+    await expect(moonLuxInput).toHaveValue('0');
+    await inspector.getByRole('button', { name: '白天', exact: true }).click();
+    await page.waitForTimeout(900);
+
     await inspector.locator('[data-testid="studio-add-lake-btn"]').click();
     await expect(inspector.locator('[data-testid="water-body-inspector-lake"]')).toBeVisible();
     await page.waitForFunction(() => (window.__SCENE_STATE__?.water?.waterBodyCount ?? 0) >= 5, {
@@ -791,8 +840,8 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     }
 
     const oceanGrazingPose = {
-      position: [-465, -8.0, -455] as [number, number, number],
-      target: [-1800, -28.0, -1800] as [number, number, number],
+      position: [-840, -6.0, -840] as [number, number, number],
+      target: [-2100, -28.0, -2100] as [number, number, number],
     };
     for (const tier of ['balanced', 'high'] as const) {
       const tierCmd = await sendDebugCommand(request, 'setQuality', tier);
@@ -883,15 +932,15 @@ test.describe('Physical Water System WebGPU End-to-End Acceptance', () => {
     await saveOptionalScreenshot(page, 'polish-06b-river-ford-flowing.png');
 
     await setDebugCamera(page, {
-      position: [-760, 130, -760],
-      target: [-360, -14, -360],
+      position: [-1120, 140, -1120],
+      target: [-820, -18, -820],
     });
     await page.waitForTimeout(600);
     await saveOptionalScreenshot(page, 'polish-08a-coastline-estuary-overview.png');
 
     await setDebugCamera(page, {
-      position: [835, 145, -835],
-      target: [280, -12, -280],
+      position: [1180, 150, -1180],
+      target: [680, -16, -680],
     });
     await page.waitForTimeout(600);
     await saveOptionalScreenshot(page, 'polish-08b-island-coast-seam-check.png');

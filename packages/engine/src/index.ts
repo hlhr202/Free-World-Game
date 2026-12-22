@@ -82,6 +82,18 @@ export {
   type QualityTier,
   type ResolvedQualityPolicy,
 } from './rendering/quality';
+export {
+  RENDER_STAGES,
+  RenderStageProfiler,
+  registerRenderStageDescriptor,
+  registerRenderStageOwner,
+  resolveTaggedRenderStage,
+  tagRenderStageResource,
+  type RenderProfileSnapshot,
+  type RenderStageCategory,
+  type RenderStageDescriptor,
+  type RenderStageTimingEntry,
+} from './rendering/render-stage-profiler';
 export { TerrainSystem } from './rendering/terrain/terrain-system';
 export {
   WaterSystem,

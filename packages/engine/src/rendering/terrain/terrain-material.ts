@@ -12,10 +12,11 @@ import type { TerrainMaterial as TerrainMaterialConfig } from '@free-world/share
 import { DEFAULT_TERRAIN_MATERIAL_CATALOG } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
 import { createMeadowCanopyTexture } from './meadow-canopy-bake';
-import { createSedimentPbrArrayTextures } from './sediment-pbr-bake';
 import { createFarCanopyHorizonShadowSampler } from './terrain-canopy-shadow';
 import {
   TerrainPhysicalNodeMaterial,
+  createTerrainBicubicHeightSampler,
+  createTerrainBicubicNormalSampler,
   createTerrainHeightSampler,
   createTerrainRgbaFloatSampler,
   createTerrainValidWaterSurfaceSampler,
@@ -43,6 +44,7 @@ export interface TerrainMaterialUniforms {
   sunDir: Vector3;
   farShadowParams: Vector4;
   geomorphEnabled: { value: number };
+  physicalSedimentScalePerM: { value: number };
   frequencyPolicy: Vector4;
   detailFades: Vector4;
   detailStyle: Vector4;
@@ -112,7 +114,6 @@ export function createTerrainMaterial(
   initialConfig: TerrainMaterialConfig = DEFAULT_TERRAIN_MATERIAL_CATALOG.materials.default,
 ): TerrainMaterialHandle {
   const meadowCanopyTex = createMeadowCanopyTexture();
-  const sedimentPbrBundle = createSedimentPbrArrayTextures();
   const ownedTextures: THREE.Texture[] = [meadowCanopyTex];
   const mkNode = (
     kind: 'array' | 'height' | 'rgba' | 'waterField',
@@ -137,8 +138,8 @@ export function createTerrainMaterial(
   const meadowCanopyTexNode = texture<'vec4'>(meadowCanopyTex);
   const albedoArrayNode = mkNode('array', 56, 86, 32, 255, SRGBColorSpace);
   const normalArrayNode = mkNode('array', 128, 128, 255, 210, NoColorSpace);
-  const sedimentAlbedoArrayNode = texture<'vec4'>(sedimentPbrBundle.albedoArray);
-  const sedimentNormalArrayNode = texture<'vec4'>(sedimentPbrBundle.normalRoughnessArray);
+  const sedimentAlbedoArrayNode = mkNode('array', 140, 128, 108, 255, SRGBColorSpace);
+  const sedimentNormalArrayNode = mkNode('array', 128, 128, 255, 200, NoColorSpace);
 
   const uDomain = tsl.uniform(new Vector4(-800, -800, 1600, 1600));
   const uHeightGrid = tsl.uniform(new Vector4(513, 513, 512, 3.125));
@@ -146,6 +147,7 @@ export function createTerrainMaterial(
   const uSunDir = tsl.uniform(new Vector3(0.45, 0.8, 0.38));
   const uFarShadowParams = tsl.uniform(new Vector4(185, 256, 0, 1));
   const uGeomorphEnabled = tsl.uniform(1.0);
+  const uPhysicalSedimentScale = tsl.uniform(initialConfig.physicalSedimentScalePerM);
   const uFrequencyPolicy = tsl.uniform(new Vector4(0.08, 0.78, 0.65, 2.0));
   const uDetailFades = tsl.uniform(new Vector4(0.35, 1.5, 0.12, 0.9));
   const uDetailStyle = tsl.uniform(new Vector4(0.72, 0.82, 0.68, 0.82));
@@ -160,6 +162,8 @@ export function createTerrainMaterial(
   const cdlodParams = tsl.attribute('aCdlodParams', 'vec4');
   const cdlodRect = tsl.attribute('aCdlodRect', 'vec4');
   const sampleH = createTerrainHeightSampler(heightTexNode, uDomain, uHeightGrid);
+  const sampleBicubicH = createTerrainBicubicHeightSampler(heightTexNode, uDomain, uHeightGrid);
+  const sampleBicubicN = createTerrainBicubicNormalSampler(heightTexNode, uDomain, uHeightGrid);
   const sampleValidWaterY = createTerrainValidWaterSurfaceSampler(
     waterFieldTexNode,
     uDomain,
@@ -231,9 +235,21 @@ export function createTerrainMaterial(
     ix.assign(select(stitchX, ix.sub(1.0), ix));
     iz.assign(select(stitchZ, iz.sub(1.0), iz));
     const baseXZ = cdlodRect.xy.add(vec2(ix, iz).div(32.0).mul(cdlodRect.z));
-    const fineS = tsl.pow(2.0, cdlodParams.z);
-    const fineH = sampleH(baseXZ, fineS);
-    const parentH = sampleH(baseXZ, fineS.mul(2.0));
+    const isSubGrid = cdlodParams.z.lessThan(-0.5);
+    const coarseS = tsl.pow(2.0, max(cdlodParams.z, float(0.0)));
+    const fineH = float(0.0).toVar();
+    const parentH = float(0.0).toVar();
+    If(isSubGrid, () => {
+      fineH.assign(sampleBicubicH(baseXZ));
+      If(cdlodParams.z.greaterThan(-1.5), () => {
+        parentH.assign(sampleH(baseXZ, float(1.0)));
+      }).Else(() => {
+        parentH.assign(fineH);
+      });
+    }).Else(() => {
+      fineH.assign(sampleH(baseXZ, coarseS));
+      parentH.assign(sampleH(baseXZ, coarseS.mul(2.0)));
+    });
     const dist = vec3(baseXZ.x, fineH, baseXZ.y).distance(uCameraPos);
     const morph = clamp(
       dist.sub(cdlodParams.x).div(max(cdlodParams.y.sub(cdlodParams.x), 0.001)),
@@ -245,6 +261,24 @@ export function createTerrainMaterial(
     return vec3(baseXZ.x, mix(fineH, parentH, morph), baseXZ.y);
   });
 
+  const evalContinuousGeomNormal = Fn((): N3 => {
+    const wPos = tsl.positionWorld;
+    const wDx = tsl.dFdx(wPos);
+    const wDy = tsl.dFdy(wPos);
+    const mpp = max(
+      max(tsl.length(wDx), tsl.length(wDy)),
+      max(tsl.length(tsl.fwidth(wPos)), 0.0001),
+    );
+    const mesoVis = float(1.0).sub(tsl.smoothstep(uDetailFades.x, uDetailFades.y, mpp));
+    const geomN = safeNorm(vGeomN, vec3(0, 1, 0)).toVar();
+    If(mesoVis.greaterThan(0.01), () => {
+      const fragN = sampleBicubicN(wPos.xz);
+      const fragWeight = tsl.smoothstep(float(0.01), float(0.22), mesoVis);
+      geomN.assign(safeNorm(mix(geomN, fragN, fragWeight), geomN));
+    });
+    return geomN;
+  }).once();
+
   const sharedSignals = () => {
     const wPos = tsl.positionWorld;
     const wDx = tsl.dFdx(wPos);
@@ -254,7 +288,7 @@ export function createTerrainMaterial(
       max(tsl.length(tsl.fwidth(wPos)), 0.0001),
     );
     const uv = clamp(wPos.xz.sub(uDomain.xy).div(uDomain.zw), vec2(0.0), vec2(1.0));
-    const geomN = safeNorm(vGeomN, vec3(0, 1, 0));
+    const geomN = evalContinuousGeomNormal();
     const n2 = geomN.mul(geomN);
     const n4 = max(n2.mul(n2).sub(vec3(TRIPLANAR_NORMAL_DEADZONE)), vec3(0.0));
     const tri = vec3(n4.y, n4.x, n4.z).div(max(n4.x.add(n4.y).add(n4.z), 0.0001));
@@ -299,10 +333,22 @@ export function createTerrainMaterial(
       .mul(waterMeadowMask)
       .mul(float(1.0).sub(sedBlend.mul(0.9)));
     const grassSum = sem.r.add(sem.a);
+    const cutSlopeRockW = tsl
+      .smoothstep(float(0.95), float(0.78), geomN.y)
+      .mul(tsl.smoothstep(float(0.06), float(0.42), sem.g.add(sem.b.mul(0.55))))
+      .mul(float(1.0).sub(sedBlend))
+      .mul(mesoVis);
+    const detailRockW = max(sem.b, cutSlopeRockW.mul(0.68));
+    const detailDirtW = sem.g.mul(float(1.0).sub(cutSlopeRockW.mul(0.42)));
+    const detailGrassW = grassSum.mul(float(1.0).sub(cutSlopeRockW.mul(0.35)));
+    const detailSum = max(detailGrassW.add(detailDirtW).add(detailRockW), float(0.0001));
+    const detWGrass = detailGrassW.div(detailSum);
+    const detWDirt = detailDirtW.div(detailSum);
+    const detWRock = detailRockW.div(detailSum);
     const domLayer = select(
-      sem.b.greaterThanEqual(grassSum).and(sem.b.greaterThanEqual(sem.g)),
+      detWRock.greaterThanEqual(detWGrass).and(detWRock.greaterThanEqual(detWDirt)),
       int(2),
-      select(sem.g.greaterThanEqual(grassSum), int(1), int(0)),
+      select(detWDirt.greaterThanEqual(detWGrass), int(1), int(0)),
     );
     const rockyMeadow = sem.b.mul(grassSum).mul(MOSSY_ROCK_PEAK_SCALE);
     const wetUnder = clamp(sem.a.mul(veg), 0.0, 1.0);
@@ -311,14 +357,13 @@ export function createTerrainMaterial(
       const tap = (l: NI) =>
         triplanarHex(texNode, l, uFrequencyPolicy.x, wPos, wDx, wDy, tri, geomN, decodeN);
       const fb = decodeN ? vec4(geomN, macro.a) : vec4(macro.rgb, 1.0);
-      const gSum = grassSum;
       const keepW = (w: NF) =>
         select(
           w.greaterThan(LAYER_SKIP_W),
           w.mul(tsl.smoothstep(LAYER_SKIP_W, LAYER_SKIP_W * 2, w)),
           float(0.0),
         );
-      const [w0, w1, w2] = [keepW(gSum), keepW(sem.g), keepW(sem.b)];
+      const [w0, w1, w2] = [keepW(detWGrass), keepW(detWDirt), keepW(detWRock)];
       const [c0, c1, c2] = [fb.toVar(), fb.toVar(), fb.toVar()];
       If(uFrequencyPolicy.w.lessThan(singleThresh), () => {
         const sel = tap(domLayer);
@@ -326,13 +371,13 @@ export function createTerrainMaterial(
         c1.assign(sel);
         c2.assign(sel);
       }).Else(() => {
-        If(gSum.greaterThan(LAYER_SKIP_W), () => {
+        If(detWGrass.greaterThan(LAYER_SKIP_W), () => {
           c0.assign(tap(int(0)));
         });
-        If(sem.g.greaterThan(LAYER_SKIP_W), () => {
+        If(detWDirt.greaterThan(LAYER_SKIP_W), () => {
           c1.assign(tap(int(1)));
         });
-        If(sem.b.greaterThan(LAYER_SKIP_W), () => {
+        If(detWRock.greaterThan(LAYER_SKIP_W), () => {
           c2.assign(tap(int(2)));
         });
       });
@@ -348,9 +393,9 @@ export function createTerrainMaterial(
       const [bw0, bw1, bw2] = [modW(w0, d0), modW(w1, d1), modW(w2, d2)];
       const sumBw = bw0.add(bw1).add(bw2);
       const [sw0, sw1, sw2] = [
-        select(sumBw.greaterThan(0.0001), bw0.div(sumBw), grassSum),
-        select(sumBw.greaterThan(0.0001), bw1.div(sumBw), sem.g),
-        select(sumBw.greaterThan(0.0001), bw2.div(sumBw), sem.b),
+        select(sumBw.greaterThan(0.0001), bw0.div(sumBw), detWGrass),
+        select(sumBw.greaterThan(0.0001), bw1.div(sumBw), detWDirt),
+        select(sumBw.greaterThan(0.0001), bw2.div(sumBw), detWRock),
       ];
       if (decodeN) {
         return vec4(
@@ -364,7 +409,7 @@ export function createTerrainMaterial(
       return vec4(grassCombined.mul(sw0).add(c1.rgb.mul(sw1)).add(c2.rgb.mul(sw2)), 1.0);
     };
     const blendSedimentTri = (texNode: TexVec4, decodeN: boolean): N4 => {
-      const sedScale = uFrequencyPolicy.x.mul(1.85);
+      const sedScale = uPhysicalSedimentScale;
       const tap = (l: NI) =>
         triplanarHex(texNode, l, sedScale, wPos, wDx, wDy, tri, geomN, decodeN);
       const fb = decodeN ? vec4(geomN, macro.a) : vec4(macro.rgb, 1.0);
@@ -417,6 +462,7 @@ export function createTerrainMaterial(
       mesoVis,
       microVis,
       farRockW,
+      cutSlopeRockW,
       meadowW,
       rockyMeadow,
       wetUnder,
@@ -446,7 +492,7 @@ export function createTerrainMaterial(
       });
     });
     const lean = s.canopy.ba.mul(2.0).sub(1.0);
-    const rockMesoN = s.sem.b.mul(s.mesoVis).mul(0.88);
+    const rockMesoN = max(s.sem.b, s.cutSlopeRockW.mul(0.85)).mul(s.mesoVis).mul(0.88);
     const sedMesoN = s.sedBlend.mul(s.mesoVis).mul(0.92);
     const nBlend = clamp(
       max(max(clamp(uFrequencyPolicy.y, 0.0, 1.0).mul(s.microVis), rockMesoN), sedMesoN).add(
@@ -480,6 +526,7 @@ export function createTerrainMaterial(
     let rough: NF = roughVar;
     rough = mix(rough, float(0.9), s.veg.mul(0.18).mul(float(1.0).sub(s.sedBlend)));
     rough = mix(rough, max(rough, float(0.82)), s.rockyMeadow.mul(0.55));
+    rough = mix(rough, max(rough, float(0.84)), s.cutSlopeRockW.mul(0.65));
     rough = mix(rough, max(rough, float(0.58)), s.wetUnder.mul(0.78));
     const wetTargetRough = mix(float(0.16), float(0.25), s.sem.b);
     rough = mix(rough, wetTargetRough, s.shoreWetW.mul(0.86));
@@ -497,6 +544,11 @@ export function createTerrainMaterial(
         baseDet.assign(mix(baseDet, sedAlb, s.sedBlend));
       });
       albedo.assign(mix(baseDet, s.macro.rgb, macroW));
+    });
+    If(s.cutSlopeRockW.greaterThan(0.01), () => {
+      const screeBreakup = evaluateShoreMicroFbm2D(s.wPos.xz.mul(0.34)).x;
+      const screeTone = mix(vec3(0.78, 0.75, 0.7), vec3(1.12, 1.08, 1.02), screeBreakup);
+      albedo.assign(mix(albedo, albedo.mul(screeTone), s.cutSlopeRockW.mul(0.52)));
     });
     If(s.farRockW.greaterThan(0.01), () => {
       const { tA, tB } = sampleCliffOctaves(albedoArrayNode, s.wPos, s.wDx, s.wDy);
@@ -559,7 +611,7 @@ export function createTerrainMaterial(
     const veg = vegTex.g;
     const rocky = sem.b.mul(sem.r.add(sem.a)).mul(MOSSY_ROCK_PEAK_SCALE);
     const wet = clamp(sem.a.mul(veg), 0.0, 1.0);
-    const macroN = safeNorm(vGeomN, vec3(0, 1, 0));
+    const macroN = evalContinuousGeomNormal();
     const viewDirW = safeNorm(uCameraPos.sub(wPos), vec3(0, 1, 0));
     const grazingOcc = tsl.smoothstep(0.05, 0.44, clamp(dot(macroN, viewDirW), 0.0, 1.0));
     const sunFacing = tsl.smoothstep(-0.06, 0.24, dot(macroN, uSunDir));
@@ -630,6 +682,7 @@ export function createTerrainMaterial(
       dl.dampStrength,
       uFrequencyPolicy.value.w,
     );
+    uPhysicalSedimentScale.value = cfg.physicalSedimentScalePerM;
     uDetailFades.value.set(...dl.mesoFadeMPerPixel, ...dl.microFadeMPerPixel);
     uDetailStyle.value.set(...dl.dampTintLinear, dl.mesoDetailWeight);
     const setM = (u: Vector4, k: 'reflectance' | 'clearcoat' | 'clearcoatRoughness') =>
@@ -660,6 +713,7 @@ export function createTerrainMaterial(
       sunDir: uSunDir.value,
       farShadowParams: uFarShadowParams.value,
       geomorphEnabled: uGeomorphEnabled,
+      physicalSedimentScalePerM: uPhysicalSedimentScale,
       frequencyPolicy: uFrequencyPolicy.value,
       detailFades: uDetailFades.value,
       detailStyle: uDetailStyle.value,
@@ -713,7 +767,6 @@ export function createTerrainMaterial(
     },
     dispose: () => {
       material.dispose();
-      sedimentPbrBundle.dispose();
       for (const t of ownedTextures) t.dispose();
     },
   };

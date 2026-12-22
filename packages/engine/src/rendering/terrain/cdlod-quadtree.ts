@@ -14,7 +14,14 @@ import { isCdlodNodeShadowRelevant, type CdlodShadowCasterBounds } from './cdlod
 export const CDLOD_FRUSTUM_GUARD_BAND_M_V1 = 16;
 export const CDLOD_PATCH_QUADS_PER_AXIS = 32;
 export const CDLOD_PATCH_STRIDE = CDLOD_PATCH_QUADS_PER_AXIS + 1;
-export const CDLOD_MAX_DEPTH = 3;
+export const CDLOD_BASE_DEPTH = 3;
+export const CDLOD_MAX_DEPTH = 5;
+export const CDLOD_NEAR_SUBDIV_RADIUS_M = 90;
+export const CDLOD_NEAR_SUBDIV_DEPTH4_SPLIT_M = 52;
+export const CDLOD_NEAR_SUBDIV_DEPTH4_MERGE_M = 62;
+export const CDLOD_NEAR_SUBDIV_DEPTH5_SPLIT_M = 24;
+export const CDLOD_NEAR_SUBDIV_DEPTH5_MERGE_M = 30;
+export const CDLOD_NEAR_SUBDIV_MIN_RELIEF_M = 0.15;
 export const CDLOD_SAMPLES_PER_AXIS = 513;
 export const CDLOD_DOMAIN_ORIGIN_XZ: readonly [number, number] = [-800, -800];
 export const CDLOD_DOMAIN_EXTENT_XZ: readonly [number, number] = [1600, 1600];
@@ -66,6 +73,7 @@ export interface CdlodCameraInput {
   verticalFovRad: number;
   viewportHeightPx: number;
   nearDistance: number;
+  orthoHalfHeightM?: number | null | undefined;
 }
 
 export interface CdlodSelectionPolicy {
@@ -103,7 +111,7 @@ export interface CdlodSelectionResult {
 }
 
 export function computeMorphRange(lodLevel: number): [number, number] {
-  const morphEnd = 160 * 2 ** Math.max(0, Math.floor(lodLevel));
+  const morphEnd = 160 * 2 ** Math.floor(lodLevel);
   return [morphEnd * 0.65, morphEnd];
 }
 
@@ -185,7 +193,7 @@ export function buildCdlodHierarchy(
   const sampleCount = samplesPerAxis * samplesPerAxis;
   const grid = heights && heights.length === sampleCount ? heights : new Float32Array(sampleCount);
   const quadsPerAxis = samplesPerAxis - 1;
-  const rootSpan = CDLOD_PATCH_QUADS_PER_AXIS * (1 << CDLOD_MAX_DEPTH);
+  const rootSpan = CDLOD_PATCH_QUADS_PER_AXIS * (1 << CDLOD_BASE_DEPTH);
   const cellX = extentXZ[0] / quadsPerAxis;
   const cellZ = extentXZ[1] / quadsPerAxis;
   const nodes: CdlodNode[] = [];
@@ -221,7 +229,7 @@ export function buildCdlodHierarchy(
     const node: CdlodNode = {
       id,
       depth,
-      lodLevel: CDLOD_MAX_DEPTH - depth,
+      lodLevel: CDLOD_BASE_DEPTH - depth,
       quadRect: [rx, rz, rw, rh],
       originXZ: [originXZ[0] + rx * cellX, originXZ[1] + rz * cellZ],
       sizeM: Math.max(rw * cellX, rh * cellZ),
@@ -232,7 +240,7 @@ export function buildCdlodHierarchy(
       children: null,
     };
     nodes.push(node);
-    if (depth < CDLOD_MAX_DEPTH) {
+    if (depth < CDLOD_MAX_DEPTH && rw >= 2 && rh >= 2) {
       const hw = Math.ceil(rw / 2);
       const hh = Math.ceil(rh / 2);
       nodes[id] = {
@@ -276,6 +284,10 @@ export function extractCdlodCameraInput(camera: Camera, viewportHeightPx = 1080)
     nz: pl.normal.z,
     d: pl.constant,
   }));
+  const projElements = camera.projectionMatrix.elements;
+  const isOrthographicProjection = Math.abs(projElements[11] ?? -1) < 1e-5;
+  const orthoScaleY = Math.abs(projElements[5] ?? 0);
+  const orthoHalfHeightM = isOrthographicProjection && orthoScaleY > 1e-6 ? 1 / orthoScaleY : null;
   return {
     position: [camera.position.x, camera.position.y, camera.position.z],
     forward: [_forward.x, _forward.y, _forward.z],
@@ -283,10 +295,15 @@ export function extractCdlodCameraInput(camera: Camera, viewportHeightPx = 1080)
     verticalFovRad: typeof p.fov === 'number' ? (p.fov * Math.PI) / 180 : (55 * Math.PI) / 180,
     viewportHeightPx: Math.max(1, viewportHeightPx),
     nearDistance: typeof p.near === 'number' && p.near > 0 ? p.near : 0.1,
+    orthoHalfHeightM,
   };
 }
 
-function isNodeInsideFrustum(node: CdlodNode, view: CdlodCameraInput): boolean {
+function isNodeInsideFrustum(
+  node: CdlodNode,
+  view: CdlodCameraInput,
+  guardBandM = CDLOD_FRUSTUM_GUARD_BAND_M_V1,
+): boolean {
   const [minX, minZ] = node.originXZ;
   const maxX = minX + node.sizeM;
   const maxZ = minZ + node.sizeM;
@@ -294,7 +311,7 @@ function isNodeInsideFrustum(node: CdlodNode, view: CdlodCameraInput): boolean {
     const px = p.nx >= 0 ? maxX : minX;
     const py = p.ny >= 0 ? node.maxY : node.minY;
     const pz = p.nz >= 0 ? maxZ : minZ;
-    if (p.nx * px + p.ny * py + p.nz * pz + p.d < -CDLOD_FRUSTUM_GUARD_BAND_M_V1) return false;
+    if (p.nx * px + p.ny * py + p.nz * pz + p.d < -guardBandM) return false;
   }
   const fx = (view.forward[0] >= 0 ? maxX : minX) - view.position[0];
   const fy = (view.forward[1] >= 0 ? node.maxY : node.minY) - view.position[1];
@@ -451,12 +468,56 @@ export class CdlodQuadtreeSelector {
       const dy = axisDist(view.position[1], node.minY, node.maxY);
       const dz = axisDist(view.position[2], minZ, minZ + node.sizeM);
       const safeDist = Math.max(Math.hypot(dx, dy, dz), Math.max(view.nearDistance, 1e-4));
-      const scale = view.viewportHeightPx / (projDenom * safeDist);
-      const norm = Math.max(
-        (node.ordinaryError * scale) / Math.max(ordSse, 1e-4),
-        (node.skylineError * scale) / Math.max(skySse, 1e-4),
-      );
-      if (node.children && norm > (this.splitNodes.has(nodeId) ? mergeMult : splitMult)) {
+      const wasSplit = this.splitNodes.has(nodeId);
+      const midX = minX + node.sizeM * 0.5;
+      const midZ = minZ + node.sizeM * 0.5;
+      const fwdHorizLen = Math.hypot(view.forward[0], view.forward[2]);
+      const forwardDotM =
+        fwdHorizLen > 1e-4
+          ? ((midX - view.position[0]) * view.forward[0] +
+              (midZ - view.position[2]) * view.forward[2]) /
+            fwdHorizLen
+          : 0;
+      const inNearView =
+        scb === null
+          ? true
+          : isNodeInsideFrustum(node, view, 0) && forwardDotM > -node.sizeM * 0.15;
+      const nearSubdivEligible =
+        inNearView &&
+        safeDist < CDLOD_NEAR_SUBDIV_RADIUS_M &&
+        node.maxY - node.minY >= CDLOD_NEAR_SUBDIV_MIN_RELIEF_M;
+      let shouldSplit = false;
+      if (node.children) {
+        if (node.depth < CDLOD_BASE_DEPTH) {
+          const scale =
+            view.orthoHalfHeightM !== null &&
+            view.orthoHalfHeightM !== undefined &&
+            view.orthoHalfHeightM > 0
+              ? view.viewportHeightPx / Math.max(2 * view.orthoHalfHeightM, 1e-4)
+              : view.viewportHeightPx / (projDenom * safeDist);
+          const norm = Math.max(
+            (node.ordinaryError * scale) / Math.max(ordSse, 1e-4),
+            (node.skylineError * scale) / Math.max(skySse, 1e-4),
+          );
+          const nearForceDist = wasSplit
+            ? CDLOD_NEAR_SUBDIV_DEPTH4_MERGE_M
+            : CDLOD_NEAR_SUBDIV_DEPTH4_SPLIT_M;
+          shouldSplit =
+            norm > (wasSplit ? mergeMult : splitMult) ||
+            (nearSubdivEligible && safeDist < nearForceDist);
+        } else if (nearSubdivEligible) {
+          const nearThresholdM =
+            node.depth === CDLOD_BASE_DEPTH
+              ? wasSplit
+                ? CDLOD_NEAR_SUBDIV_DEPTH4_MERGE_M
+                : CDLOD_NEAR_SUBDIV_DEPTH4_SPLIT_M
+              : wasSplit
+                ? CDLOD_NEAR_SUBDIV_DEPTH5_MERGE_M
+                : CDLOD_NEAR_SUBDIV_DEPTH5_SPLIT_M;
+          shouldSplit = safeDist < nearThresholdM;
+        }
+      }
+      if (node.children && shouldSplit) {
         nextSplit.add(nodeId);
         for (const childId of node.children) visit(childId);
       } else {

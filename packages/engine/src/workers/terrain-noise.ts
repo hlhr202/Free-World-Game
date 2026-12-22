@@ -1,7 +1,14 @@
-import type { TerrainConstraint, TerrainOperator, TerrainRecipe } from '@free-world/shared';
-import type { VegetationProfile } from '@free-world/shared';
-import { evaluateAlpineMassifHeight, runStructurePreservingErosion } from './terrain-erosion';
+import type { TerrainOperator, TerrainRecipe, VegetationProfile } from '@free-world/shared';
+import {
+  applyGameplayCarveConstraints,
+  applySplineCoastalProfile,
+  computeCoastlineSignedDistanceField,
+  evaluateAlpineMassifHeight,
+  runStructurePreservingErosion,
+} from './terrain-erosion';
 import { applyHydrologyToTerrain } from './terrain-hydrology';
+
+export { computeCoastlineSignedDistanceField };
 
 const FNV_INITIAL_LANES: readonly [bigint, bigint, bigint, bigint] = [
   0xcbf29ce484222325n,
@@ -12,7 +19,6 @@ const FNV_INITIAL_LANES: readonly [bigint, bigint, bigint, bigint] = [
 const FNV_PRIME = 0x00000100000001b3n;
 const U64 = 0xffffffffffffffffn;
 const ID_RE = /^[a-z0-9_-]+$/;
-const NATURAL_EMBANKMENT_SLOPE_RATIO = 1.9;
 const textEnc = new TextEncoder();
 
 export class CanonicalEncoder {
@@ -119,17 +125,7 @@ export class OpenSimplex2 {
       this.perm[i] = picked;
     }
   }
-  private c(ix: number, iy: number, dx: number, dy: number): number {
-    const t = 0.5 - dx * dx - dy * dy;
-    if (t <= 0) return 0;
-    const permX = this.perm[ix & 255] ?? 0;
-    const g = ((this.perm[(permX + iy) & 255] ?? 0) & 15) * 2;
-    const gx = GRAD_2D[g] ?? 0;
-    const gy = GRAD_2D[g + 1] ?? 0;
-    const t2 = t * t;
-    return t2 * t2 * (gx * dx + gy * dy);
-  }
-  noise2DGrad(x: number, y: number): [number, number, number] {
+  noise2DGradOut(x: number, y: number, out: Float64Array): void {
     const s = (x + y) * SKEW_2D;
     const xs = x + s;
     const ys = y + s;
@@ -140,13 +136,14 @@ export class OpenSimplex2 {
     const y0 = y - (j - t);
     const i1 = xs - i > ys - j ? 1 : 0;
     const j1 = i1 ^ 1;
+    const perm = this.perm;
     let vSum = 0;
     let axSum = 0;
     let aySum = 0;
 
     const t0 = 0.5 - x0 * x0 - y0 * y0;
     if (t0 > 0) {
-      const g = ((this.perm[((this.perm[i & 255] ?? 0) + j) & 255] ?? 0) & 15) * 2;
+      const g = ((perm[((perm[i & 255] ?? 0) + j) & 255] ?? 0) & 15) * 2;
       const gx = GRAD_2D[g] ?? 0;
       const gy = GRAD_2D[g + 1] ?? 0;
       const t2 = t0 * t0;
@@ -162,7 +159,7 @@ export class OpenSimplex2 {
     const y1 = y0 - j1 + UNSKEW_2D;
     const t1 = 0.5 - x1 * x1 - y1 * y1;
     if (t1 > 0) {
-      const g = ((this.perm[((this.perm[(i + i1) & 255] ?? 0) + (j + j1)) & 255] ?? 0) & 15) * 2;
+      const g = ((perm[((perm[(i + i1) & 255] ?? 0) + (j + j1)) & 255] ?? 0) & 15) * 2;
       const gx = GRAD_2D[g] ?? 0;
       const gy = GRAD_2D[g + 1] ?? 0;
       const t2 = t1 * t1;
@@ -178,7 +175,7 @@ export class OpenSimplex2 {
     const y2 = y0 - 1 + 2 * UNSKEW_2D;
     const t2v = 0.5 - x2 * x2 - y2 * y2;
     if (t2v > 0) {
-      const g = ((this.perm[((this.perm[(i + 1) & 255] ?? 0) + (j + 1)) & 255] ?? 0) & 15) * 2;
+      const g = ((perm[((perm[(i + 1) & 255] ?? 0) + (j + 1)) & 255] ?? 0) & 15) * 2;
       const gx = GRAD_2D[g] ?? 0;
       const gy = GRAD_2D[g + 1] ?? 0;
       const t2 = t2v * t2v;
@@ -190,7 +187,14 @@ export class OpenSimplex2 {
       aySum += t4 * gy - 8 * t3 * y2 * gd;
     }
 
-    return [clamp(vSum * 99.2, -1, 1), axSum * 99.2, aySum * 99.2];
+    out[0] = clamp(vSum * 99.2, -1, 1);
+    out[1] = axSum * 99.2;
+    out[2] = aySum * 99.2;
+  }
+  noise2DGrad(x: number, y: number): [number, number, number] {
+    const out = new Float64Array(3);
+    this.noise2DGradOut(x, y, out);
+    return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0];
   }
   noise2D(x: number, y: number): number {
     const s = (x + y) * SKEW_2D;
@@ -203,11 +207,36 @@ export class OpenSimplex2 {
     const y0 = y - (j - t);
     const i1 = xs - i > ys - j ? 1 : 0;
     const j1 = i1 ^ 1;
-    const v =
-      this.c(i, j, x0, y0) +
-      this.c(i + i1, j + j1, x0 - i1 + UNSKEW_2D, y0 - j1 + UNSKEW_2D) +
-      this.c(i + 1, j + 1, x0 - 1 + 2 * UNSKEW_2D, y0 - 1 + 2 * UNSKEW_2D);
-    return clamp(v * 99.2, -1, 1);
+    const perm = this.perm;
+    let v = 0;
+
+    const t0 = 0.5 - x0 * x0 - y0 * y0;
+    if (t0 > 0) {
+      const g = ((perm[((perm[i & 255] ?? 0) + j) & 255] ?? 0) & 15) * 2;
+      const t2 = t0 * t0;
+      v += t2 * t2 * ((GRAD_2D[g] ?? 0) * x0 + (GRAD_2D[g + 1] ?? 0) * y0);
+    }
+
+    const x1 = x0 - i1 + UNSKEW_2D;
+    const y1 = y0 - j1 + UNSKEW_2D;
+    const t1 = 0.5 - x1 * x1 - y1 * y1;
+    if (t1 > 0) {
+      const g = ((perm[((perm[(i + i1) & 255] ?? 0) + (j + j1)) & 255] ?? 0) & 15) * 2;
+      const t2 = t1 * t1;
+      v += t2 * t2 * ((GRAD_2D[g] ?? 0) * x1 + (GRAD_2D[g + 1] ?? 0) * y1);
+    }
+
+    const x2 = x0 - 1 + 2 * UNSKEW_2D;
+    const y2 = y0 - 1 + 2 * UNSKEW_2D;
+    const t2v = 0.5 - x2 * x2 - y2 * y2;
+    if (t2v > 0) {
+      const g = ((perm[((perm[(i + 1) & 255] ?? 0) + (j + 1)) & 255] ?? 0) & 15) * 2;
+      const t2 = t2v * t2v;
+      v += t2 * t2 * ((GRAD_2D[g] ?? 0) * x2 + (GRAD_2D[g + 1] ?? 0) * y2);
+    }
+
+    const scaled = v * 99.2;
+    return scaled < -1 ? -1 : scaled > 1 ? 1 : scaled;
   }
 }
 
@@ -311,7 +340,7 @@ function writeSurfaceWeightsV1(
   const elev = smoothstep(4, 72, el);
   const conv = smoothstep(0, 22, Math.max(0, -curvature));
   const conc = smoothstep(0, 22, Math.max(0, curvature));
-  const flow = smoothstep(0, 4, Math.log1p(Math.max(0, flowIn)));
+  const flow = flowIn <= 0 ? 0 : smoothstep(0, 4, Math.log(1 + flowIn));
   const moist = clamp01(moistureIn);
   const exp = clamp01(exposureIn);
   const vegElig = slpGrass * alpineFade;
@@ -428,7 +457,7 @@ function applyNaturalGlacialTarnAndValleyPass(
   const nb = recipe.naturalBoundary;
   if (!nb || nb.dropM <= 0) return;
 
-  const scaleR = Math.min(ex, ez) / 1600.0;
+  const minExtentM = Math.min(ex, ez);
   const valleyNoise = new OpenSimplex2(
     deriveNodeSeed(
       recipe.rootSeed,
@@ -439,218 +468,97 @@ function applyNaturalGlacialTarnAndValleyPass(
     ),
   );
 
-  const tarnCenterX = -158.0 * scaleR;
-  const tarnCenterZ = 140.0 * scaleR;
-  const tarnRx = 92.0 * scaleR;
-  const tarnRz = 98.0 * scaleR;
+  const tarnCenterX = -158.0;
+  const tarnCenterZ = 140.0;
+  const tarnRx = 92.0;
+  const tarnRz = 98.0;
 
-  const valleyStartX = -78.0 * scaleR;
-  const valleyStartZ = -78.0 * scaleR;
-  const valleyEndX = -525.0 * scaleR;
-  const valleyEndZ = -525.0 * scaleR;
+  const valleyStartX = -78.0;
+  const valleyStartZ = -78.0;
+  const valleyEndCoord = minExtentM >= 2000.0 ? -855.0 : -525.0 * (minExtentM / 1600.0);
+  const valleyEndX = valleyEndCoord;
+  const valleyEndZ = valleyEndCoord;
   const vdx = valleyEndX - valleyStartX;
   const vdz = valleyEndZ - valleyStartZ;
   const vLenSq = Math.max(1.0, vdx * vdx + vdz * vdz);
   const seaRefY = recipe.ocean.enabled ? recipe.ocean.seaLevelM : -28.0;
 
-  for (let z = 0; z < sz; z++) {
+  const tarnMinX = Math.max(0, Math.floor((tarnCenterX - tarnRx * 2.25 - ox) / dxM));
+  const tarnMaxX = Math.min(sx - 1, Math.ceil((tarnCenterX + tarnRx * 2.25 - ox) / dxM));
+  const tarnMinZ = Math.max(0, Math.floor((tarnCenterZ - tarnRz * 2.25 - oz) / dzM));
+  const tarnMaxZ = Math.min(sz - 1, Math.ceil((tarnCenterZ + tarnRz * 2.25 - oz) / dzM));
+
+  for (let z = tarnMinZ; z <= tarnMaxZ; z++) {
     const wz = oz + dzM * z;
     const zRow = z * sx;
-    for (let x = 0; x < sx; x++) {
+    const tdz = (wz - tarnCenterZ) / tarnRz;
+    for (let x = tarnMinX; x <= tarnMaxX; x++) {
       const wx = ox + dxM * x;
+      const tdx = (wx - tarnCenterX) / tarnRx;
+      const tarnR = Math.hypot(tdx, tdz);
+      if (tarnR >= 2.2) continue;
       const idx = zRow + x;
       let h = heights[idx] ?? 0;
-
-      const tdx = (wx - tarnCenterX) / tarnRx;
-      const tdz = (wz - tarnCenterZ) / tarnRz;
-      const tarnR = Math.hypot(tdx, tdz);
-      if (tarnR < 2.2) {
-        const microRelief = valleyNoise.noise2D(wx / 62.0, wz / 62.0) * 1.15;
-        const rimRing = Math.exp(-Math.pow((tarnR - 1.08) / 0.44, 2));
-        const rimFloorY = 5.4 + microRelief;
-        if (h < rimFloorY && rimRing > 0.02) {
-          h += (rimFloorY - h) * (rimRing * 0.92);
-        }
-        const bowlW = 1.0 - smootherstep(0.24, 1.04, tarnR);
-        if (bowlW > 0) {
-          const bowlTargetY = 1.4 + microRelief * 0.55;
-          h += (bowlTargetY - h) * (bowlW * 0.8);
-        }
+      const microRelief = valleyNoise.noise2D(wx / 62.0, wz / 62.0) * 1.15;
+      const rimRing = Math.exp(-Math.pow((tarnR - 1.08) / 0.44, 2));
+      const rimFloorY = 5.4 + microRelief;
+      if (h < rimFloorY && rimRing > 0.02) {
+        h += (rimFloorY - h) * (rimRing * 0.92);
       }
-
-      const tVal = clamp01(((wx - valleyStartX) * vdx + (wz - valleyStartZ) * vdz) / vLenSq);
-      if (tVal > 0.01) {
-        const px = valleyStartX + vdx * tVal;
-        const pz = valleyStartZ + vdz * tVal;
-        const valleyHalfW = (74.0 + tVal * 90.0) * scaleR;
-        const distToAxis = Math.hypot(wx - px, wz - pz);
-        if (distToAxis < valleyHalfW * 1.9) {
-          const axisW =
-            (1.0 - smootherstep(valleyHalfW * 0.28, valleyHalfW * 1.85, distToAxis)) *
-            smoothstep(0.01, 0.22, tVal);
-          const roadSafetyW = smoothstep(32.0, 72.0, Math.hypot(wx + 120.0, wz + 80.0));
-          const effValleyW = axisW * roadSafetyW;
-          if (effValleyW > 1e-4) {
-            const valleyFloorY =
-              -0.3 +
-              (seaRefY - 2.2 - -0.3) * Math.pow(tVal, 1.24) +
-              valleyNoise.noise2D(wx / 75.0 + 13.2, wz / 75.0 - 8.4) * 1.6;
-            if (h > valleyFloorY) {
-              h += (valleyFloorY - h) * (effValleyW * 0.9);
-            }
-          }
-        }
+      const bowlW = 1.0 - smootherstep(0.24, 1.04, tarnR);
+      if (bowlW > 0) {
+        const bowlTargetY = 1.4 + microRelief * 0.55;
+        h += (bowlTargetY - h) * (bowlW * 0.8);
       }
-
       heights[idx] = h;
     }
   }
-}
 
-function applyOrganicIslandCoastline(
-  heights: Float32Array,
-  sx: number,
-  sz: number,
-  ox: number,
-  oz: number,
-  ex: number,
-  ez: number,
-  dxM: number,
-  dzM: number,
-  recipe: TerrainRecipe,
-): void {
-  const nb = recipe.naturalBoundary;
-  if (!nb || nb.dropM <= 0) return;
-
-  const coastShapeNoise = new OpenSimplex2(
-    deriveNodeSeed(
-      recipe.rootSeed,
-      'natural_boundary',
-      'island_coast',
-      nb.algorithmVersion,
-      'shape',
-    ),
+  const maxValleyHalfW = 202.0 * 1.92;
+  const valMinX = Math.max(
+    0,
+    Math.floor((Math.min(valleyStartX, valleyEndX) - maxValleyHalfW - ox) / dxM),
   );
-  const coastDetailNoise = new OpenSimplex2(
-    deriveNodeSeed(
-      recipe.rootSeed,
-      'natural_boundary',
-      'island_coast',
-      nb.algorithmVersion,
-      'detail',
-    ),
+  const valMaxX = Math.min(
+    sx - 1,
+    Math.ceil((Math.max(valleyStartX, valleyEndX) + maxValleyHalfW - ox) / dxM),
   );
-  const shelfNoise = new OpenSimplex2(
-    deriveNodeSeed(
-      recipe.rootSeed,
-      'natural_boundary',
-      'island_coast',
-      nb.algorithmVersion,
-      'shelf',
-    ),
+  const valMinZ = Math.max(
+    0,
+    Math.floor((Math.min(valleyStartZ, valleyEndZ) - maxValleyHalfW - oz) / dzM),
+  );
+  const valMaxZ = Math.min(
+    sz - 1,
+    Math.ceil((Math.max(valleyStartZ, valleyEndZ) + maxValleyHalfW - oz) / dzM),
   );
 
-  const maxX = ox + ex;
-  const maxZ = oz + ez;
-  const cx = ox + ex * 0.5;
-  const cz = oz + ez * 0.5;
-  const maxR = Math.min(ex, ez) * 0.5;
-  const scaleR = maxR / 800.0;
-  const seaRefY = recipe.ocean.enabled ? recipe.ocean.seaLevelM : -28.0;
-  const dropScale = clamp01(nb.dropM / 100.0);
-  const swEstuaryAzimuth = -Math.PI * 0.75;
-  const sseBeachAzimuth = -0.78;
-  const neCoveAzimuth = 0.62;
-  const outerShelfEdgeStartM = 62.0 * scaleR;
-  const outerShelfEdgeEndM = 150.0 * scaleR;
-  const maxRadialOuterM = maxR - 68.0 * scaleR;
-  const tau = Math.PI * 2.0;
-
-  for (let z = 0; z < sz; z++) {
+  for (let z = valMinZ; z <= valMaxZ; z++) {
     const wz = oz + dzM * z;
     const zRow = z * sx;
-    for (let x = 0; x < sx; x++) {
+    for (let x = valMinX; x <= valMaxX; x++) {
       const wx = ox + dxM * x;
+      const tVal = clamp01(((wx - valleyStartX) * vdx + (wz - valleyStartZ) * vdz) / vLenSq);
+      if (tVal <= 0.01) continue;
+      const px = valleyStartX + vdx * tVal;
+      const pz = valleyStartZ + vdz * tVal;
+      const valleyHalfW = 86.0 + tVal * 116.0;
+      const distToAxis = Math.hypot(wx - px, wz - pz);
+      if (distToAxis >= valleyHalfW * 1.9) continue;
+      const axisW =
+        (1.0 - smootherstep(valleyHalfW * 0.28, valleyHalfW * 1.85, distToAxis)) *
+        smoothstep(0.01, 0.22, tVal);
+      const roadSafetyW = smoothstep(32.0, 72.0, Math.hypot(wx + 120.0, wz + 80.0));
+      const effValleyW = axisW * roadSafetyW;
+      if (effValleyW <= 1e-4) continue;
       const idx = zRow + x;
-      const dx = wx - cx;
-      const dz = wz - cz;
-      const rad = Math.sqrt(dx * dx + dz * dz);
-      const edge = Math.max(0, Math.min(wx - ox, maxX - wx, wz - oz, maxZ - wz));
-      if (rad < 320.0 * scaleR && edge > outerShelfEdgeEndM) continue;
-
-      const theta = Math.atan2(dz, dx);
-      const angularLobe =
-        0.42 * Math.cos(theta * 2.0 - 0.55) +
-        0.34 * Math.sin(theta * 3.0 + 0.85) +
-        0.24 * Math.cos(theta * 5.0 - 1.4) +
-        0.14 * Math.sin(theta * 7.0 + 0.3);
-
-      const warpX = coastShapeNoise.noise2D(wx / 380.0 + 7.1, wz / 380.0 - 4.3) * 56.0;
-      const warpZ = coastShapeNoise.noise2D(wx / 380.0 - 11.7, wz / 380.0 + 9.2) * 56.0;
-      const coastFbm =
-        coastShapeNoise.noise2D((wx + warpX) / 310.0, (wz + warpZ) / 310.0) * 0.72 +
-        coastDetailNoise.noise2D((wx + warpX * 0.5) / 165.0, (wz + warpZ * 0.5) / 165.0) * 0.28;
-
-      let dThetaSw = theta - swEstuaryAzimuth;
-      if (dThetaSw > Math.PI) dThetaSw -= tau;
-      else if (dThetaSw < -Math.PI) dThetaSw += tau;
-      const swEstuaryBay = Math.exp(-(dThetaSw * dThetaSw) / (2.0 * 0.28 * 0.28));
-
-      let dThetaSse = theta - sseBeachAzimuth;
-      if (dThetaSse > Math.PI) dThetaSse -= tau;
-      else if (dThetaSse < -Math.PI) dThetaSse += tau;
-      const sseBeachCove = Math.exp(-(dThetaSse * dThetaSse) / (2.0 * 0.34 * 0.34));
-
-      let dThetaNe = theta - neCoveAzimuth;
-      if (dThetaNe > Math.PI) dThetaNe -= tau;
-      else if (dThetaNe < -Math.PI) dThetaNe += tau;
-      const neBeachCove = Math.exp(-(dThetaNe * dThetaNe) / (2.0 * 0.26 * 0.26));
-
-      const rawCoastR =
-        (612.0 +
-          angularLobe * 44.0 +
-          coastFbm * 62.0 -
-          swEstuaryBay * 84.0 -
-          sseBeachCove * 54.0 -
-          neBeachCove * 38.0) *
-        scaleR;
-      const coastRadiusM = clamp(rawCoastR, 460.0 * scaleR, 688.0 * scaleR);
-
-      const bayConcavity = clamp01((612.0 * scaleR - coastRadiusM) / (140.0 * scaleR));
-      const beachFactor = clamp01(
-        bayConcavity * 0.72 + swEstuaryBay * 0.7 + sseBeachCove * 0.55 + neBeachCove * 0.45,
-      );
-      const coastBandM = Math.max(124.0, nb.bandWidthM * (1.08 + 0.45 * beachFactor));
-      const radialInnerM = coastRadiusM - coastBandM * 0.72;
-      const radialOuterM = Math.min(maxRadialOuterM, coastRadiusM + coastBandM * 0.65);
-      const radialDropT = smoothstep(
-        radialInnerM,
-        Math.max(radialInnerM + 120.0 * scaleR, radialOuterM),
-        rad,
-      );
-      const edgeDropT = 1.0 - smoothstep(outerShelfEdgeStartM, outerShelfEdgeEndM, edge);
-      const totalShelfT = clamp01(1.0 - (1.0 - radialDropT) * (1.0 - edgeDropT)) * dropScale;
-      if (totalShelfT <= 1e-6) continue;
-
-      const rawH = heights[idx] ?? 0;
-      const shelfDepthOffsetM =
-        Math.min(seaRefY - 32.0, -nb.dropM * 0.68) -
-        10.0 * smoothstep(coastRadiusM, maxR, rad) +
-        shelfNoise.noise2D(wx / 170.0, wz / 170.0) * 4.2;
-      let shapedH = rawH + (shelfDepthOffsetM - rawH) * totalShelfT;
-
-      if (beachFactor > 0.2 && edge > outerShelfEdgeStartM) {
-        const foreshoreDist = (shapedH - (seaRefY + 0.6)) / 6.2;
-        const foreshoreBell = Math.exp(-foreshoreDist * foreshoreDist);
-        const foreshorePull =
-          beachFactor *
-          0.28 *
-          foreshoreBell *
-          smoothstep(outerShelfEdgeStartM, outerShelfEdgeEndM, edge);
-        shapedH += (seaRefY + 0.4 - shapedH) * foreshorePull;
+      const h = heights[idx] ?? 0;
+      const valleyFloorY =
+        -0.3 +
+        (seaRefY - 1.5 - -0.3) * Math.pow(tVal, 1.18) +
+        valleyNoise.noise2D(wx / 75.0 + 13.2, wz / 75.0 - 8.4) * 1.4;
+      if (h > valleyFloorY) {
+        heights[idx] = h + (valleyFloorY - h) * (effValleyW * 0.9);
       }
-
-      heights[idx] = shapedH;
     }
   }
 }
@@ -675,7 +583,8 @@ export function generateTerrainSnapshot(
   const seedFor = (op: TerrainOperator, algo: string, p: string): OpenSimplex2 =>
     new OpenSimplex2(deriveNodeSeed(recipe.rootSeed, op.id, algo, op.algorithmVersion, p));
   const octs = op0.config.octaves.map((o, i) => ({
-    o,
+    invW: 1 / o.wavelengthM,
+    amp: o.amplitude,
     n: seedFor(op0, 'base_landform', `octave_${i}`),
   }));
   const ampSum = op0.config.octaves.reduce((a, o) => a + o.amplitude, 1e-7);
@@ -692,68 +601,6 @@ export function generateTerrainSnapshot(
     n: seedFor(op3, 'masked_ridges', ridgeKey(b.purpose)),
   }));
   const ridgeSum = op3.config.bands.reduce((a, b) => a + b.amplitudeWeight, 1e-7);
-  const heights = new Float32Array(count);
-
-  for (let z = 0; z < sz; z++) {
-    const wz = oz + dzM * z;
-    for (let x = 0; x < sx; x++) {
-      const wx = ox + dxM * x;
-      let sig = 0;
-      for (const { o, n } of octs)
-        sig += n.noise2D(wx / o.wavelengthM, wz / o.wavelengthM) * o.amplitude;
-      const r = Math.hypot((wx - envCx) / envRx, (wz - envCz) / envRz);
-      const baseH = op0.config.baseHeightM + clamp(sig / ampSum, -1, 1) * op0.config.amplitudeM;
-      let h = baseH + smootherstep(1, 1 + shoulder, r) * env.rimHeightM;
-      const cx = wx / wLen;
-      const cz = wz / wLen;
-      const px = wx + wxN.noise2D(cx, cz) * wAmp;
-      const pz = wz + wzN.noise2D(cx + 19.19, cz - 7.73) * wAmp;
-      let maxM = 0;
-      let unionM = 0;
-      for (const ch of op2.config.chains) {
-        const hw = ch.widthM * 0.5;
-        const resp =
-          (1 - smootherstep(hw, hw + ch.falloffM, polyDist(px, pz, ch.anchorsXzM))) * ch.strength;
-        if (resp > maxM) maxM = resp;
-        unionM = 1 - (1 - unionM) * (1 - resp);
-      }
-      const mask = clamp01(maxM + (unionM - maxM) * op2.config.smoothUnion);
-      if (mask > 0) {
-        h += evaluateAlpineMassifHeight(px, pz, mask, op3.config.amplitudeM, bands, ridgeSum);
-      }
-      heights[z * sx + x] = h;
-    }
-  }
-
-  applyNaturalGlacialTarnAndValleyPass(heights, sx, sz, ox, oz, ex, ez, dxM, dzM, recipe);
-  applyOrganicIslandCoastline(heights, sx, sz, ox, oz, ex, ez, dxM, dzM, recipe);
-  const flow = runStructurePreservingErosion(heights, sx, sz, op4.config);
-
-  const signals513 = new Float32Array(count * 4);
-  for (let z = 0; z < sz; z++) {
-    const wz = oz + dzM * z;
-    for (let x = 0; x < sx; x++) {
-      const wx = ox + dxM * x;
-      const idx = z * sx + x;
-      let infMax = 0;
-      const rawH = heights[idx] ?? 0;
-      let target = rawH;
-      for (const cst of recipe.constraints as readonly TerrainConstraint[]) {
-        const dist = polyDist(wx, wz, cst.pointsXzM);
-        const bPaint = Math.max(1e-6, Math.max(cst.blendM, op5.config.smoothingM));
-        const infPaint = 1 - smootherstep(cst.radiusM, cst.radiusM + bPaint, dist);
-        if (infPaint > (signals513[idx * 4] ?? 0)) signals513[idx * 4] = infPaint;
-        const embankmentWidthM = Math.max(
-          bPaint,
-          Math.abs(rawH - cst.targetHeightM) * NATURAL_EMBANKMENT_SLOPE_RATIO,
-        );
-        const infGrade = 1 - smootherstep(cst.radiusM, cst.radiusM + embankmentWidthM, dist);
-        if (infGrade > infMax) [infMax, target] = [infGrade, cst.targetHeightM];
-      }
-      heights[idx] = rawH + (target - rawH) * infMax;
-    }
-  }
-
   const baseBounds: TerrainDomainBounds = {
     originX: ox,
     originZ: oz,
@@ -762,12 +609,145 @@ export function generateTerrainSnapshot(
     samplesX: sx,
     samplesZ: sz,
   };
+  const hasNaturalCoast = recipe.naturalBoundary !== null && recipe.naturalBoundary.dropM > 0;
+  const coastSignedDist = hasNaturalCoast
+    ? computeCoastlineSignedDistanceField(
+        recipe.ocean.coastlinePointsXzM,
+        recipe.ocean.coastlineMicroPerturbM,
+        recipe.rootSeed,
+        baseBounds,
+      )
+    : null;
+  const beachBandHalfW = Math.max(24.0, 2.2 * recipe.ocean.coastalBeachWidthM);
+  const coastalLowlandWidthM = Math.max(beachBandHalfW + 30.0, recipe.ocean.coastalLowlandWidthM);
+  const deepOceanSkipDistM = beachBandHalfW + 36.0;
+
+  const chainEntries = op2.config.chains.map((ch) => {
+    let minX = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxZ = -Infinity;
+    let preservesSeaCliff = false;
+    for (const anchor of ch.anchorsXzM) {
+      if (anchor[0] < minX) minX = anchor[0];
+      if (anchor[0] > maxX) maxX = anchor[0];
+      if (anchor[1] < minZ) minZ = anchor[1];
+      if (anchor[1] > maxZ) maxZ = anchor[1];
+      if (
+        coastSignedDist &&
+        bilinearSampleField(coastSignedDist, baseBounds, anchor[0], anchor[1]) > -90.0
+      ) {
+        preservesSeaCliff = true;
+      }
+    }
+    const reach = ch.widthM * 0.5 + ch.falloffM;
+    return {
+      ch,
+      hw: ch.widthM * 0.5,
+      reach,
+      preservesSeaCliff,
+      minX: minX - reach,
+      minZ: minZ - reach,
+      maxX: maxX + reach,
+      maxZ: maxZ + reach,
+    };
+  });
+  const anySeaCliffChain = chainEntries.some((entry) => entry.preservesSeaCliff);
+  const seaCliffMask = anySeaCliffChain ? new Float32Array(count) : null;
+  const heights = new Float32Array(count);
+  const evalMassif = evaluateAlpineMassifHeight;
+  const invAmpSum = 1 / ampSum;
+  const invWLen = 1 / wLen;
+  const invEnvRx = 1 / envRx;
+  const invEnvRz = 1 / envRz;
+  const octCount = octs.length;
+  const smoothUnion = op2.config.smoothUnion;
+  const ridgeAmpM = op3.config.amplitudeM;
+  const baseHeightM = op0.config.baseHeightM;
+  const baseAmpM = op0.config.amplitudeM;
+  const rimHeightM = env.rimHeightM;
+
+  for (let z = 0; z < sz; z++) {
+    const wz = oz + dzM * z;
+    const zRow = z * sx;
+    const cz = wz * invWLen;
+    const envDz = (wz - envCz) * invEnvRz;
+    const envDzSq = envDz * envDz;
+    for (let x = 0; x < sx; x++) {
+      const wx = ox + dxM * x;
+      const idx = zRow + x;
+      const dCoast = coastSignedDist ? (coastSignedDist[idx] as number) : -1000;
+      if (coastSignedDist && dCoast > deepOceanSkipDistM && !anySeaCliffChain) {
+        heights[idx] = baseHeightM;
+        continue;
+      }
+      const inlandWeight = coastSignedDist ? smootherstep(0, coastalLowlandWidthM, -dCoast) : 1.0;
+      const inlandAtten =
+        inlandWeight >= 1.0 ? 1.0 : inlandWeight <= 0.0 ? 0.0 : Math.pow(inlandWeight, 1.35);
+
+      let sig = 0;
+      for (let oi = 0; oi < octCount; oi++) {
+        const oct = octs[oi];
+        if (oct) sig += oct.n.noise2D(wx * oct.invW, wz * oct.invW) * oct.amp;
+      }
+      const envDx = (wx - envCx) * invEnvRx;
+      const r = Math.sqrt(envDx * envDx + envDzSq);
+      const baseH =
+        baseHeightM + clamp(sig * invAmpSum, -1, 1) * baseAmpM * (0.35 + 0.65 * inlandWeight);
+      let h = baseH + smootherstep(1, 1 + shoulder, r) * rimHeightM * inlandAtten;
+
+      const cx = wx * invWLen;
+      const px = wx + wxN.noise2D(cx, cz) * wAmp;
+      const pz = wz + wzN.noise2D(cx + 19.19, cz - 7.73) * wAmp;
+      let maxM = 0;
+      let unionM = 0;
+      let cliffM = 0;
+      const seaCliffFade = coastSignedDist ? 1.0 - smoothstep(0, 42.0, dCoast) : 1.0;
+
+      for (const entry of chainEntries) {
+        if (px < entry.minX || px > entry.maxX || pz < entry.minZ || pz > entry.maxZ) continue;
+        const rawResp =
+          (1 - smootherstep(entry.hw, entry.reach, polyDist(px, pz, entry.ch.anchorsXzM))) *
+          entry.ch.strength;
+        if (rawResp <= 0) continue;
+        const resp = entry.preservesSeaCliff ? rawResp * seaCliffFade : rawResp * inlandAtten;
+        if (entry.preservesSeaCliff && resp > cliffM) cliffM = resp;
+        if (resp > maxM) maxM = resp;
+        unionM = 1 - (1 - unionM) * (1 - resp);
+      }
+      const mask = clamp01(maxM + (unionM - maxM) * smoothUnion);
+      if (seaCliffMask && cliffM > 0) seaCliffMask[idx] = cliffM;
+      if (mask > 0) {
+        h += evalMassif(px, pz, mask, ridgeAmpM, bands, ridgeSum);
+      }
+      heights[idx] = h;
+    }
+  }
+
+  applyNaturalGlacialTarnAndValleyPass(heights, sx, sz, ox, oz, ex, ez, dxM, dzM, recipe);
+  if (coastSignedDist) {
+    applySplineCoastalProfile(heights, coastSignedDist, seaCliffMask, baseBounds, recipe);
+  }
+  const submergedSkipM = recipe.ocean.enabled ? recipe.ocean.seaLevelM - 4.0 : -Infinity;
+  const flow = runStructurePreservingErosion(heights, sx, sz, op4.config, submergedSkipM);
+
+  const signals513 = new Float32Array(count * 4);
+  applyGameplayCarveConstraints(
+    recipe.constraints,
+    op5.config.smoothingM,
+    heights,
+    signals513,
+    baseBounds,
+  );
   const hydrology = applyHydrologyToTerrain(recipe, heights, baseBounds);
 
   const moistN = seedFor(op6, 'surface_classification', 'moisture');
   const normals513 = new Float32Array(count * 3);
   const semanticWeights513 = new Float32Array(count * 4);
   const semantic513 = new Uint8Array(count * 4);
+  const deepSeabedClassifyY = recipe.ocean.enabled ? recipe.ocean.seaLevelM - 8.0 : -Infinity;
+  const inv2Dx = 1 / (2 * dxM);
+  const inv2Dz = 1 / (2 * dzM);
   let minHeight = Infinity;
   let maxHeight = -Infinity;
   for (let z = 0; z < sz; z++) {
@@ -776,22 +756,37 @@ export function generateTerrainSnapshot(
     const zC = z * sx;
     const zN = Math.min(sz - 1, z + 1) * sx;
     for (let x = 0; x < sx; x++) {
-      const wx = ox + dxM * x;
       const idx = zC + x;
       const h = heights[idx] ?? 0;
       if (h < minHeight) minHeight = h;
       if (h > maxHeight) maxHeight = h;
-      const hL = heights[zC + Math.max(0, x - 1)] ?? 0;
-      const hR = heights[zC + Math.min(sx - 1, x + 1)] ?? 0;
+      const hL = heights[zC + (x > 0 ? x - 1 : 0)] ?? 0;
+      const hR = heights[zC + (x + 1 < sx ? x + 1 : sx - 1)] ?? 0;
       const hU = heights[zP + x] ?? 0;
       const hD = heights[zN + x] ?? 0;
-      const dx = (hR - hL) / (2 * dxM);
-      const dz = (hD - hU) / (2 * dzM);
+      const dx = (hR - hL) * inv2Dx;
+      const dz = (hD - hU) * inv2Dz;
       const invLen = 1 / Math.sqrt(dx * dx + 1 + dz * dz);
       normals513[idx * 3] = -dx * invLen;
       normals513[idx * 3 + 1] = invLen;
       normals513[idx * 3 + 2] = -dz * invLen;
-      const slope = Math.hypot(dx, dz);
+      const o4 = idx * 4;
+      if (h < deepSeabedClassifyY) {
+        signals513[o4 + 1] = 0.5;
+        signals513[o4 + 2] = 0.25;
+        signals513[o4 + 3] = 0;
+        semanticWeights513[o4] = 0;
+        semanticWeights513[o4 + 1] = 0.25;
+        semanticWeights513[o4 + 2] = 0.75;
+        semanticWeights513[o4 + 3] = 0;
+        semantic513[o4] = 0;
+        semantic513[o4 + 1] = 64;
+        semantic513[o4 + 2] = 191;
+        semantic513[o4 + 3] = 0;
+        continue;
+      }
+      const wx = ox + dxM * x;
+      const slope = Math.sqrt(dx * dx + dz * dz);
       const mean = (hL + hR + hU + hD) * 0.25;
       const curv = mean - h;
       const relElev = Math.max(0, h - mean) + Math.max(0, h - 18) * 0.82;
@@ -811,7 +806,6 @@ export function generateTerrainSnapshot(
       const exp = clamp01(
         eA + clamp01(-curv / 14) * 0.2 + geologicalSlopeBreakup * 0.22 + op6.config.exposureBias,
       );
-      const o4 = idx * 4;
       const sampleFlow = flow[idx] ?? 0;
       const gameplayCarveMask = signals513[o4] ?? 0;
       signals513[o4 + 1] = moist;

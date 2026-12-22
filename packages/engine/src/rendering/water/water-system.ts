@@ -41,6 +41,11 @@ import {
 import type { AtmosphereSystem } from '../atmosphere/atmosphere-system';
 import type { CloudSystem } from '../clouds/cloud-system';
 import type { ResolvedQualityPolicy } from '../quality';
+import {
+  RENDER_STAGES,
+  registerRenderStageOwner,
+  tagRenderStageResource,
+} from '../render-stage-profiler';
 import type {
   PipelineAttachmentContext,
   WaterCompositeHook,
@@ -53,10 +58,12 @@ import {
   CDLOD_SAMPLES_PER_AXIS,
 } from '../terrain/cdlod-quadtree';
 import type { TerrainSystem } from '../terrain/terrain-system';
+import { deriveWaterCelestialOptics } from './water-celestial-optics';
 import { createWaterMaterial, type WaterMaterialHandle } from './water-material';
 import {
   buildHorizonOceanSkirtGeometry,
   buildWaterCdlodHierarchy,
+  isHorizonOceanSkirtInFrustum,
   selectWaterCdlodPatches,
   WATER_CDLOD_NEAR_MAX_DEPTH,
   type WaterCdlodHierarchy,
@@ -65,7 +72,7 @@ import {
 import { WaterRippleCompute, type WaterRippleImpulse } from './water-ripple-compute';
 import { WaterSpectrumCompute } from './water-spectrum-compute';
 
-export const MAX_WATER_PATCH_POOL = 768;
+export const MAX_WATER_PATCH_POOL = 2048;
 
 export type { WaterRippleImpulse };
 
@@ -138,9 +145,11 @@ class WaterCompositePassNode extends Node {
   private readonly colorTextureNode: TextureNode;
   private readonly depthTextureNode: TextureNode;
   private readonly velocityTextureNode: TextureNode;
+  private renderTargetInitialized = false;
 
   constructor(
     private readonly waterSystem: WaterSystem,
+    private readonly scenePass: PassNode,
     inputColorNode: Node<'vec4'>,
     opaqueDepthNode: TextureNode,
     opaqueVelocityNode: TextureNode,
@@ -150,6 +159,7 @@ class WaterCompositePassNode extends Node {
     super('vec4');
     this.updateBeforeType = NodeUpdateType.FRAME;
     this.preWaterColorNode = convertToTexture(inputColorNode);
+    registerRenderStageOwner(this.preWaterColorNode, RENDER_STAGES.atmosphereComposite);
     this.opaqueDepthNode = opaqueDepthNode;
     this.opaqueVelocityNode = opaqueVelocityNode;
 
@@ -160,7 +170,11 @@ class WaterCompositePassNode extends Node {
       magFilter: LinearFilter,
       depthBuffer: true,
     });
-    this.renderTarget.depthTexture = new DepthTexture(1, 1);
+    tagRenderStageResource(this.renderTarget, RENDER_STAGES.waterComposite);
+    const compositeDepthTex = new DepthTexture(1, 1);
+    (compositeDepthTex as DepthTexture & { renderTarget?: RenderTarget }).renderTarget =
+      this.renderTarget;
+    this.renderTarget.depthTexture = compositeDepthTex;
     const colorTex = this.renderTarget.textures[0];
     const velTex = this.renderTarget.textures[1];
     if (!colorTex || !velTex || !this.renderTarget.depthTexture) {
@@ -172,8 +186,11 @@ class WaterCompositePassNode extends Node {
 
     const selfAsPass = this as WaterCompositePassNode & PassNode;
     this.colorTextureNode = passTexture(selfAsPass, colorTex);
+    this.colorTextureNode.mergeable = false;
     this.velocityTextureNode = passTexture(selfAsPass, velTex);
+    this.velocityTextureNode.mergeable = false;
     this.depthTextureNode = passTexture(selfAsPass, this.renderTarget.depthTexture);
+    this.depthTextureNode.mergeable = false;
   }
 
   getColorTextureNode(): TextureNode {
@@ -201,14 +218,20 @@ class WaterCompositePassNode extends Node {
     if (dstColorTex && preColorTex) {
       dstColorTex.format = preColorTex.format;
       dstColorTex.type = preColorTex.type;
+      dstColorTex.minFilter = preColorTex.minFilter;
+      dstColorTex.magFilter = preColorTex.magFilter;
     }
     if (dstVelTex && opaqueVelTex) {
       dstVelTex.format = opaqueVelTex.format;
       dstVelTex.type = opaqueVelTex.type;
+      dstVelTex.minFilter = opaqueVelTex.minFilter;
+      dstVelTex.magFilter = opaqueVelTex.magFilter;
     }
     if (this.renderTarget.depthTexture && opaqueDepthTex instanceof DepthTexture) {
       this.renderTarget.depthTexture.format = opaqueDepthTex.format;
       this.renderTarget.depthTexture.type = opaqueDepthTex.type;
+      this.renderTarget.depthTexture.minFilter = opaqueDepthTex.minFilter;
+      this.renderTarget.depthTexture.magFilter = opaqueDepthTex.magFilter;
     }
 
     const sharedCtx = (
@@ -228,11 +251,9 @@ class WaterCompositePassNode extends Node {
     const renderer = frame.renderer as WebGPURenderer | null;
     if (!renderer) return undefined;
 
-    const fullSize = renderer.getDrawingBufferSize(_drawSize);
-    const width = Math.max(1, fullSize.width);
-    const height = Math.max(1, fullSize.height);
-    if (this.renderTarget.width !== width || this.renderTarget.height !== height) {
-      this.renderTarget.setSize(width, height);
+    if (typeof frame.updateBeforeNode === 'function') {
+      frame.updateBeforeNode(this.scenePass);
+      frame.updateBeforeNode(this.preWaterColorNode);
     }
 
     const srcColorTex = this.preWaterColorNode.value;
@@ -245,18 +266,47 @@ class WaterCompositePassNode extends Node {
       return undefined;
     }
 
+    if (!this.waterSystem.hasVisibleWaterGeometry()) {
+      this.colorTextureNode.value = srcColorTex;
+      this.velocityTextureNode.value = srcVelTex;
+      this.depthTextureNode.value = srcDepthTex;
+      return undefined;
+    }
+
+    const fullSize = renderer.getDrawingBufferSize(_drawSize);
+    const width = Math.max(1, fullSize.width);
+    const height = Math.max(1, fullSize.height);
+    if (this.renderTarget.width !== width || this.renderTarget.height !== height) {
+      this.renderTarget.setSize(width, height);
+      if (dstDepthTex.image) {
+        const mutableDepthImage = dstDepthTex.image as { width: number; height: number };
+        mutableDepthImage.width = width;
+        mutableDepthImage.height = height;
+      }
+      dstDepthTex.needsUpdate = true;
+      this.renderTargetInitialized = false;
+    }
+    this.colorTextureNode.value = dstColorTex;
+    this.velocityTextureNode.value = dstVelTex;
+    this.depthTextureNode.value = dstDepthTex;
+
     _waterRendererState = RendererUtils.resetRendererState(renderer, _waterRendererState);
+    if (!this.renderTargetInitialized) {
+      renderer.initRenderTarget(this.renderTarget);
+      renderer.setRenderTarget(this.renderTarget);
+      renderer.clearDepth();
+      renderer.setRenderTarget(null);
+      this.renderTargetInitialized = true;
+    }
     renderer.copyTextureToTexture(srcColorTex, dstColorTex);
     renderer.copyTextureToTexture(srcVelTex, dstVelTex);
     renderer.copyTextureToTexture(srcDepthTex, dstDepthTex);
 
-    if (this.waterSystem.hasVisibleWaterGeometry()) {
-      this.waterSystem.syncCameraMatricesForPass(this.camera);
-      renderer.setRenderTarget(this.renderTarget);
-      renderer.autoClear = false;
-      renderer.render(this.waterSystem.waterScene, this.camera);
-      renderer.setRenderTarget(null);
-    }
+    this.waterSystem.syncCameraMatricesForPass(this.camera);
+    renderer.setRenderTarget(this.renderTarget);
+    renderer.autoClear = false;
+    renderer.render(this.waterSystem.waterScene, this.camera);
+    renderer.setRenderTarget(null);
 
     RendererUtils.restoreRendererState(renderer, _waterRendererState);
     return undefined;
@@ -264,6 +314,7 @@ class WaterCompositePassNode extends Node {
 
   override dispose(): void {
     super.dispose();
+    this.preWaterColorNode.dispose();
     this.renderTarget.dispose();
   }
 }
@@ -276,8 +327,8 @@ export class WaterSystem {
 
   private readonly patchGeometries: readonly BufferGeometry[];
   private readonly instancedGeo: InstancedBufferGeometry;
-  private readonly rectAttr: InstancedBufferAttribute;
-  private readonly paramsAttr: InstancedBufferAttribute;
+  private rectAttr: InstancedBufferAttribute;
+  private paramsAttr: InstancedBufferAttribute;
   private readonly cdlodWaterMesh: Mesh;
   private horizonSkirtGeo: BufferGeometry;
   private readonly horizonSkirtMesh: Mesh;
@@ -299,6 +350,7 @@ export class WaterSystem {
   private waterBodyCount = 0;
   private hierarchy: WaterCdlodHierarchy;
   private lastSelection: WaterCdlodSelectionResult | null = null;
+  private lastUploadedPatchCount = -1;
   private activeCompositePass: WaterCompositePassNode | null = null;
   private hasPrevViewProj = false;
   private readonly prevUnjitteredViewProj = new Matrix4();
@@ -377,6 +429,7 @@ export class WaterSystem {
     this.cdlodWaterMesh.frustumCulled = false;
     this.cdlodWaterMesh.matrixAutoUpdate = false;
     this.waterScene.add(this.cdlodWaterMesh);
+    tagRenderStageResource(this.waterScene, RENDER_STAGES.waterComposite);
 
     this.horizonSkirtGeo = buildHorizonOceanSkirtGeometry({
       domainOriginXZ: this.domainOrigin,
@@ -388,6 +441,20 @@ export class WaterSystem {
     this.horizonSkirtMesh.frustumCulled = false;
     this.horizonSkirtMesh.matrixAutoUpdate = false;
     this.waterScene.add(this.horizonSkirtMesh);
+
+    const initialQuads = Math.max(1, this.samplesPerAxis - 1);
+    this.materialHandle.uniforms.domain.set(
+      this.domainOrigin[0],
+      this.domainOrigin[1],
+      this.domainExtent[0],
+      this.domainExtent[1],
+    );
+    this.materialHandle.uniforms.heightGrid.set(
+      this.samplesPerAxis,
+      this.samplesPerAxis,
+      initialQuads,
+      this.domainExtent[0] / initialQuads,
+    );
 
     this.hierarchy = buildWaterCdlodHierarchy({
       heights513: this.heights513,
@@ -562,25 +629,51 @@ export class WaterSystem {
     const activeAtmosphere = atmosphere ?? this.atmosphereSystem;
     if (activeAtmosphere) {
       const celestial = activeAtmosphere.getCelestialState();
+      const sunIntensity = Math.max(0, activeAtmosphere.sunLight.intensity);
+      const moonIntensity = Math.max(0, activeAtmosphere.moonLight.intensity);
+      const derivedOptics = deriveWaterCelestialOptics({
+        sunDirection: celestial.sunDirection,
+        sunElevationDeg: celestial.sunElevationDeg,
+        sunColorRgb: [
+          activeAtmosphere.sunLight.color.r * sunIntensity,
+          activeAtmosphere.sunLight.color.g * sunIntensity,
+          activeAtmosphere.sunLight.color.b * sunIntensity,
+        ],
+        moonDirection: celestial.moonDirection,
+        moonElevationDeg: celestial.moonElevationDeg,
+        moonColorRgb: [
+          activeAtmosphere.moonLight.color.r * moonIntensity,
+          activeAtmosphere.moonLight.color.g * moonIntensity,
+          activeAtmosphere.moonLight.color.b * moonIntensity,
+        ],
+        iblIntensity: celestial.iblIntensity,
+        cloudFillMultiplier: celestial.cloudFillMultiplier,
+      });
       u.sunDir.copy(celestial.sunDirection);
-      const sunIntensity = activeAtmosphere.sunLight.intensity;
       u.sunColor.set(
-        activeAtmosphere.sunLight.color.r * sunIntensity,
-        activeAtmosphere.sunLight.color.g * sunIntensity,
-        activeAtmosphere.sunLight.color.b * sunIntensity,
+        derivedOptics.sunColor[0],
+        derivedOptics.sunColor[1],
+        derivedOptics.sunColor[2],
+      );
+      u.moonDir.copy(celestial.moonDirection);
+      u.moonColor.set(
+        derivedOptics.moonColor[0],
+        derivedOptics.moonColor[1],
+        derivedOptics.moonColor[2],
       );
       u.skyHorizonColor.set(
-        celestial.ambientFallbackColor[0] * 1.15,
-        celestial.ambientFallbackColor[1] * 1.18,
-        celestial.ambientFallbackColor[2] * 1.25,
+        derivedOptics.skyHorizonColor[0],
+        derivedOptics.skyHorizonColor[1],
+        derivedOptics.skyHorizonColor[2],
       );
       u.skyZenithColor.set(
-        celestial.ambientFallbackColor[0] * 0.45,
-        celestial.ambientFallbackColor[1] * 0.62,
-        celestial.ambientFallbackColor[2] * 0.95,
+        derivedOptics.skyZenithColor[0],
+        derivedOptics.skyZenithColor[1],
+        derivedOptics.skyZenithColor[2],
       );
       u.worldToEcef.copy(activeAtmosphere.atmosphereContext.matrixWorldToECEF.value as Matrix4);
       u.sunDirEcef.copy(activeAtmosphere.atmosphereContext.sunDirectionECEF.value as Vector3);
+      u.moonDirEcef.copy(activeAtmosphere.atmosphereContext.moonDirectionECEF.value as Vector3);
       u.atmosphereMeta.set(activeAtmosphere.parameters.worldToUnit, 1.0, 1.0, 1.0);
     } else {
       u.atmosphereMeta.y = 0.0;
@@ -618,29 +711,79 @@ export class WaterSystem {
     });
     this.lastSelection = selection;
 
-    const count = Math.min(selection.patches.length, this.rectAttr.count);
+    this.ensurePatchPoolCapacity(selection.patches.length);
+    const count = selection.patches.length;
     const rects = this.rectAttr.array as Float32Array;
     const params = this.paramsAttr.array as Float32Array;
+    let rectDirty = count !== this.lastUploadedPatchCount;
+    let paramsDirty = rectDirty;
     for (let i = 0; i < count; i++) {
       const patch = selection.patches[i];
       if (!patch) break;
       const o = i * 4;
-      rects[o] = patch.originXZ[0];
-      rects[o + 1] = patch.originXZ[1];
-      rects[o + 2] = patch.sizeM;
-      rects[o + 3] = 0;
-      params[o] = patch.morphStart;
-      params[o + 1] = patch.morphEnd;
-      params[o + 2] = patch.lodLevel;
-      params[o + 3] = patch.edgeMask;
+      const r0 = patch.originXZ[0];
+      const r1 = patch.originXZ[1];
+      const r2 = patch.sizeM;
+      if (rects[o] !== r0 || rects[o + 1] !== r1 || rects[o + 2] !== r2 || rects[o + 3] !== 0) {
+        rects[o] = r0;
+        rects[o + 1] = r1;
+        rects[o + 2] = r2;
+        rects[o + 3] = 0;
+        rectDirty = true;
+      }
+      const p0 = patch.morphStart;
+      const p1 = patch.morphEnd;
+      const p2 = patch.lodLevel;
+      const p3 = patch.edgeMask;
+      if (
+        params[o] !== p0 ||
+        params[o + 1] !== p1 ||
+        params[o + 2] !== p2 ||
+        params[o + 3] !== p3
+      ) {
+        params[o] = p0;
+        params[o + 1] = p1;
+        params[o + 2] = p2;
+        params[o + 3] = p3;
+        paramsDirty = true;
+      }
     }
+    this.lastUploadedPatchCount = count;
     this.instancedGeo.instanceCount = count;
     this.cdlodWaterMesh.visible = count > 0;
-    if (count > 0) {
+    if (count > 0 && rectDirty) {
+      this.rectAttr.clearUpdateRanges();
+      this.rectAttr.addUpdateRange(0, count * 4);
       this.rectAttr.needsUpdate = true;
+    }
+    if (count > 0 && paramsDirty) {
+      this.paramsAttr.clearUpdateRanges();
+      this.paramsAttr.addUpdateRange(0, count * 4);
       this.paramsAttr.needsUpdate = true;
     }
-    this.horizonSkirtMesh.visible = this.oceanConfig.enabled;
+    this.horizonSkirtMesh.visible =
+      this.oceanConfig.enabled &&
+      isHorizonOceanSkirtInFrustum(
+        camera,
+        this.domainOrigin,
+        this.domainExtent,
+        this.oceanConfig.seaLevelM,
+      );
+  }
+
+  private ensurePatchPoolCapacity(requiredPatchCount: number): void {
+    if (requiredPatchCount <= this.rectAttr.count) return;
+    let nextCapacity = Math.max(32, this.rectAttr.count);
+    while (nextCapacity < requiredPatchCount) {
+      nextCapacity *= 2;
+    }
+    this.rectAttr.dispatchEvent({ type: 'dispose' });
+    this.paramsAttr.dispatchEvent({ type: 'dispose' });
+    this.rectAttr = new InstancedBufferAttribute(new Float32Array(nextCapacity * 4), 4);
+    this.paramsAttr = new InstancedBufferAttribute(new Float32Array(nextCapacity * 4), 4);
+    this.instancedGeo.setAttribute('aCdlodRect', this.rectAttr);
+    this.instancedGeo.setAttribute('aCdlodParams', this.paramsAttr);
+    this.lastUploadedPatchCount = -1;
   }
 
   createCompositeHook(): WaterCompositeHook {
@@ -648,6 +791,7 @@ export class WaterSystem {
       this.activeCompositePass?.dispose();
       const passNode = new WaterCompositePassNode(
         this,
+        ctx.mrt.scenePass,
         colorNode,
         ctx.mrt.depthNode,
         ctx.mrt.velocityNode,
@@ -694,6 +838,20 @@ export class WaterSystem {
   }
 
   private rebuildWaterHierarchy(): void {
+    const initialQuads = Math.max(1, this.samplesPerAxis - 1);
+    this.materialHandle.uniforms.domain.set(
+      this.domainOrigin[0],
+      this.domainOrigin[1],
+      this.domainExtent[0],
+      this.domainExtent[1],
+    );
+    this.materialHandle.uniforms.heightGrid.set(
+      this.samplesPerAxis,
+      this.samplesPerAxis,
+      initialQuads,
+      this.domainExtent[0] / initialQuads,
+    );
+
     this.hierarchy = buildWaterCdlodHierarchy({
       heights513: this.heights513,
       waterField513: this.waterField513,

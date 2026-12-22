@@ -293,7 +293,12 @@ export class StudioViewportController {
     }
     if (e.button === 0 && e.altKey) {
       e.preventDefault();
-      if (this.tool === 'spline' && this.selection?.kind === 'waterBody') {
+      if (
+        this.tool === 'spline' &&
+        (this.selection?.kind === 'waterBody' ||
+          this.selection?.kind === 'coastline' ||
+          this.selection?.kind === 'constraint')
+      ) {
         this.altClickInsertCandidate = true;
         this.pointerDownPos = { x: e.clientX, y: e.clientY };
       }

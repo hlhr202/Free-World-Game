@@ -9,7 +9,6 @@ import {
   screenUV,
   select,
   smoothstep,
-  texture,
   vec4,
 } from 'three/tsl';
 import {
@@ -87,8 +86,8 @@ class CloudCompositeNode extends Node {
     ).getSharedContext();
     this.raymarcher.bindSceneInputs(this.depthNode, this.velocityNode, sharedCtx);
 
-    const resolvedColorTex = texture<'vec4'>(this.raymarcher.resolvedTarget.textures[0]);
-    const resolvedMetaTex = texture<'vec4'>(this.raymarcher.resolvedTarget.textures[1]);
+    const resolvedColorTex = this.raymarcher.outputColorTexNode;
+    const resolvedMetaTex = this.raymarcher.outputMetaTexNode;
     const depthTex = unwrapCloudSampleableTextureNode(this.depthNode);
     const u = this.raymarcher.uniforms;
     const compositeFn = Fn(([sceneCol]: [Node<'vec4'>]): Node<'vec4'> => {
