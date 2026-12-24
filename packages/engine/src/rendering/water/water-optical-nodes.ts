@@ -686,6 +686,41 @@ export function evaluateWaterSsrTSL(options: {
       });
     });
 
+    If(result.a.lessThan(0.001).and(reflViewDir.z.lessThan(-0.02)), () => {
+      const infClip = clipFromView.mul(vec4(reflViewDir, 0.0));
+      const infNdc = infClip.xy.div(max(infClip.w, float(1e-4)));
+      const skyUv = vec2(infNdc.x.mul(0.5).add(0.5), float(0.5).sub(infNdc.y.mul(0.5)));
+      const skyInBounds = skyUv.x
+        .greaterThan(0.004)
+        .and(skyUv.x.lessThan(0.996))
+        .and(skyUv.y.greaterThan(0.004))
+        .and(skyUv.y.lessThan(0.996));
+      If(skyInBounds, () => {
+        const skyDepth = opaqueDepthTex.sample(skyUv).r;
+        If(isBackgroundDepth(skyDepth), () => {
+          const edgeFadeX = smoothstep(
+            float(0.0),
+            float(0.11),
+            min(skyUv.x, float(1.0).sub(skyUv.x)),
+          );
+          const edgeFadeY = smoothstep(
+            float(0.0),
+            float(0.11),
+            min(skyUv.y, float(1.0).sub(skyUv.y)),
+          );
+          const skyConf = clamp(edgeFadeX.mul(edgeFadeY), 0.0, 1.0);
+          const rawSkyRefl = clamp(
+            preWaterColorTex.sample(skyUv).level(float(0)).rgb,
+            vec3(0.0),
+            vec3(12.0),
+          );
+          const skyReflLuma = dot(rawSkyRefl, vec3(0.2126, 0.7152, 0.0722));
+          const skyReflCol = rawSkyRefl.div(float(1.0).add(skyReflLuma.mul(0.06)));
+          result.assign(vec4(skyReflCol, skyConf));
+        });
+      });
+    });
+
     return result;
   })();
 }

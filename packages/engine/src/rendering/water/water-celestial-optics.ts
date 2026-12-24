@@ -1,6 +1,23 @@
+import {
+  WATER_OPTICAL_PRESETS,
+  type WaterOpticalOverride,
+  type WaterOpticalPresetId,
+} from '@free-world/shared';
 import * as atmosphereWebgpu from '@takram/three-atmosphere/webgpu';
 import { If, clamp, dot, float, max, mix, pow, select, smoothstep, vec3, vec4 } from 'three/tsl';
-import type { Node, Vector3 } from 'three/webgpu';
+import {
+  ClampToEdgeWrapping,
+  DataTexture,
+  FloatType,
+  LinearFilter,
+  NearestFilter,
+  NoColorSpace,
+  RedFormat,
+  RGBAFormat,
+  UnsignedByteType,
+  type Node,
+  type Vector3,
+} from 'three/webgpu';
 import {
   evaluateAnalyticWaterSkyAndAerialTSL,
   evaluateDualLayerCausticsTSL,
@@ -54,6 +71,16 @@ const SKY_ILLUMINANCE_HORIZON_WEIGHT = 0.55;
 const SKY_ILLUMINANCE_ZENITH_WEIGHT = 0.45;
 const MOON_HALO_POWER = 36.0;
 const MOON_HALO_INTENSITY = 0.45;
+const SKY_REFL_SOLAR_INNER_EXP = 260.0;
+const SKY_REFL_SOLAR_INNER_WEIGHT = 2.4;
+const SKY_REFL_SOLAR_MID_EXP = 38.0;
+const SKY_REFL_SOLAR_MID_WEIGHT = 0.44;
+const SKY_REFL_SOLAR_OUTER_EXP = 8.5;
+const SKY_REFL_SOLAR_OUTER_WEIGHT = 0.088;
+const SKY_REFL_LUNAR_INNER_EXP = 165.0;
+const SKY_REFL_LUNAR_INNER_WEIGHT = 0.14;
+const SKY_REFL_LUNAR_OUTER_EXP = 24.0;
+const SKY_REFL_LUNAR_OUTER_WEIGHT = 0.028;
 
 export interface WaterCelestialOpticsInput {
   readonly sunDirection: readonly [number, number, number] | Vector3;
@@ -86,6 +113,34 @@ function smoothstepScalar(edge0: number, edge1: number, x: number): number {
 
 function lerpScalar(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+export function createWaterPlaceholderTexture(
+  kind: 'height' | 'waterField' | 'preset' | 'screen',
+): DataTexture {
+  const tex =
+    kind === 'height'
+      ? new DataTexture(new Float32Array([0]), 1, 1, RedFormat, FloatType)
+      : kind === 'waterField'
+        ? new DataTexture(new Float32Array([0, 0, -1000, 1000]), 1, 1, RGBAFormat, FloatType)
+        : new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+  tex.wrapS = ClampToEdgeWrapping;
+  tex.wrapT = ClampToEdgeWrapping;
+  const useLinear = kind === 'preset' || kind === 'screen';
+  tex.minFilter = useLinear ? LinearFilter : NearestFilter;
+  tex.magFilter = useLinear ? LinearFilter : NearestFilter;
+  if (kind !== 'screen') tex.colorSpace = NoColorSpace;
+  tex.generateMipmaps = false;
+  if (kind !== 'screen') tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function resolveEffectiveWaterPresetParams(
+  presetId: WaterOpticalPresetId,
+  override: WaterOpticalOverride | null,
+): WaterOpticalOverride {
+  return override ?? WATER_OPTICAL_PRESETS[presetId];
 }
 
 export function deriveWaterCelestialOptics(
@@ -194,6 +249,9 @@ export function evaluateWaterSkyReflectionTSL(options: {
   readonly sunDirEcef: N3;
   readonly moonDirEcef: N3;
   readonly nightSkyFillWeight: NF;
+  readonly solarHaloTintStrength?: N4 | undefined;
+  readonly lunarHaloTintStrength?: N4 | undefined;
+  readonly nightSkyReflectionFn?: ((reflDir: N3, moonDir: N3) => N3) | null | undefined;
 }): N3 {
   const {
     useAtmosphereContext,
@@ -211,6 +269,9 @@ export function evaluateWaterSkyReflectionTSL(options: {
     sunDirEcef,
     moonDirEcef,
     nightSkyFillWeight,
+    solarHaloTintStrength,
+    lunarHaloTintStrength,
+    nightSkyReflectionFn,
   } = options;
   const analyticSky = evaluateAnalyticWaterSkyAndAerialTSL({
     waterRadiance: vec3(0.0),
@@ -234,7 +295,43 @@ export function evaluateWaterSkyReflectionTSL(options: {
     vec3(0.0, 0.0, 1.0),
   );
   const skyTransfer = atmosphereGetIndirectLuminance(camUnit, reflDirEcef, float(0.0), sunDirEcef);
-  const atmSkyRgb = max(skyTransfer.get('luminance'), vec3(0.0));
+  const rawAtmSkyRgb = max(skyTransfer.get('luminance'), vec3(0.0));
+  const blueSkyStrength = atmosphereMeta.z;
+  const reflZenithDepth = smoothstep(float(0.02), float(0.62), reflWorldDir.y);
+  const azureWeight = blueSkyStrength.mul(float(0.42).add(reflZenithDepth.mul(0.58)));
+  const atmSkyRgb = vec3(
+    rawAtmSkyRgb.r.mul(float(1.0).sub(azureWeight.mul(0.72))),
+    rawAtmSkyRgb.g.mul(float(1.0).sub(azureWeight.mul(0.28))),
+    rawAtmSkyRgb.b.mul(float(1.0).add(azureWeight.mul(0.34))),
+  );
+
+  const sunCos = max(dot(reflWorldDir, sunDir), float(0.0));
+  const solarHaloRgb = solarHaloTintStrength
+    ? solarHaloTintStrength.xyz
+        .mul(
+          pow(sunCos, float(SKY_REFL_SOLAR_INNER_EXP))
+            .mul(SKY_REFL_SOLAR_INNER_WEIGHT)
+            .add(pow(sunCos, float(SKY_REFL_SOLAR_MID_EXP)).mul(SKY_REFL_SOLAR_MID_WEIGHT))
+            .add(pow(sunCos, float(SKY_REFL_SOLAR_OUTER_EXP)).mul(SKY_REFL_SOLAR_OUTER_WEIGHT)),
+        )
+        .mul(solarHaloTintStrength.w)
+    : vec3(0.0);
+
+  const moonCos = max(dot(reflWorldDir, moonDir), float(0.0));
+  const lunarHaloRgb = lunarHaloTintStrength
+    ? lunarHaloTintStrength.xyz
+        .mul(
+          pow(moonCos, float(SKY_REFL_LUNAR_INNER_EXP))
+            .mul(SKY_REFL_LUNAR_INNER_WEIGHT)
+            .add(pow(moonCos, float(SKY_REFL_LUNAR_OUTER_EXP)).mul(SKY_REFL_LUNAR_OUTER_WEIGHT)),
+        )
+        .mul(lunarHaloTintStrength.w)
+    : vec3(0.0);
+
+  const milkyWayRgb = nightSkyReflectionFn
+    ? nightSkyReflectionFn(reflWorldDir, moonDir)
+    : vec3(0.0);
+
   const lunarReflGrad = mix(
     skyHorizonColor,
     skyZenithColor,
@@ -244,6 +341,9 @@ export function evaluateWaterSkyReflectionTSL(options: {
     smoothstep(float(0.0), float(0.08), moonDir.y),
   );
   const atmWithLunarSky = atmSkyRgb
+    .add(solarHaloRgb)
+    .add(lunarHaloRgb)
+    .add(milkyWayRgb)
     .add(lunarReflGrad.mul(nightSkyFillWeight))
     .add(moonColor.mul(moonHalo).mul(MOON_HALO_INTENSITY));
   return select(atmosphereMeta.y.greaterThan(0.5), atmWithLunarSky, analyticSky);

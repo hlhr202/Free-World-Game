@@ -56,15 +56,15 @@ export const cloudWeatherFieldsTSL = Fn(
     const centeredTypeVar = bw.g.sub(0.5).mul(0.2);
     const cloudType = clamp(clamp(authoredCloudType, 0, 1).add(centeredTypeVar), 0, 1);
     const cov = clamp(authoredCoverage, 0, 1);
-    const uncovered = float(1.0).sub(cov);
-    const threshold = uncovered.mul(uncovered).mul(0.18);
-    const feather = mix(float(0.22), float(0.05), cov);
+    const linearizedWeather = pow(clamp(bw.r.div(0.46), float(0.0), float(1.0)), float(0.45));
+    const threshold = clamp(float(1.0).sub(cov).mul(1.04), float(0.0), float(0.96));
+    const feather = mix(float(0.32), float(0.18), cov);
     const covMask = select(
-      cov.greaterThan(0.0),
-      smoothstep(threshold, min(threshold.add(feather), float(1.0)), bw.r),
+      cov.greaterThan(0.001),
+      smoothstep(threshold, min(threshold.add(feather), float(1.0)), linearizedWeather),
       float(0.0),
     );
-    const heightScale = clamp(mix(float(0.68), float(1.0), bw.b), 0.55, 1.0);
+    const heightScale = clamp(mix(float(0.62), float(1.0), bw.b), 0.5, 1.0);
     const erosionScale = mix(float(0.65), float(1.25), bw.b);
     return vec4(covMask, cloudType, heightScale, erosionScale);
   },
@@ -95,15 +95,21 @@ export const cloudMacroDensityTSL = Fn(
     );
     const lowLayer = mix(stratus, stratocumulus, smoothstep(float(0.0), float(0.5), boundedType));
     const vertical = mix(lowLayer, cumulus, cumulusBlend);
-
+    const domeTaper = smoothstep(float(0.24), float(0.95), h).mul(
+      mix(float(0.1), float(0.36), cumulusBlend),
+    );
+    const baseTaper = float(1.0)
+      .sub(smoothstep(float(0.0), bBase.mul(1.4), h))
+      .mul(0.12);
+    const coverageAtHeight = clamp(weatherFields.x.sub(domeTaper).sub(baseTaper), 0.0, 1.0);
     const edge = clamp(
-      float(1.0).sub(weatherFields.x).add(float(1.0).sub(vertical).mul(0.28)),
+      float(1.0).sub(coverageAtHeight.mul(0.88)).add(float(1.0).sub(vertical).mul(0.3)),
       0.0,
-      1.0,
+      0.96,
     );
     const shapedCov = select(
-      weatherFields.x.greaterThan(0.0).and(vertical.greaterThan(0.0)),
-      smoothstep(edge, min(edge.add(0.3), float(1.0)), clamp(shape, 0.0, 1.0)),
+      coverageAtHeight.greaterThan(0.001).and(vertical.greaterThan(0.0)),
+      smoothstep(edge, min(edge.add(0.36), float(1.0)), clamp(shape, 0.0, 1.0)),
       float(0.0),
     );
     return vec4(vertical, shapedCov, vertical.mul(shapedCov), localH);
@@ -224,7 +230,7 @@ export class CloudShadowCompute {
         If(fields.x.greaterThan(0.0).and(normH.lessThan(fields.z)), () => {
           const invS = this.uShellScales.w;
           const shapeUv = worldPos.xz.mul(invS).add(offsets.zw);
-          const centerPos = vec3(shapeUv.x, worldPos.y.mul(invS).mul(2.25), shapeUv.y);
+          const centerPos = vec3(shapeUv.x, worldPos.y.mul(invS).mul(1.55), shapeUv.y);
           const centerShape = textures.shapeNode.sample(centerPos).level(float(0)).r;
           const shapeSum = centerShape.toVar();
 

@@ -140,6 +140,40 @@ describe('camera-rig pure math', () => {
     expect(step3.shakeOffset.x).toBe(0);
     expect(step3.nextImpulse).toBeNull();
   });
+
+  it('skims low near the ground and tilts upward toward the zenith with C1 smoothness across the transition', () => {
+    const playerPosition = { x: 0, y: 10, z: 0 };
+    const sampleAt = (pitch: number) =>
+      evaluateCameraRigMath({
+        playerPosition,
+        yaw: Math.PI,
+        pitch,
+        aiming: false,
+        aimBlend: 0,
+        dt: 1 / 60,
+        config: CAMERA_CONFIG,
+      });
+
+    const eps = 0.002;
+    const above = sampleAt(0.24 + eps);
+    const exact = sampleAt(0.24);
+    const below = sampleAt(0.24 - eps);
+    const slopeAboveY = (above.position.y - exact.position.y) / eps;
+    const slopeBelowY = (exact.position.y - below.position.y) / eps;
+    expect(Math.abs(slopeAboveY - slopeBelowY)).toBeLessThan(0.15);
+
+    let prevForwardY = -Infinity;
+    for (let pitch = 0.5; pitch >= CAMERA_CONFIG.orbit.pitchMin; pitch -= 0.05) {
+      const sample = sampleAt(pitch);
+      expect(sample.position.y).toBeGreaterThan(playerPosition.y + 0.34);
+      expect(sample.forward.y).toBeGreaterThan(prevForwardY);
+      prevForwardY = sample.forward.y;
+    }
+
+    const skyGazeEval = sampleAt(CAMERA_CONFIG.orbit.pitchMin);
+    expect(skyGazeEval.position.y).toBeLessThan(playerPosition.y + 0.45);
+    expect(skyGazeEval.forward.y).toBeGreaterThan(0.88);
+  });
 });
 
 describe('CameraRig with Rapier3D PhysicsWorld', () => {

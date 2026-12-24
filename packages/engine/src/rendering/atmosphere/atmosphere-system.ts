@@ -7,10 +7,9 @@ import {
   aerialPerspective,
   skyBackground,
 } from '@takram/three-atmosphere/webgpu';
-import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import type { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import * as tsl from 'three/tsl';
 import {
-  Box3,
   Color,
   DirectionalLight,
   HemisphereLight,
@@ -25,26 +24,31 @@ import {
   type Node,
   type Object3DEventMap,
   type Scene,
-  type ShadowBaseNode,
   type WebGPURenderer,
 } from 'three/webgpu';
-import { CSMFrustum } from 'three/addons/csm/CSMFrustum.js';
 import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
 import type { EnvironmentCatalog, SkyProfile, TimeOfDayProfile } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
 import { RENDER_STAGES, registerRenderStageOwner } from '../render-stage-profiler';
-import { cascadeShadowLayerMask } from '../shadow-layers';
 import {
+  CSM_SUN_ACTIVE_INTENSITY_MIN,
+  SHADOW_CAMERA_FAR_M,
+  SHADOW_CAMERA_NEAR_M,
+  SHADOW_DEPTH_BIAS,
+  SHADOW_NORMAL_BIAS,
   SunCloudColorNode,
+  WorldLockedCsmShadowNode,
   createVogelDiskPcssFilterNode,
   type CloudShadowNodeFn,
   type ShadowFilterFnNode,
+  type WebGPUDirectionalShadow,
 } from './atmosphere-shadow-nodes';
 import {
   TerrainHorizonOcclusionCache,
   type HorizonOcclusionResult,
   type TerrainHeightfieldAuthority,
 } from './horizon-occlusion';
+import { MilkyWaySkySystem, computeGalacticBasis } from './milky-way-sky';
 import { PrimaryMoonDisk } from './moon-disk';
 import {
   TimeOfDayController,
@@ -56,57 +60,37 @@ import {
 
 const SHADOW_QUANTIZATION_BUCKET_M = 64.0;
 const SHADOW_DISTANCE_MARGIN = 0.1;
-const SHADOW_CAMERA_NEAR_M = 0.5;
-const SHADOW_CAMERA_FAR_M = 3200;
 const SHADOW_LIGHT_MARGIN_M = 2000;
-const SHADOW_DEPTH_BIAS = -0.00014;
-const SHADOW_NORMAL_BIAS = 0.16;
 const DYNAMIC_IBL_AMBIENT_FALLBACK_MULTIPLIER = 0.15;
 const CELESTIAL_LIGHT_DISTANCE_M = 24.0;
-const SKY_SUN_DISK_INTENSITY = 0.24;
-const BLUE_SKY_START_ELEVATION_DEG = 17;
-const BLUE_SKY_FULL_ELEVATION_DEG = 42;
-const SOLAR_HALO_INNER_EXPONENT = 720.0;
-const SOLAR_HALO_INNER_WEIGHT = 0.92;
-const SOLAR_HALO_MID_EXPONENT = 74.0;
-const SOLAR_HALO_MID_WEIGHT = 0.21;
-const SOLAR_HALO_OUTER_EXPONENT = 13.0;
-const SOLAR_HALO_OUTER_WEIGHT = 0.048;
-const SOLAR_HALO_LOW_SUN_START_DEG = 26.0;
-const SOLAR_HALO_LOW_SUN_SPAN_DEG = 20.0;
-const SOLAR_HALO_BASE_STRENGTH = 0.78;
-const SOLAR_HALO_GOLDEN_BONUS = 0.36;
-const LUNAR_HALO_INNER_EXPONENT = 560.0;
-const LUNAR_HALO_INNER_WEIGHT = 0.13;
-const LUNAR_HALO_OUTER_EXPONENT = 48.0;
-const LUNAR_HALO_OUTER_WEIGHT = 0.024;
-const LUNAR_HALO_BASE_STRENGTH = 0.48;
+const SKY_SUN_DISK_INTENSITY = 1.35;
+const BLUE_SKY_START_ELEVATION_DEG = 8.5;
+const BLUE_SKY_FULL_ELEVATION_DEG = 20.0;
+const SOLAR_HALO = {
+  coreExp: 1900.0,
+  coreWeight: 7.5,
+  innerExp: 260.0,
+  innerWeight: 2.65,
+  midExp: 38.0,
+  midWeight: 0.44,
+  outerExp: 8.5,
+  outerWeight: 0.088,
+  lowSunStartDeg: 26.0,
+  lowSunSpanDeg: 20.0,
+  baseStrength: 1.0,
+  goldenBonus: 0.32,
+} as const;
+const LUNAR_HALO = {
+  innerExp: 165.0,
+  innerWeight: 0.14,
+  outerExp: 24.0,
+  outerWeight: 0.028,
+  baseStrength: 0.42,
+} as const;
 const SKY_ENV_REBAKE_DISTANCE_THRESHOLD_M = 1_000_000;
 const SKY_ENV_REBAKE_ANGULAR_THRESHOLD_DEG = 3.0;
-const CSM_SUN_ACTIVE_INTENSITY_MIN = 0.0001;
-const CSM_SUN_ROTATION_COS_THRESHOLD = 0.999995;
-const CSM_FAR_CASCADE_REFRESH_INTERVAL_FRAMES = [1, 1, 4, 8] as const;
-const CSM_FAR_CASCADE_REFRESH_PHASE_OFFSET = [0, 0, 0, 2] as const;
-const CSM_FAR_CASCADE_MOVE_TEXEL_THRESHOLD = 6.0;
-const CSM_FAR_CASCADE_TURN_COS_THRESHOLD = 0.999;
-
-const scratchCsmLightDir = new Vector3();
-const scratchCsmLightOrient = new Matrix4();
-const scratchCsmLightOrientInv = new Matrix4();
-const scratchCsmCamToLight = new Matrix4();
-const scratchCsmFrustum = new CSMFrustum();
-const scratchCsmBounds = new Box3();
-const scratchCsmCenter = new Vector3();
-const scratchCsmCamForward = new Vector3();
-const scratchCsmUp = new Vector3(0, 1, 0);
-
-interface CascadeCacheEntry {
-  dirty: boolean;
-  lastUpdatedFrame: number;
-  readonly lastCameraPosition: Vector3;
-  readonly lastCameraForward: Vector3;
-  readonly lastSunDirection: Vector3;
-}
+const LUNAR_KEY_SHADOW_INTENSITY_SCALE = 1.15;
+const STARLIGHT_RIM_FILL_INTENSITY = 0.055;
 
 function stabilizeSkyNodeCacheKey(skyNode: SkyNode): void {
   const cacheableSkyNode = skyNode as SkyNode & {
@@ -117,189 +101,10 @@ function stabilizeSkyNodeCacheKey(skyNode: SkyNode): void {
     (Math.imul(cacheableSkyNode.id, 31) ^ skyNode.customCacheKey()) >>> 0;
 }
 
-class WorldLockedCsmShadowNode extends CSMShadowNode {
-  pcssFilterNode: ShadowFilterFnNode | null = null;
-  private readonly cascadeCache: CascadeCacheEntry[] = [];
-  private updateFrameCounter = 0;
-
-  private ensureCascadeCacheEntries(): void {
-    while (this.cascadeCache.length < this.lights.length) {
-      this.cascadeCache.push({
-        dirty: true,
-        lastUpdatedFrame: -1000,
-        lastCameraPosition: new Vector3(),
-        lastCameraForward: new Vector3(0, 0, -1),
-        lastSunDirection: new Vector3(0, -1, 0),
-      });
-    }
-  }
-
-  invalidateCachedCascades(): void {
-    for (const entry of this.cascadeCache) {
-      entry.dirty = true;
-    }
-  }
-
-  override updateFrustums(): void {
-    super.updateFrustums();
-    this.ensureCascadeCacheEntries();
-    this.invalidateCachedCascades();
-    const depthSpanM = Math.max(100, SHADOW_CAMERA_FAR_M - SHADOW_CAMERA_NEAR_M);
-    this.lights.forEach((light, cascadeIndex) => {
-      if (light.shadow) {
-        light.shadow.camera.layers.mask = cascadeShadowLayerMask(cascadeIndex);
-        light.shadow.autoUpdate = false;
-        light.shadow.needsUpdate = true;
-        if (this.pcssFilterNode) {
-          (light.shadow as WebGPUDirectionalShadow).filterNode = this.pcssFilterNode;
-        }
-      }
-    });
-    if (!this.camera) return;
-    const lastCascadeIndex = this.frustums.length - 1;
-    for (let i = 0; i <= lastCascadeIndex; i++) {
-      const cascadeLight = this.lights[i];
-      const shadowCam = cascadeLight?.shadow?.camera;
-      const frustum = this.frustums[i];
-      if (!cascadeLight?.shadow || !shadowCam || !frustum) continue;
-      const mapResolutionPx = Math.max(512, cascadeLight.shadow.mapSize.x || 2048);
-      const farCorner0 = frustum.vertices.far[0];
-      const farCorner2 = frustum.vertices.far[2];
-      const nearCorner0 = frustum.vertices.near[0];
-      const nearCorner2 = frustum.vertices.near[2];
-      const superExtent = Math.max(
-        Math.abs(shadowCam.left),
-        Math.abs(shadowCam.right),
-        Math.abs(shadowCam.top),
-        Math.abs(shadowCam.bottom),
-      );
-      let halfExtent = superExtent;
-      if (this.fade && i < lastCascadeIndex && farCorner0 && farCorner2 && nearCorner2) {
-        const spaceDiagonal = nearCorner0 ? nearCorner0.distanceTo(farCorner2) : 0;
-        const baseWidth = Math.max(
-          farCorner0.distanceTo(farCorner2),
-          farCorner0.distanceTo(nearCorner2),
-          spaceDiagonal,
-        );
-        halfExtent = Math.max(superExtent, (baseWidth * (1 + 0.28 * (this.breaks[i] ?? 1))) / 2);
-      }
-      Object.assign(shadowCam, {
-        left: -halfExtent,
-        right: halfExtent,
-        top: halfExtent,
-        bottom: -halfExtent,
-      });
-      shadowCam.updateProjectionMatrix();
-
-      const texelSizeM = (halfExtent * 2) / mapResolutionPx;
-      cascadeLight.shadow.bias = Math.min(SHADOW_DEPTH_BIAS, -(texelSizeM * 1.45) / depthSpanM);
-      cascadeLight.shadow.normalBias = Math.max(SHADOW_NORMAL_BIAS, texelSizeM * 0.85);
-    }
-  }
-
-  override updateBefore(): boolean | undefined {
-    const primaryLight = this.light as DirectionalLight;
-    const parent = primaryLight.parent;
-    const camera = this.camera;
-    if (!parent || !camera) return undefined;
-
-    this.ensureCascadeCacheEntries();
-    for (let i = 0; i < this.lights.length; i++) {
-      const cascadeLight = this.lights[i];
-      if (cascadeLight && cascadeLight.parent === null) {
-        parent.add(cascadeLight.target);
-        parent.add(cascadeLight);
-      }
-    }
-
-    if (!primaryLight.castShadow || primaryLight.intensity <= CSM_SUN_ACTIVE_INTENSITY_MIN) {
-      for (let i = 0; i < this.lights.length; i++) {
-        const cascadeShadow = this.lights[i]?.shadow;
-        if (cascadeShadow) {
-          cascadeShadow.autoUpdate = false;
-          cascadeShadow.needsUpdate = false;
-        }
-      }
-      return undefined;
-    }
-
-    this.updateFrameCounter += 1;
-    scratchCsmLightDir.subVectors(primaryLight.target.position, primaryLight.position).normalize();
-    scratchCsmLightOrient.lookAt(primaryLight.position, primaryLight.target.position, scratchCsmUp);
-    scratchCsmLightOrientInv.copy(scratchCsmLightOrient).invert();
-    camera.getWorldDirection(scratchCsmCamForward);
-
-    for (let i = 0; i < this.frustums.length; i++) {
-      const cascadeLight = this.lights[i];
-      const cascadeFrustum = this.frustums[i];
-      const cacheEntry = this.cascadeCache[i];
-      if (!cascadeLight?.shadow || !cascadeFrustum || !cacheEntry) continue;
-
-      const cascadeShadow = cascadeLight.shadow;
-      const shadowCam = cascadeShadow.camera;
-      const texelWidth = (shadowCam.right - shadowCam.left) / cascadeShadow.mapSize.width;
-      const texelHeight = (shadowCam.top - shadowCam.bottom) / cascadeShadow.mapSize.height;
-
-      const interval = CSM_FAR_CASCADE_REFRESH_INTERVAL_FRAMES[i] ?? 8;
-      const phaseOffset = CSM_FAR_CASCADE_REFRESH_PHASE_OFFSET[i] ?? 0;
-      const isNearCascade = interval <= 1;
-      const sunMoved =
-        cacheEntry.lastSunDirection.dot(scratchCsmLightDir) < CSM_SUN_ROTATION_COS_THRESHOLD;
-      const camMoveDist = cacheEntry.lastCameraPosition.distanceTo(camera.position);
-      const camMovedFar =
-        camMoveDist > Math.max(texelWidth, texelHeight) * CSM_FAR_CASCADE_MOVE_TEXEL_THRESHOLD;
-      const camTurned =
-        cacheEntry.lastCameraForward.dot(scratchCsmCamForward) < CSM_FAR_CASCADE_TURN_COS_THRESHOLD;
-      const periodicDue =
-        this.updateFrameCounter - cacheEntry.lastUpdatedFrame >= interval &&
-        (this.updateFrameCounter + phaseOffset) % interval === 0;
-
-      const shouldRefresh =
-        isNearCascade || cacheEntry.dirty || sunMoved || camMovedFar || camTurned || periodicDue;
-
-      cascadeShadow.autoUpdate = false;
-      if (!shouldRefresh) {
-        cascadeShadow.needsUpdate = false;
-        continue;
-      }
-
-      scratchCsmCamToLight.multiplyMatrices(scratchCsmLightOrientInv, camera.matrixWorld);
-      cascadeFrustum.toSpace(scratchCsmCamToLight, scratchCsmFrustum);
-      const nearVerts = scratchCsmFrustum.vertices.near;
-      const farVerts = scratchCsmFrustum.vertices.far;
-      scratchCsmBounds.makeEmpty();
-      for (let j = 0; j < 4; j++) {
-        const nearV = nearVerts[j];
-        const farV = farVerts[j];
-        if (nearV) scratchCsmBounds.expandByPoint(nearV);
-        if (farV) scratchCsmBounds.expandByPoint(farV);
-      }
-
-      scratchCsmBounds.getCenter(scratchCsmCenter);
-      scratchCsmCenter.z = scratchCsmBounds.max.z + this.lightMargin;
-      scratchCsmCenter.x = Math.floor(scratchCsmCenter.x / texelWidth) * texelWidth;
-      scratchCsmCenter.y = Math.floor(scratchCsmCenter.y / texelHeight) * texelHeight;
-      scratchCsmCenter.applyMatrix4(scratchCsmLightOrient);
-
-      cascadeLight.position.copy(scratchCsmCenter);
-      cascadeLight.target.position.copy(scratchCsmCenter).add(scratchCsmLightDir);
-      cascadeLight.updateMatrixWorld();
-      cascadeLight.target.updateMatrixWorld();
-
-      cascadeShadow.needsUpdate = true;
-      cacheEntry.dirty = false;
-      cacheEntry.lastUpdatedFrame = this.updateFrameCounter;
-      cacheEntry.lastCameraPosition.copy(camera.position);
-      cacheEntry.lastCameraForward.copy(scratchCsmCamForward);
-      cacheEntry.lastSunDirection.copy(scratchCsmLightDir);
-    }
-    return undefined;
-  }
-}
-
 export interface AtmosphereRendererHost {
   contextNode: WebGPURenderer['contextNode'] | null;
   shadowMap: Pick<WebGPURenderer['shadowMap'], 'enabled' | 'type'>;
+  compute?: WebGPURenderer['compute'] | undefined;
 }
 
 export type WebGPUDirectionalLight = DirectionalLight & {
@@ -327,10 +132,6 @@ export interface AtmosphereSystemOptions {
   shadowDistanceM?: number | undefined;
 }
 export type { CloudShadowNodeFn };
-type WebGPUDirectionalShadow = DirectionalLightShadow & {
-  shadowNode?: ShadowBaseNode | null;
-  filterNode?: ShadowFilterFnNode | null;
-};
 
 export function quantizeShadowDistanceM(
   requiredDistanceM: number,
@@ -363,11 +164,14 @@ export class AtmosphereSystem {
   readonly moonLight = new DirectionalLight(0xb8d4ff, 0.0);
   readonly ambientLight = new HemisphereLight(0x6d8bc0, 0x2f3b28, 0.4);
   readonly moonDisk = new PrimaryMoonDisk();
+  readonly milkyWaySky = new MilkyWaySkySystem();
 
   private quality: ResolvedQualityPolicy;
   private skyProfile: SkyProfile;
   private readonly uSunBaseColor = tsl.uniform(new Vector3(1, 1, 1));
   private readonly uBlueSkyStrength = tsl.uniform(0);
+  private readonly uSunsetSkyStrength = tsl.uniform(0);
+  private readonly uTwilightSkyParams = tsl.uniform(new Vector4(0, 0, 0, 0));
   private readonly uSunDirectionWorld = tsl.uniform(new Vector3(0.534, 0.802, 0.267).normalize());
   private readonly uSolarHaloTintStrength = tsl.uniform(new Vector4(1.0, 0.95, 0.86, 0.0));
   private readonly uMoonDirectionWorld = tsl.uniform(
@@ -393,6 +197,16 @@ export class AtmosphereSystem {
     sampleCount: 0,
   };
   private lastCelestialState: CelestialLightingState;
+  private readonly activeShadowKeyDirection = new Vector3(0.534, 0.802, 0.267).normalize();
+  private activeShadowKeyVisibility = 1.0;
+  private activeShadowKeyIsLunar = false;
+  private readonly cachedSunRadianceRgb: [number, number, number] = [0, 0, 0];
+  private readonly cachedMoonRadianceRgb: [number, number, number] = [0, 0, 0];
+  private readonly starlightRimBasis = {
+    rowX: new Vector3(),
+    rowY: new Vector3(),
+    rowZ: new Vector3(),
+  };
   private disposed = false;
 
   constructor(options: AtmosphereSystemOptions) {
@@ -462,51 +276,174 @@ export class AtmosphereSystem {
     stabilizeSkyNodeCacheKey(skyBg);
     this.skyBackgroundNode = skyBg;
     const sky = tsl.context(skyBg as SkyNode & Node<'vec3'>, { getUV: null });
-    const blueExcess = tsl.max(sky.b.sub(sky.r), 0).mul(this.uBlueSkyStrength);
     const skyViewDirectionWorld = tsl.positionWorldDirection.normalize();
+    const skyZenithDepth = tsl.smoothstep(
+      tsl.float(0.02),
+      tsl.float(0.62),
+      skyViewDirectionWorld.y,
+    );
+    const azureWeight = this.uBlueSkyStrength.mul(tsl.float(0.42).add(skyZenithDepth.mul(0.58)));
     const sunAlignmentCosine = tsl.max(
       tsl.dot(skyViewDirectionWorld, this.uSunDirectionWorld),
       tsl.float(0.0),
     );
+    const solarCoreBlowout = tsl
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO.coreExp))
+      .mul(SOLAR_HALO.coreWeight);
     const solarInnerCorona = tsl
-      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO_INNER_EXPONENT))
-      .mul(SOLAR_HALO_INNER_WEIGHT);
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO.innerExp))
+      .mul(SOLAR_HALO.innerWeight);
     const solarMidAureole = tsl
-      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO_MID_EXPONENT))
-      .mul(SOLAR_HALO_MID_WEIGHT);
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO.midExp))
+      .mul(SOLAR_HALO.midWeight);
     const solarOuterVeil = tsl
-      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO_OUTER_EXPONENT))
-      .mul(SOLAR_HALO_OUTER_WEIGHT);
-    const solarHaloRadiance = this.uSolarHaloTintStrength.xyz
-      .mul(solarInnerCorona.add(solarMidAureole).add(solarOuterVeil))
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO.outerExp))
+      .mul(SOLAR_HALO.outerWeight);
+    const solarCoreTint = tsl.mix(
+      this.uSolarHaloTintStrength.xyz,
+      tsl.vec3(1.0, 0.99, 0.96),
+      tsl.float(0.68),
+    );
+    const solarHaloRadiance = solarCoreTint
+      .mul(solarCoreBlowout)
+      .add(
+        this.uSolarHaloTintStrength.xyz.mul(
+          solarInnerCorona.add(solarMidAureole).add(solarOuterVeil),
+        ),
+      )
       .mul(this.uSolarHaloTintStrength.w);
     const moonAlignmentCosine = tsl.max(
       tsl.dot(skyViewDirectionWorld, this.uMoonDirectionWorld),
       tsl.float(0.0),
     );
     const lunarInnerCorona = tsl
-      .pow(moonAlignmentCosine, tsl.float(LUNAR_HALO_INNER_EXPONENT))
-      .mul(LUNAR_HALO_INNER_WEIGHT);
+      .pow(moonAlignmentCosine, tsl.float(LUNAR_HALO.innerExp))
+      .mul(LUNAR_HALO.innerWeight);
     const lunarOuterAureole = tsl
-      .pow(moonAlignmentCosine, tsl.float(LUNAR_HALO_OUTER_EXPONENT))
-      .mul(LUNAR_HALO_OUTER_WEIGHT);
+      .pow(moonAlignmentCosine, tsl.float(LUNAR_HALO.outerExp))
+      .mul(LUNAR_HALO.outerWeight);
     const lunarHaloRadiance = this.uLunarHaloTintStrength.xyz
       .mul(lunarInnerCorona.add(lunarOuterAureole))
       .mul(this.uLunarHaloTintStrength.w);
-    this.skyBackgroundAssignedNode = sky
-      .add(tsl.vec3(0, 0.065, 0.48).mul(blueExcess))
+    const subHorizonRedSuppress = this.uTwilightSkyParams.x;
+    const deepNightBrunetonFade = this.uTwilightSkyParams.y;
+    const twilightDomeStrength = this.uTwilightSkyParams.z;
+    const twilightHorizonWarmth = this.uTwilightSkyParams.w;
+    const subHorizonRedExcess = tsl
+      .max(sky.r.sub(tsl.max(sky.g, sky.b)), tsl.float(0.0))
+      .mul(subHorizonRedSuppress);
+    const upperSkyWeight = tsl.smoothstep(
+      tsl.float(0.05),
+      tsl.float(0.48),
+      skyViewDirectionWorld.y,
+    );
+    const skyAboveHorizon = tsl.smoothstep(
+      tsl.float(-0.02),
+      tsl.float(0.03),
+      skyViewDirectionWorld.y,
+    );
+    const sunsetHorizonBand = tsl.exp(tsl.max(skyViewDirectionWorld.y, tsl.float(0.0)).mul(-15.0));
+    const sunsetSunAzimuthAlign = tsl.max(
+      tsl.dot(
+        tsl.vec2(skyViewDirectionWorld.x, skyViewDirectionWorld.z).normalize(),
+        tsl.vec2(this.uSunDirectionWorld.x, this.uSunDirectionWorld.z).normalize(),
+      ),
+      tsl.float(0.0),
+    );
+    const sunsetAzimuthFan = tsl
+      .float(0.14)
+      .add(tsl.pow(sunsetSunAzimuthAlign, tsl.float(2.0)).mul(0.86));
+    const sunsetHorizonAmber = tsl
+      .vec3(0.88, 0.38, 0.04)
+      .mul(sunsetHorizonBand)
+      .mul(sunsetAzimuthFan)
+      .mul(skyAboveHorizon)
+      .mul(this.uSunsetSkyStrength);
+    const sunsetSkyDamp = tsl
+      .float(1.0)
+      .sub(this.uSunsetSkyStrength.mul(tsl.float(0.32).add(upperSkyWeight.mul(0.32))));
+    const sunsetUpperIndigo = tsl
+      .vec3(0.025, 0.036, 0.105)
+      .mul(upperSkyWeight)
+      .mul(this.uSunsetSkyStrength);
+    const twilightCoolBand = tsl.exp(tsl.max(skyViewDirectionWorld.y, tsl.float(0.0)).mul(-4.4));
+    const twilightWarmBand = tsl.exp(tsl.max(skyViewDirectionWorld.y, tsl.float(0.0)).mul(-11.0));
+    const twilightAzimuthBoost = tsl
+      .float(0.38)
+      .add(tsl.pow(sunsetSunAzimuthAlign, tsl.float(2.0)).mul(0.62));
+    const twilightDomeColor = tsl
+      .mix(tsl.vec3(0.011, 0.028, 0.082), tsl.vec3(0.0045, 0.013, 0.044), upperSkyWeight)
+      .add(tsl.vec3(0.028, 0.056, 0.132).mul(twilightCoolBand).mul(twilightAzimuthBoost))
+      .mul(twilightDomeStrength);
+    const twilightHorizonBlush = tsl
+      .vec3(0.18, 0.078, 0.075)
+      .mul(twilightWarmBand)
+      .mul(twilightAzimuthBoost)
+      .mul(twilightHorizonWarmth);
+    const twilightBridgeRadiance = twilightDomeColor.add(twilightHorizonBlush).mul(skyAboveHorizon);
+    const preAzureSky = tsl
+      .max(
+        sky.sub(tsl.vec3(subHorizonRedExcess, subHorizonRedExcess.mul(0.35), tsl.float(0.0))),
+        tsl.vec3(0.0),
+      )
+      .mul(tsl.float(1.0).sub(deepNightBrunetonFade.mul(0.88)))
+      .mul(sunsetSkyDamp)
+      .add(sunsetUpperIndigo)
+      .add(twilightBridgeRadiance);
+    const cleanSkyBase = tsl
+      .vec3(
+        preAzureSky.r.mul(tsl.float(1.0).sub(azureWeight.mul(0.72))),
+        preAzureSky.g.mul(tsl.float(1.0).sub(azureWeight.mul(0.28))),
+        preAzureSky.b.mul(tsl.float(1.0).add(azureWeight.mul(0.34))),
+      )
+      .add(sunsetHorizonAmber);
+    const milkyWayRadiance = this.milkyWaySky.createRadianceNode(
+      skyViewDirectionWorld,
+      this.uMoonDirectionWorld,
+    );
+    this.skyBackgroundAssignedNode = cleanSkyBase
       .add(solarHaloRadiance)
-      .add(lunarHaloRadiance);
+      .add(lunarHaloRadiance)
+      .add(milkyWayRadiance);
     this.scene.backgroundNode = this.skyBackgroundAssignedNode;
 
     this.rebuildCsmShadowNode();
     this.rebuildSkyEnvironmentIbl();
     this.lastCelestialState = this.timeOfDay.deriveCelestialState();
-    this.syncToScene(this.lastCelestialState);
+    this.syncToScene(this.lastCelestialState, 0);
   }
 
   getHorizonOcclusion = (): HorizonOcclusionResult => this.lastHorizonOcclusion;
   getCelestialState = (): CelestialLightingState => this.lastCelestialState;
+  getActiveShadowKeyLight = (): {
+    readonly direction: Vector3;
+    readonly visibility: number;
+    readonly isLunar: boolean;
+  } => ({
+    direction: this.activeShadowKeyDirection,
+    visibility: this.activeShadowKeyVisibility,
+    isLunar: this.activeShadowKeyIsLunar,
+  });
+  getCelestialLightRadiance = (): {
+    readonly sunRgb: readonly [number, number, number];
+    readonly moonRgb: readonly [number, number, number];
+  } => ({
+    sunRgb: this.cachedSunRadianceRgb,
+    moonRgb: this.cachedMoonRadianceRgb,
+  });
+  getSkyReflectionHaloState = (): {
+    readonly blueSkyStrength: number;
+    readonly solarHaloTintStrength: Vector4;
+    readonly lunarHaloTintStrength: Vector4;
+  } => ({
+    blueSkyStrength: this.uBlueSkyStrength.value,
+    solarHaloTintStrength: this.uSolarHaloTintStrength.value,
+    lunarHaloTintStrength: this.uLunarHaloTintStrength.value,
+  });
+  createMilkyWayReflectionNode = (
+    reflDirWorld: Node<'vec3'>,
+    moonDirWorld: Node<'vec3'>,
+  ): Node<'vec3'> => this.milkyWaySky.createReflectionRadianceNode(reflDirWorld, moonDirWorld);
   getAppliedShadowDistanceM = (): number => this.appliedShadowDistanceM;
   getCascadeShadowCameras = (): readonly Camera[] =>
     (this.csmShadowNode?.lights ?? []).flatMap((light) =>
@@ -583,7 +520,7 @@ export class AtmosphereSystem {
     }
   }
 
-  update(dt: number, _elapsed = 0): CelestialLightingState {
+  update(dt: number, elapsed = 0): CelestialLightingState {
     if (this.disposed) return this.lastCelestialState;
     this.timeOfDay.update(dt);
     const state = this.timeOfDay.deriveCelestialState({
@@ -598,7 +535,7 @@ export class AtmosphereSystem {
       this.heightfield,
     );
     this.lastCelestialState = state;
-    this.syncToScene(state);
+    this.syncToScene(state, elapsed);
     this.ensureCascadePcssInstalled();
     return state;
   }
@@ -655,6 +592,7 @@ export class AtmosphereSystem {
     this.skyEnvNode = null;
     this.csmShadowNode?.dispose();
     this.csmShadowNode = null;
+    this.milkyWaySky.dispose();
     this.moonDisk.dispose();
     this.atmosphereContext.dispose();
     this.scene.remove(
@@ -756,20 +694,47 @@ export class AtmosphereSystem {
     this.scene.environmentNode = skyEnv as SkyEnvironmentNode & Node<'vec3'>;
   }
 
-  private syncToScene(state: CelestialLightingState): void {
+  private syncToScene(state: CelestialLightingState, elapsedSeconds: number): void {
     const { sunDirection: sunDir, moonDirection: moonDir } = state;
-    this.uBlueSkyStrength.value = applySmoothStep(
-      (state.sunElevationDeg - BLUE_SKY_START_ELEVATION_DEG) /
-        (BLUE_SKY_FULL_ELEVATION_DEG - BLUE_SKY_START_ELEVATION_DEG),
+    const overcastClearWeight = applySmoothStep((state.cloudFillMultiplier - 0.58) / 0.22);
+    this.uBlueSkyStrength.value =
+      applySmoothStep(
+        (state.sunElevationDeg - BLUE_SKY_START_ELEVATION_DEG) /
+          (BLUE_SKY_FULL_ELEVATION_DEG - BLUE_SKY_START_ELEVATION_DEG),
+      ) *
+      (0.35 + 0.65 * overcastClearWeight);
+    const sunsetWarmthRatio = Math.min(
+      1.0,
+      Math.max(0.0, (state.solarTint[0] - state.solarTint[2]) * 1.35),
+    );
+    const sunsetElevBand =
+      applySmoothStep((state.sunElevationDeg + 1.8) / 4.2) *
+      (1.0 - applySmoothStep((state.sunElevationDeg - 11.0) / 14.0));
+    this.uSunsetSkyStrength.value = sunsetElevBand * (0.18 + 0.82 * sunsetWarmthRatio) * 0.72;
+    const subHorizonRedSuppress = applySmoothStep((0.4 - state.sunElevationDeg) / 3.4);
+    const deepNightBrunetonFade = applySmoothStep((-state.sunElevationDeg - 4.5) / 6.5);
+    const twilightDomeStrength =
+      applySmoothStep((state.sunElevationDeg + 9.8) / 7.8) *
+      (1.0 - applySmoothStep((state.sunElevationDeg + 1.0) / 2.2));
+    const twilightHorizonWarmth =
+      applySmoothStep((state.sunElevationDeg + 7.5) / 5.5) *
+      (1.0 - applySmoothStep((state.sunElevationDeg + 0.2) / 1.8));
+    this.uTwilightSkyParams.value.set(
+      subHorizonRedSuppress,
+      deepNightBrunetonFade,
+      twilightDomeStrength,
+      twilightHorizonWarmth,
     );
     this.uSunDirectionWorld.value.copy(sunDir).normalize();
     const lowSunWarmth = applySmoothStep(
-      (SOLAR_HALO_LOW_SUN_START_DEG - state.sunElevationDeg) / SOLAR_HALO_LOW_SUN_SPAN_DEG,
+      (SOLAR_HALO.lowSunStartDeg - state.sunElevationDeg) / SOLAR_HALO.lowSunSpanDeg,
     );
+    const sunsetHaloGlareDamp = 1.0 - sunsetElevBand * 0.28;
     const solarHaloStrength =
       state.sunHorizonVisibility *
       Math.min(1.0, Math.max(0.0, state.illuminanceMultiplier)) *
-      (SOLAR_HALO_BASE_STRENGTH + SOLAR_HALO_GOLDEN_BONUS * lowSunWarmth);
+      (SOLAR_HALO.baseStrength + SOLAR_HALO.goldenBonus * lowSunWarmth) *
+      sunsetHaloGlareDamp;
     const haloTintR = state.solarTint[0] * (1.0 + lowSunWarmth * 0.08);
     const haloTintG = state.solarTint[1] * (0.95 - lowSunWarmth * 0.08);
     const haloTintB = state.solarTint[2] * (0.85 - lowSunWarmth * 0.25);
@@ -778,7 +743,7 @@ export class AtmosphereSystem {
     this.uMoonDirectionWorld.value.copy(moonDir).normalize();
     const nightWeight = Math.max(0.0, 1.0 - state.sunHorizonVisibility * 0.88);
     const lunarHaloStrength =
-      state.moonHorizonVisibility * state.moonPhase * nightWeight * LUNAR_HALO_BASE_STRENGTH;
+      state.moonHorizonVisibility * state.moonPhase * nightWeight * LUNAR_HALO.baseStrength;
     this.uLunarHaloTintStrength.value.set(
       state.moonTint[0],
       state.moonTint[1],
@@ -797,30 +762,86 @@ export class AtmosphereSystem {
       light.target.position.copy(this.camera.position);
       light.target.updateMatrixWorld();
     };
-    positionLight(this.sunLight, sunDir);
-    this.sunLight.intensity = Math.max(
+    const rawSunIntensity = Math.max(
       0,
       (state.finalIlluminanceLux / 25_000) * this.skyProfile.sunDiskIntensity,
     );
-    this.sunLight.color.setRGB(...state.solarTint);
-    const sunIntensity = this.sunLight.intensity;
-    this.uSunBaseColor.value.set(
-      this.sunLight.color.r * sunIntensity,
-      this.sunLight.color.g * sunIntensity,
-      this.sunLight.color.b * sunIntensity,
-    );
+    const rawMoonIntensity = Math.max(0, state.finalMoonIlluminanceLux * 1.2);
+    this.cachedSunRadianceRgb[0] = state.solarTint[0] * rawSunIntensity;
+    this.cachedSunRadianceRgb[1] = state.solarTint[1] * rawSunIntensity;
+    this.cachedSunRadianceRgb[2] = state.solarTint[2] * rawSunIntensity;
+    this.cachedMoonRadianceRgb[0] = state.moonTint[0] * rawMoonIntensity;
+    this.cachedMoonRadianceRgb[1] = state.moonTint[1] * rawMoonIntensity;
+    this.cachedMoonRadianceRgb[2] = state.moonTint[2] * rawMoonIntensity;
 
-    positionLight(this.moonLight, moonDir);
-    this.moonLight.intensity = Math.max(0, state.finalMoonIlluminanceLux * 1.2);
-    this.moonLight.color.setRGB(...state.moonTint);
+    const useLunarShadowKey =
+      rawSunIntensity <= CSM_SUN_ACTIVE_INTENSITY_MIN &&
+      state.moonHorizonVisibility > 0.01 &&
+      state.moonPhase > 0.01;
+
+    if (useLunarShadowKey) {
+      const lunarKeyIntensity = Math.max(
+        0,
+        state.finalMoonIlluminanceLux * LUNAR_KEY_SHADOW_INTENSITY_SCALE,
+      );
+      positionLight(this.sunLight, moonDir);
+      this.sunLight.intensity = lunarKeyIntensity;
+      this.sunLight.color.setRGB(...state.moonTint);
+      this.uSunBaseColor.value.set(
+        this.sunLight.color.r * lunarKeyIntensity,
+        this.sunLight.color.g * lunarKeyIntensity,
+        this.sunLight.color.b * lunarKeyIntensity,
+      );
+
+      const galacticBasis = computeGalacticBasis(state.normalizedTime, this.starlightRimBasis);
+      positionLight(this.moonLight, galacticBasis.rowX);
+      this.moonLight.intensity = STARLIGHT_RIM_FILL_INTENSITY * nightWeight;
+      this.moonLight.color.setRGB(0.24, 0.56, 1.0);
+
+      this.activeShadowKeyDirection.copy(moonDir).normalize();
+      this.activeShadowKeyVisibility = state.moonHorizonVisibility * state.moonPhase;
+      this.activeShadowKeyIsLunar = true;
+    } else {
+      positionLight(this.sunLight, sunDir);
+      this.sunLight.intensity = rawSunIntensity;
+      this.sunLight.color.setRGB(...state.solarTint);
+      this.uSunBaseColor.value.set(
+        this.sunLight.color.r * rawSunIntensity,
+        this.sunLight.color.g * rawSunIntensity,
+        this.sunLight.color.b * rawSunIntensity,
+      );
+
+      positionLight(this.moonLight, moonDir);
+      this.moonLight.intensity = rawMoonIntensity;
+      this.moonLight.color.setRGB(...state.moonTint);
+
+      this.activeShadowKeyDirection.copy(sunDir).normalize();
+      this.activeShadowKeyVisibility = state.sunHorizonVisibility;
+      this.activeShadowKeyIsLunar = false;
+    }
 
     const ambientMult = this.quality.ibl.enabled ? DYNAMIC_IBL_AMBIENT_FALLBACK_MULTIPLIER : 1.0;
     const skyColor = new Color(...state.ambientFallbackColor);
-    this.ambientLight.color.copy(skyColor);
-    this.ambientLight.groundColor.copy(skyColor).multiplyScalar(0.38);
-    this.ambientLight.intensity = (state.ambientFallbackBrightness / 60) * ambientMult;
+    const nightAmbientGlow = applySmoothStep((-state.sunElevationDeg - 2.0) / 14.0);
+    const nightSkyAmbient = new Color(0.09, 0.21, 0.54);
+    const nightGroundAmbient = new Color(0.018, 0.038, 0.09);
+    const twilightSkyAmbient = new Color(0.24, 0.38, 0.68);
+    const twilightGroundAmbient = new Color(0.06, 0.08, 0.14);
+    this.ambientLight.color
+      .copy(skyColor)
+      .lerp(nightSkyAmbient, nightAmbientGlow)
+      .lerp(twilightSkyAmbient, twilightDomeStrength * 0.65);
+    this.ambientLight.groundColor
+      .copy(skyColor)
+      .multiplyScalar(0.38)
+      .lerp(nightGroundAmbient, nightAmbientGlow)
+      .lerp(twilightGroundAmbient, twilightDomeStrength * 0.65);
+    this.ambientLight.intensity =
+      (state.ambientFallbackBrightness / 60) * ambientMult * (1.0 - nightAmbientGlow * 0.68) +
+      twilightDomeStrength * 0.14;
 
     if (this.quality.ibl.enabled) this.scene.environmentIntensity = state.iblIntensity;
     this.moonDisk.update(this.camera.position, state);
+    this.milkyWaySky.update(this.renderer, state, elapsedSeconds);
   }
 }

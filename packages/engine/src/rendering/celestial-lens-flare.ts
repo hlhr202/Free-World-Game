@@ -463,10 +463,10 @@ export class CelestialLensFlare {
           const distFromLight = length(deltaFromLight);
 
           const tightCoreBloom = float(1.0)
-            .div(float(1.0).add(distFromLight.mul(distFromLight).mul(950.0)))
-            .mul(0.22);
-          const softVeilBloom = exp(distFromLight.mul(-7.2)).mul(0.052);
-          const veilScale = mix(float(1.0), float(0.32), moonBlend);
+            .div(float(1.0).add(distFromLight.mul(distFromLight).mul(460.0)))
+            .mul(0.38);
+          const softVeilBloom = exp(distFromLight.mul(-5.6)).mul(0.088);
+          const veilScale = mix(float(1.0), float(0.28), moonBlend);
           const flareAccum = coreColor
             .mul(tightCoreBloom.add(softVeilBloom))
             .mul(veilScale)

@@ -391,6 +391,7 @@ export class WaterSystem {
 
     const initialCloud = this.cloudSystem;
     const initialTerrain = this.terrainSystem;
+    const initialAtmosphere = this.atmosphereSystem;
     this.materialHandle = createWaterMaterial({
       cascades: this.spectrumCompute.getCascades(),
       rippleCompute: this.rippleCompute,
@@ -398,6 +399,9 @@ export class WaterSystem {
       waterFieldTexNode: sharedWaterFieldTexNode,
       cloudShadowFn: initialCloud ? (worldPos) => initialCloud.sampleCloudShadow(worldPos) : null,
       farShadowFn: initialTerrain ? (worldPos) => initialTerrain.sampleFarShadow(worldPos) : null,
+      nightSkyReflectionFn: initialAtmosphere
+        ? (reflDir, moonDir) => initialAtmosphere.createMilkyWayReflectionNode(reflDir, moonDir)
+        : null,
     });
 
     this.patchGeometries = buildAllStitchedPatchGeometries();
@@ -629,23 +633,14 @@ export class WaterSystem {
     const activeAtmosphere = atmosphere ?? this.atmosphereSystem;
     if (activeAtmosphere) {
       const celestial = activeAtmosphere.getCelestialState();
-      const sunIntensity = Math.max(0, activeAtmosphere.sunLight.intensity);
-      const moonIntensity = Math.max(0, activeAtmosphere.moonLight.intensity);
+      const { sunRgb, moonRgb } = activeAtmosphere.getCelestialLightRadiance();
       const derivedOptics = deriveWaterCelestialOptics({
         sunDirection: celestial.sunDirection,
         sunElevationDeg: celestial.sunElevationDeg,
-        sunColorRgb: [
-          activeAtmosphere.sunLight.color.r * sunIntensity,
-          activeAtmosphere.sunLight.color.g * sunIntensity,
-          activeAtmosphere.sunLight.color.b * sunIntensity,
-        ],
+        sunColorRgb: sunRgb,
         moonDirection: celestial.moonDirection,
         moonElevationDeg: celestial.moonElevationDeg,
-        moonColorRgb: [
-          activeAtmosphere.moonLight.color.r * moonIntensity,
-          activeAtmosphere.moonLight.color.g * moonIntensity,
-          activeAtmosphere.moonLight.color.b * moonIntensity,
-        ],
+        moonColorRgb: moonRgb,
         iblIntensity: celestial.iblIntensity,
         cloudFillMultiplier: celestial.cloudFillMultiplier,
       });
@@ -674,9 +669,19 @@ export class WaterSystem {
       u.worldToEcef.copy(activeAtmosphere.atmosphereContext.matrixWorldToECEF.value as Matrix4);
       u.sunDirEcef.copy(activeAtmosphere.atmosphereContext.sunDirectionECEF.value as Vector3);
       u.moonDirEcef.copy(activeAtmosphere.atmosphereContext.moonDirectionECEF.value as Vector3);
-      u.atmosphereMeta.set(activeAtmosphere.parameters.worldToUnit, 1.0, 1.0, 1.0);
+      const skyHalo = activeAtmosphere.getSkyReflectionHaloState();
+      u.atmosphereMeta.set(
+        activeAtmosphere.parameters.worldToUnit,
+        1.0,
+        skyHalo.blueSkyStrength,
+        1.0,
+      );
+      u.solarHaloTintStrength.copy(skyHalo.solarHaloTintStrength);
+      u.lunarHaloTintStrength.copy(skyHalo.lunarHaloTintStrength);
     } else {
       u.atmosphereMeta.y = 0.0;
+      u.solarHaloTintStrength.w = 0.0;
+      u.lunarHaloTintStrength.w = 0.0;
     }
 
     if (!this.enabledInQuality) {

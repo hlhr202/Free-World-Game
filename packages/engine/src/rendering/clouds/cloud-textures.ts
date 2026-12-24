@@ -63,8 +63,8 @@ import {
 import { cloudMacroDensityTSL, cloudWeatherFieldsTSL } from './cloud-shadow-compute';
 
 export const CLOUD_PLANET_RADIUS_M = 6_360_000;
-export const CLOUD_MAX_DISTANCE_M = 130_000;
-export const CLOUD_FADE_START_M = 100_000;
+export const CLOUD_MAX_DISTANCE_M = 95_000;
+export const CLOUD_FADE_START_M = 58_000;
 export const CLOUD_SHADOW_CONE_OFFSETS: readonly [number, number][] = [
   [0.36237489, 0.932032424],
   [-0.896782822, -0.442470982],
@@ -73,6 +73,10 @@ export const CLOUD_SHADOW_CONE_OFFSETS: readonly [number, number][] = [
   [-0.194492214, -0.980904062],
   [0.806003679, 0.591910525],
 ];
+const CLOUD_SHADOW_CONE_DISTANCES_M: readonly number[] = [
+  160.0, 440.0, 960.0, 1850.0, 3100.0, 4600.0,
+];
+const CLOUD_SHADOW_CONE_WEIGHTS: readonly number[] = [0.55, 0.8, 1.05, 1.25, 1.4, 1.55];
 const NEIGHBORS_3X3: readonly [number, number][] = [
   [-1, -1],
   [0, -1],
@@ -121,6 +125,9 @@ export function createCloudRaymarchUniforms() {
     windShearContrastSteps: uniform(new Vector4(0, 0, 1.35, 5)),
     sunDirIlluminance: uniform(new Vector4(0.5, 0.8, 0.3, 80000)),
     sunColorBrightness: uniform(new Vector4(1, 1, 1, 1.35)),
+    moonDirIlluminance: uniform(new Vector4(0, Math.SQRT1_2, -Math.SQRT1_2, 0)),
+    moonColorSunElev: uniform(new Vector4(0.48, 0.74, 1.0, 53.3)),
+    exposureScale: uniform(1.0),
     colorTintActive: uniform(new Vector4(1, 0.98, 0.94, 1)),
     temporalParams: uniform(new Vector4(0, 0.88, 0, 0.6)),
     temporalJitter: uniform(new Vector4(0, 0, 0, 0)),
@@ -158,7 +165,7 @@ export function buildCloudShadowConeOffsetsTSL(
     sunDir
       .mul(0.9984909)
       .add(sunTan.mul(ox).add(sunBitan.mul(oy)).mul(0.054917))
-      .mul((c + 0.5) * 750.0)
+      .mul(CLOUD_SHADOW_CONE_DISTANCES_M[c] ?? (c + 0.5) * 750.0)
       .toVar(),
   );
 }
@@ -175,6 +182,7 @@ export function evalCloudSelfShadowTSL(
   const invW = u.invScalesDetail.x;
   const invS = u.invScalesDetail.y;
   for (const [c, coneOffset] of coneStepOffsets.entries()) {
+    const tapWeight = CLOUD_SHADOW_CONE_WEIGHTS[c] ?? 1.0;
     If(float(c).lessThan(u.windShearContrastSteps.w), () => {
       const sRel = relPos.add(coneOffset);
       const sAlt = length(sRel).sub(planetR);
@@ -192,17 +200,17 @@ export function evalCloudSelfShadowTSL(
           const sh = u.windShearContrastSteps.xy.mul(sH);
           const sp = vec3(
             sRel.x.mul(invS).add(u.weatherShapeOffsets.z).add(sh.x.mul(invS)),
-            sAlt.mul(invS).mul(2.25),
+            sAlt.mul(invS).mul(1.55),
             sRel.z.mul(invS).add(u.weatherShapeOffsets.w).add(sh.y.mul(invS)),
           );
           const ss = tex.shapeNode.sample(sp).level(float(0)).r;
           const sm = cloudMacroDensityTSL(sH, sf, u.fadesSteps.x, u.fadesSteps.y, ss);
-          optD.addAssign(sm.z.mul(u.coverageDensityTypeShadow.y));
+          optD.addAssign(sm.z.mul(u.coverageDensityTypeShadow.y).mul(tapWeight));
         });
       });
     });
   }
-  return mix(float(1.0), exp(optD.mul(-0.55)), clamp(u.coverageDensityTypeShadow.w, 0.0, 1.0));
+  return mix(float(1.0), exp(optD.mul(-0.62)), clamp(u.coverageDensityTypeShadow.w, 0.0, 1.0));
 }
 
 const SPARSE_2X2_TAPS = [

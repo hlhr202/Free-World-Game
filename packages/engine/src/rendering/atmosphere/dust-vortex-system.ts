@@ -11,6 +11,7 @@ import {
   exp,
   float,
   fract,
+  isBackgroundDepth,
   length,
   max,
   min,
@@ -83,7 +84,7 @@ const DUST_MIE_FORWARD_G = 0.72;
 const DUST_MIE_BACK_G = -0.15;
 const DUST_DAY_BASE_INTENSITY = 1.65;
 const DUST_GOLDEN_INTENSITY_BONUS = 0.65;
-const DUST_NIGHT_BASE_INTENSITY = 1.15;
+const DUST_NIGHT_BASE_INTENSITY = 0.58;
 const DUST_GOLDEN_ELEVATION_CEIL_DEG = 26.0;
 const DUST_GOLDEN_ELEVATION_SPAN_DEG = 20.0;
 const TWO_PI = Math.PI * 2.0;
@@ -539,7 +540,12 @@ export class DustVortexSystem {
       const sceneShadowMask = lightShadowSampler
         ? clamp(lightShadowSampler(vMoteWorldPos), 0.14, 1.0)
         : float(1.0);
-      const visibility = vMoteOptics.z.mul(softDepthFade).mul(sceneShadowMask);
+      const nightSkyMask = select(
+        isBackgroundDepth(sceneRawDepth),
+        float(1.0).sub(this.uTintSecondary.w),
+        float(1.0),
+      );
+      const visibility = vMoteOptics.z.mul(softDepthFade).mul(sceneShadowMask).mul(nightSkyMask);
       const hueMix = vMoteOptics.w;
       const backlitGlow = vMoteDepthBlur.z;
 

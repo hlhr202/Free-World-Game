@@ -46,6 +46,8 @@ describe('camera-rig challenger probes', () => {
       for (let yawIdx = 0; yawIdx < 8; yawIdx++) {
         rig.yaw = (yawIdx * Math.PI) / 4;
         for (const [aiming, pitch] of [
+          [false, -1.12],
+          [false, -0.5],
           [false, 0.05],
           [false, 0.5],
           [true, -0.5],

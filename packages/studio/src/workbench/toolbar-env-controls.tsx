@@ -115,8 +115,9 @@ export function ToolbarEnvironmentControls(props: ToolbarEnvironmentControlsProp
             />
             <div className="mt-2 flex items-center justify-between text-[10.5px] text-muted-foreground">
               <span>00:00 深夜</span>
-              <span>06:00 白天</span>
-              <span>17:15 黄昏</span>
+              <span>06:00 日出</span>
+              <span>12:00 正午</span>
+              <span>18:00 黄昏</span>
               <span>24:00</span>
             </div>
           </PopoverContent>
@@ -135,10 +136,10 @@ export function ToolbarEnvironmentControls(props: ToolbarEnvironmentControlsProp
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="fair">少云</SelectItem>
-            <SelectItem value="best">浓积云</SelectItem>
-            <SelectItem value="overcast">阴天</SelectItem>
             <SelectItem value="clear">无云</SelectItem>
+            <SelectItem value="fair">少云</SelectItem>
+            <SelectItem value="cloudy">多云</SelectItem>
+            <SelectItem value="overcast">阴天</SelectItem>
           </SelectContent>
         </Select>
       </div>

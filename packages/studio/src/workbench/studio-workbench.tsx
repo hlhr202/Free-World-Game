@@ -93,7 +93,7 @@ export function StudioWorkbench({
     host.qualityTier ?? 'balanced',
   );
   const [fallbackTime, setFallbackTime] = useState(
-    () => host.atmosphere?.getCelestialState().normalizedTime ?? 0.25,
+    () => host.atmosphere?.getCelestialState().normalizedTime ?? 0.5,
   );
   const [fallbackCloud, setFallbackCloud] = useState('fair');
 
@@ -181,10 +181,10 @@ export function StudioWorkbench({
   const timePreset =
     activeAnchor && ['day', 'golden_hour', 'night'].includes(activeAnchor)
       ? activeAnchor
-      : normalizedTime >= 0.6
-        ? 'golden_hour'
-        : normalizedTime < 0.08
-          ? 'night'
+      : normalizedTime < 0.21 || normalizedTime >= 0.81
+        ? 'night'
+        : normalizedTime >= 0.7
+          ? 'golden_hour'
           : 'day';
   const cloudProfile = host.engineHost ? host.engineHost.getCloudProfile() : fallbackCloud;
   const qualityTier = host.engineHost ? host.engineHost.getQualityTier() : fallbackQuality;
@@ -282,7 +282,7 @@ export function StudioWorkbench({
             onTimePresetChange={(preset) => {
               if (host.engineHost) host.engineHost.setTimeAnchor(preset, 0.8);
               else {
-                const t = preset === 'night' ? 0 : preset === 'golden_hour' ? 0.72 : 0.25;
+                const t = preset === 'night' ? 0 : preset === 'golden_hour' ? 0.74 : 0.5;
                 setFallbackTime(t);
                 host.atmosphere?.setNormalizedTime(t);
               }

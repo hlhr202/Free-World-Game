@@ -19,9 +19,9 @@ import {
 import { SliderScrubberField, buildCatalogOptions, useDocumentState } from './inspector-utils';
 
 const TIME_ANCHORS: ReadonlyArray<{ key: string; label: string; time: number }> = [
-  { key: 'morning', label: '清晨', time: 0.12 },
-  { key: 'day', label: '白天', time: 0.25 },
-  { key: 'golden_hour', label: '黄昏', time: 0.72 },
+  { key: 'morning', label: '日出', time: 0.25 },
+  { key: 'day', label: '正午', time: 0.5 },
+  { key: 'golden_hour', label: '黄昏', time: 0.74 },
   { key: 'night', label: '夜晚', time: 0.0 },
 ];
 
@@ -100,7 +100,7 @@ export function TerrainSkyPanel({
     if (store.getState().activeTransaction) store.getState().commitTransaction();
   };
 
-  const currentNormTime = engineHost?.getTimeOfDay() ?? tod?.startNormalizedTime ?? 0.25;
+  const currentNormTime = engineHost?.getTimeOfDay() ?? tod?.startNormalizedTime ?? 0.5;
   const activeKeyframeIndex = useMemo(() => {
     if (!tod || tod.keyframes.length === 0) return 0;
     const wrapped = ((currentNormTime % 1) + 1) % 1;

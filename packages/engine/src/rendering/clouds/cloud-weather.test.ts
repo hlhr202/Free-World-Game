@@ -1,10 +1,15 @@
+import { PerspectiveCamera, Vector3 } from 'three/webgpu';
 import { describe, expect, it } from 'vite-plus/test';
 import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
+import { resolveQualityPolicy } from '../quality';
+import { CloudRaymarcher } from './cloud-raymarch';
+import { CloudTextures } from './cloud-textures';
 import {
   CLOUD_BLUE_NOISE_FRAME_OFFSETS,
   CLOUD_SPARSE_PHASE_SEQUENCE,
   CLOUD_TEMPORAL_JITTER_PERIOD,
   CLOUD_TEMPORAL_JITTER_SEQUENCE,
+  CLOUD_WIND_SHEAR_REFERENCE_SECONDS,
   CloudLightingSummaryTracker,
   CloudWeatherController,
   cloudBlueNoiseTemporalSample,
@@ -22,7 +27,7 @@ describe('CloudWeatherController preset transitions & sanitization', () => {
   it('interpolates clear -> fair -> overcast over transitionDurationSeconds', () => {
     const controller = new CloudWeatherController('clear', clouds.clear);
     expect(controller.isTransitioning()).toBe(false);
-    expect(controller.getEffectiveProfile().coverage).toBeCloseTo(0.2, 5);
+    expect(controller.getEffectiveProfile().coverage).toBeCloseTo(0.0, 5);
 
     controller.requestTransition('overcast', clouds.overcast);
     expect(controller.isTransitioning()).toBe(true);
@@ -35,15 +40,15 @@ describe('CloudWeatherController preset transitions & sanitization', () => {
     expect(controller.advance(halfTransitionSeconds)).toBe('advanced');
     expect(controller.getProgress()).toBeCloseTo(0.5, 5);
     const mid = controller.getEffectiveProfile();
-    expect(mid.coverage).toBeCloseTo(0.55, 5);
-    expect(mid.density).toBeCloseTo(0.6, 5);
+    expect(mid.coverage).toBeCloseTo(0.48, 5);
+    expect(mid.density).toBeCloseTo(0.64, 5);
     expect(mid.seed).toBe(clouds.clear.seed);
 
     expect(controller.advance(halfTransitionSeconds)).toBe('completed');
     expect(controller.isTransitioning()).toBe(false);
     expect(controller.getProgress()).toBe(1);
     const end = controller.getEffectiveProfile();
-    expect(end.coverage).toBeCloseTo(0.9, 5);
+    expect(end.coverage).toBeCloseTo(0.96, 5);
     expect(end.seed).toBe(clouds.overcast.seed);
   });
 
@@ -59,10 +64,11 @@ describe('CloudWeatherController preset transitions & sanitization', () => {
     expect(best.transitionDurationSeconds).toBe(120.0);
   });
 
-  it('advects weather, shape, and detail coordinates with wind and evolution', () => {
+  it('advects weather, shape, and detail coordinates with wind while keeping wind shear bounded', () => {
     const fair = sanitizeCloudProfile(clouds.fair);
     const c0 = cloudSampleCoordinates(fair, [0, 0], 0);
     const c1 = cloudSampleCoordinates(fair, [0, 0], 10);
+    const cLate = cloudSampleCoordinates(fair, [0, 0], 3600);
 
     expect(c1.weather[0] - c0.weather[0]).toBeCloseTo(
       (fair.weatherWindMps[0] * 10) / fair.weatherScaleM,
@@ -72,7 +78,12 @@ describe('CloudWeatherController preset transitions & sanitization', () => {
       (fair.shapeWindMps[0] * 10) / fair.shapeScaleM,
       7,
     );
-    expect(c1.windShear[0]).toBeCloseTo(fair.windShearMps[0] * 10, 6);
+    expect(c0.windShear[0]).toBeCloseTo(
+      fair.windShearMps[0] * CLOUD_WIND_SHEAR_REFERENCE_SECONDS,
+      6,
+    );
+    expect(c1.windShear[0]).toBeCloseTo(c0.windShear[0], 6);
+    expect(cLate.windShear[0]).toBeCloseTo(c0.windShear[0], 6);
     expect(c1.detail[0]).not.toBe(c0.detail[0]);
   });
 });
@@ -158,5 +169,54 @@ describe('CloudLightingSummary 4Hz macroscopic transmittance', () => {
     expect(next.environmentFillMultiplier).toBeCloseTo(0.55 + 0.45 * overcastT, 6);
     expect(next.environmentFillMultiplier).toBeGreaterThanOrEqual(0.55);
     expect(next.environmentFillMultiplier).toBeLessThanOrEqual(1.0);
+  });
+});
+
+describe('CloudRaymarcher timeline lighting responsiveness', () => {
+  it('exits sparse checkerboard mode on smooth time-of-day changes and resets history on large jumps', () => {
+    const textures = new CloudTextures();
+    const raymarcher = new CloudRaymarcher(textures);
+    const camera = new PerspectiveCamera(55, 16 / 9, 0.1, 10000);
+    camera.position.set(0, 12, 40);
+    camera.lookAt(0, 12, 0);
+    const quality = resolveQualityPolicy('high');
+
+    const dayLight = {
+      sunDirection: new Vector3(0.53, 0.8, 0.27).normalize(),
+      sunElevationDeg: 53.3,
+      sunColor: [1.0, 1.0, 1.0] as const,
+      sunIlluminanceLux: 80_000,
+      moonIlluminanceLux: 0,
+    };
+
+    raymarcher.prepareFrame(camera, quality, 1, dayLight);
+    const steadyState = raymarcher.prepareFrame(camera, quality, 1, dayLight);
+    expect(steadyState.lightingTransitioning).toBe(false);
+
+    const slightlyLater = {
+      sunDirection: new Vector3(0.54, 0.79, 0.27).normalize(),
+      sunElevationDeg: 52.8,
+      sunColor: [1.0, 0.99, 0.98] as const,
+      sunIlluminanceLux: 79_000,
+      moonIlluminanceLux: 0,
+    };
+    const transitioningState = raymarcher.prepareFrame(camera, quality, 1, slightlyLater);
+    expect(transitioningState.lightingTransitioning).toBe(true);
+    expect(transitioningState.sparseUpdateEligible).toBe(false);
+
+    const sunsetJump = {
+      sunDirection: new Vector3(-0.56, 0.19, -0.8).normalize(),
+      sunElevationDeg: 11.5,
+      sunColor: [1.0, 0.63, 0.14] as const,
+      sunIlluminanceLux: 75_000,
+      moonIlluminanceLux: 0,
+    };
+    const jumpState = raymarcher.prepareFrame(camera, quality, 1, sunsetJump);
+    expect(jumpState.lightingTransitioning).toBe(true);
+    expect(jumpState.historyValid).toBe(false);
+    expect(jumpState.recoveryFrames).toBe(2);
+
+    raymarcher.dispose();
+    textures.dispose();
   });
 });

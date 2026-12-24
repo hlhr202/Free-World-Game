@@ -48,75 +48,83 @@ function createFakeAtmosphereRenderer(): AtmosphereRendererHost {
 describe('time-of-day keyframe interpolation & transitions', () => {
   const dayProfile = DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day;
 
-  it('reproduces night (0.0), day (0.25), and golden_hour (0.72) keyframes exactly', () => {
+  it('reproduces Northern Hemisphere night (00:00), sunrise (06:00), midday (12:00), and golden_hour (17:45) keyframes', () => {
     const night = sampleTimeOfDay(dayProfile, 0.0);
-    expect(night.sunElevationDeg).toBeCloseTo(-18.0, 5);
+    expect(night.sunElevationDeg).toBeCloseTo(-36.0, 5);
     expect(night.illuminanceMultiplier).toBeCloseTo(0.0, 5);
     expect(night.exposureEv100).toBeCloseTo(0.5, 5);
-    expect(night.moon.elevationDeg).toBeCloseTo(45.0, 5);
+    expect(night.moon.elevationDeg).toBeCloseTo(46.0, 5);
 
-    const morning = sampleTimeOfDay(dayProfile, 0.12);
-    expect(morning.sunElevationDeg).toBeCloseTo(16.5, 5);
-    expect(morning.solarTint[0]).toBeCloseTo(1.0, 5);
-    expect(morning.solarTint[2]).toBeCloseTo(0.68, 5);
-    expect(morning.exposureEv100).toBeCloseTo(12.95, 5);
+    const sunrise = sampleTimeOfDay(dayProfile, 0.25);
+    expect(sunrise.sunElevationDeg).toBeCloseTo(1.2, 5);
+    expect(sunrise.sunAzimuthDeg).toBeCloseTo(90.0, 5);
+    expect(sunrise.solarTint[0]).toBeCloseTo(1.0, 5);
+    expect(sunrise.solarTint[2]).toBeCloseTo(0.24, 5);
 
-    const day = sampleTimeOfDay(dayProfile, 0.25);
-    expect(day.sunElevationDeg).toBeCloseTo(53.300774, 5);
-    expect(day.sunAzimuthDeg).toBeCloseTo(63.434948, 5);
+    const day = sampleTimeOfDay(dayProfile, 0.5);
+    expect(day.sunElevationDeg).toBeCloseTo(56.0, 5);
+    expect(day.sunAzimuthDeg).toBeCloseTo(180.0, 5);
     expect(day.illuminanceMultiplier).toBeCloseTo(1.0, 5);
     expect(day.exposureEv100).toBeCloseTo(13.5, 5);
     expect(day.gradingSaturation).toBeCloseTo(1.29, 5);
 
-    const golden = sampleTimeOfDay(dayProfile, 0.72);
-    expect(golden.sunElevationDeg).toBeCloseTo(11.5, 5);
-    expect(golden.sunAzimuthDeg).toBeCloseTo(215.0, 5);
+    const golden = sampleTimeOfDay(dayProfile, 0.74);
+    expect(golden.sunElevationDeg).toBeCloseTo(10.5, 5);
+    expect(golden.sunAzimuthDeg).toBeCloseTo(260.0, 5);
     expect(golden.illuminanceMultiplier).toBeCloseTo(0.94, 5);
     expect(golden.solarTint[0]).toBeCloseTo(1.0, 5);
     expect(golden.solarTint[1]).toBeCloseTo(0.63, 5);
     expect(golden.solarTint[2]).toBeCloseTo(0.14, 5);
-    expect(golden.exposureEv100).toBeCloseTo(12.25, 5);
+    expect(golden.exposureEv100).toBeCloseTo(12.15, 5);
     expect(golden.gradingTemperature).toBeCloseTo(0.42, 5);
     expect(golden.gradingSaturation).toBeCloseTo(1.2, 5);
   });
 
-  it('wraps [0, 1) cleanly and applies SmoothStep across midnight (0.72 -> 0.0)', () => {
+  it('wraps [0, 1) cleanly and stays continuous across midnight (0.895 -> 0.0 -> 0.1875)', () => {
     expect(wrapNormalizedTime(-0.25)).toBeCloseTo(0.75, 6);
     expect(wrapNormalizedTime(1.0)).toBe(0);
-    expect(wrapNormalizedTime(1.25)).toBeCloseTo(0.25, 6);
+    expect(wrapNormalizedTime(1.5)).toBeCloseTo(0.5, 6);
 
-    const midpointMidnightWrap = sampleTimeOfDay(dayProfile, 0.86);
-    const quarterMidnightWrap = sampleTimeOfDay(dayProfile, 0.79);
-    const nearMidnight = sampleTimeOfDay(dayProfile, 0.99);
+    const beforeMidnight = sampleTimeOfDay(dayProfile, 0.999);
+    const midnight = sampleTimeOfDay(dayProfile, 0.0);
+    const afterMidnight = sampleTimeOfDay(dayProfile, 0.001);
+    const sunset = sampleTimeOfDay(dayProfile, 0.77);
 
-    expect(midpointMidnightWrap.sunElevationDeg).toBeCloseTo(-3.25, 4);
-    expect(midpointMidnightWrap.illuminanceMultiplier).toBeCloseTo(0.47, 4);
-
-    expect(quarterMidnightWrap.sunElevationDeg).toBeGreaterThan(5.0);
-    expect(nearMidnight.sunElevationDeg).toBeLessThan(-16.0);
-    expect(sampleTimeOfDay(dayProfile, 1.25).exposureEv100).toBeCloseTo(
-      sampleTimeOfDay(dayProfile, 0.25).exposureEv100,
+    expect(Math.abs(beforeMidnight.sunElevationDeg - midnight.sunElevationDeg)).toBeLessThan(0.2);
+    expect(Math.abs(afterMidnight.sunElevationDeg - midnight.sunElevationDeg)).toBeLessThan(0.2);
+    expect(Math.abs(beforeMidnight.moon.elevationDeg - midnight.moon.elevationDeg)).toBeLessThan(
+      0.2,
+    );
+    expect(Math.abs(afterMidnight.moon.elevationDeg - midnight.moon.elevationDeg)).toBeLessThan(
+      0.2,
+    );
+    expect(beforeMidnight.sunElevationDeg).toBeLessThan(-18.0);
+    expect(afterMidnight.sunElevationDeg).toBeLessThan(-18.0);
+    expect(sunset.sunElevationDeg).toBeCloseTo(1.2, 4);
+    expect(sunset.sunAzimuthDeg).toBeCloseTo(270.0, 4);
+    expect(sampleTimeOfDay(dayProfile, 1.5).exposureEv100).toBeCloseTo(
+      sampleTimeOfDay(dayProfile, 0.5).exposureEv100,
       5,
     );
   });
 
   it('derives normalized unit celestial directions and CubicInOut transitions', () => {
-    const dir = celestialDirection(53.300774, 63.434948);
+    const dir = celestialDirection(56.0, 180.0);
     expect(dir.length()).toBeCloseTo(1.0, 6);
-    expect(dir.y).toBeCloseTo(Math.sin((53.300774 * Math.PI) / 180), 5);
+    expect(dir.y).toBeCloseTo(Math.sin((56.0 * Math.PI) / 180), 5);
 
     const controller = new TimeOfDayController(dayProfile);
-    expect(controller.getNormalizedTime()).toBeCloseTo(0.25, 5);
+    expect(controller.getNormalizedTime()).toBeCloseTo(0.5, 5);
     expect(controller.transitionToAnchor('golden_hour', 2.0)).toBe(true);
 
     const quarterDurationSeconds = 0.5;
     controller.update(quarterDurationSeconds);
     const quarterTransitionTime = controller.getNormalizedTime();
-    expect(quarterTransitionTime).toBeGreaterThan(0.25);
-    expect(quarterTransitionTime).toBeLessThan(0.35);
+    expect(quarterTransitionTime).toBeGreaterThan(0.5);
+    expect(quarterTransitionTime).toBeLessThan(0.6);
 
     controller.update(1.5);
-    expect(controller.getNormalizedTime()).toBeCloseTo(0.72, 5);
+    expect(controller.getNormalizedTime()).toBeCloseTo(0.74, 5);
     expect(controller.isTransitioning()).toBe(false);
 
     const state = controller.deriveCelestialState();
@@ -332,8 +340,17 @@ describe('AtmosphereSystem background, AerialPerspective & cloud shadow wiring',
 
     system.setNormalizedTime(0.0);
     system.update(0.016);
+    expect(system.sunLight.intensity).toBeGreaterThan(0);
+    expect(system.sunLight.castShadow).toBe(true);
+    expect(system.getActiveShadowKeyLight().isLunar).toBe(true);
+    expect(system.getCelestialLightRadiance().sunRgb[0]).toBe(0);
+    expect(system.getCelestialLightRadiance().moonRgb[2]).toBeGreaterThan(0);
+
+    system.setLookOverride({ enabled: true, moonElevationOffsetDeg: -60 });
+    system.update(0.016);
     expect(system.sunLight.intensity).toBe(0);
     expect(system.sunLight.castShadow).toBe(true);
+    expect(system.getActiveShadowKeyLight().isLunar).toBe(false);
 
     system.dispose();
   });

@@ -11,6 +11,7 @@ import {
   clamp,
   convertToTexture,
   dot,
+  exp,
   float,
   floor,
   isBackgroundDepth,
@@ -50,6 +51,7 @@ import type { QualityTier, ResolvedQualityPolicy } from './quality';
 import { computeExposureFromEv100, type PipelineMrtNodes } from './render-pipeline';
 import { RENDER_STAGES, registerRenderStageOwner } from './render-stage-profiler';
 import { stabilizedTraa, type StabilizedTraaNode } from './stabilized-traa-node';
+import { VolumetricGodRaysSystem, type VolumetricGodRaysPassNode } from './volumetric-god-rays';
 
 const REC709_LUMA_R = 0.2126;
 const REC709_LUMA_G = 0.7152;
@@ -332,9 +334,11 @@ export class PostProcessingSystem {
   private readonly uBloomStrength = uniform(0.05);
   private readonly uExposure = uniform(1.0);
   private readonly uGoldenFactor = uniform(0.0);
+  private readonly uNightFactor = uniform(0.0);
   private readonly uGradingParams = uniform(new Vector4(0.0, 0.0, 1.0, 1.0));
   private readonly uSsrMaxRoughness = uniform(0.45);
   private readonly lensFlare = new CelestialLensFlare();
+  private readonly volumetricGodRays = new VolumetricGodRaysSystem();
   private cloudColorNode: TextureNode | null = null;
   private postOverlayFactory: ((depthNode: TextureNode, camera: Camera) => Node<'vec4'>) | null =
     null;
@@ -357,6 +361,14 @@ export class PostProcessingSystem {
 
   getLensFlare(): CelestialLensFlare {
     return this.lensFlare;
+  }
+
+  getVolumetricGodRays(): VolumetricGodRaysSystem {
+    return this.volumetricGodRays;
+  }
+
+  getActiveGodRaysNode(): VolumetricGodRaysPassNode | null {
+    return this.volumetricGodRays.getActivePassNode();
   }
 
   getActiveBloomNode(): PhysicalBloomNode | null {
@@ -536,6 +548,8 @@ export class PostProcessingSystem {
     const { quality, mrt, camera, renderer, renderPipeline } = ctx;
     renderPipeline.outputColorTransform = false;
 
+    const nightMistNearNode = reference('near', 'float', camera);
+    const nightMistFarNode = reference('far', 'float', camera);
     let current: Node<'vec4'> = colorNode;
 
     if (quality.post.antiAliasing === 'traa') {
@@ -562,18 +576,28 @@ export class PostProcessingSystem {
         ).mul(this.uExposure);
         const bloomThreshold = select(
           isBg,
-          float(2.15),
-          mix(float(1.18), float(0.72), this.uGoldenFactor),
+          mix(float(2.15), float(1.05), this.uNightFactor),
+          mix(float(1.18), float(0.72), max(this.uGoldenFactor, this.uNightFactor.mul(0.65))),
         );
         const highlightExcess = max(float(0.0), exposureNormalizedLuma.sub(bloomThreshold));
         const softKneeWeight = highlightExcess
           .mul(highlightExcess)
           .div(highlightExcess.add(0.38))
           .div(max(exposureNormalizedLuma, 0.0001));
-        const skyGlareSuppression = select(isBg, float(0.14), float(1.0));
+        const solarOverexposureBypass = smoothstep(float(2.4), float(6.5), exposureNormalizedLuma);
+        const skyGlareSuppression = select(
+          isBg,
+          mix(float(0.14), float(0.92), solarOverexposureBypass),
+          float(1.0),
+        );
+        const peakBloomCap = select(
+          isBg,
+          mix(float(3.0), float(12.0), solarOverexposureBypass),
+          float(3.0),
+        );
         const cappedHighlightWeight = min(
           softKneeWeight,
-          float(3.0).div(max(exposureNormalizedLuma, 0.0001)),
+          peakBloomCap.div(max(exposureNormalizedLuma, 0.0001)),
         ).mul(skyGlareSuppression);
         const goldBloomTint = mix(vec3(1.0), vec3(1.3, 0.92, 0.36), this.uGoldenFactor);
         return vec4(
@@ -588,6 +612,14 @@ export class PostProcessingSystem {
       current = vec4(frozenPreBloomSource.rgb.add(bloomPass.rgb), frozenPreBloomSource.a);
     }
 
+    current = this.volumetricGodRays.createCompositeNode({
+      colorNode: current,
+      depthNode: mrt.depthNode,
+      camera,
+      qualityTier: quality.tier,
+      cloudColorNode: this.cloudColorNode,
+    });
+
     const temperature = this.uGradingParams.x;
     const tint = this.uGradingParams.y;
     const saturationAmount = this.uGradingParams.z;
@@ -600,10 +632,31 @@ export class PostProcessingSystem {
       0.18,
       2.0,
     );
-    const balancedRgb = max(vec3(0.0), current.rgb.mul(whiteBalance));
+    const preGradingColor = current;
+    const rawNightDepth = mrt.depthNode.r;
+    const isNightForeground = isBackgroundDepth(rawNightDepth).not();
+    const nightLinearDistM = abs(
+      perspectiveDepthToViewZ(rawNightDepth, nightMistNearNode, nightMistFarNode),
+    );
+    const nightDistFog = float(1.0).sub(exp(max(nightLinearDistM.sub(26.0), 0.0).mul(-0.0016)));
+    const nightMistAmount = select(
+      isNightForeground,
+      clamp(nightDistFog.mul(0.55), 0.0, 0.55).mul(this.uNightFactor),
+      float(0.0),
+    );
+    const nightMistColor = mix(
+      vec3(0.0016, 0.0054, 0.019),
+      vec3(0.0055, 0.019, 0.052),
+      smoothstep(45.0, 420.0, nightLinearDistM),
+    );
+    const nightMistedRgb = mix(preGradingColor.rgb, nightMistColor, nightMistAmount);
+
+    const balancedRgb = max(vec3(0.0), nightMistedRgb.mul(whiteBalance));
     const balancedLuma = dot(balancedRgb, vec3(REC709_LUMA_R, REC709_LUMA_G, REC709_LUMA_B));
     const exposureBalancedLuma = max(balancedLuma.mul(this.uExposure), 0.0001);
-    const filmicContrastPower = mix(float(1.02), float(1.13), this.uGoldenFactor);
+    const filmicContrastPower = mix(float(1.02), float(1.13), this.uGoldenFactor).add(
+      this.uNightFactor.mul(0.13),
+    );
     const targetExposureLuma = float(MIDDLE_GRAY_EXPOSURE_LUMA).mul(
       pow(exposureBalancedLuma.div(MIDDLE_GRAY_EXPOSURE_LUMA), filmicContrastPower),
     );
@@ -619,9 +672,20 @@ export class PostProcessingSystem {
       vec3(1.22, 0.93, 0.44),
       goldenHighlightMask.mul(0.78),
     );
+    const nocturnalHighlightMask = smoothstep(0.32, 1.35, targetExposureLuma).mul(
+      this.uNightFactor,
+    );
+    const nocturnalHighlightTint = mix(
+      vec3(1.0),
+      vec3(0.88, 0.97, 1.15),
+      nocturnalHighlightMask.mul(0.55),
+    );
     const gradedRgb = max(
       vec3(0.0),
-      saturation(contrastedRgb.mul(goldenHighlightTint), saturationAmount),
+      saturation(
+        contrastedRgb.mul(goldenHighlightTint).mul(nocturnalHighlightTint),
+        saturationAmount,
+      ),
     );
     current = this.lensFlare.createOverlayNode(
       vec4(gradedRgb, current.a),
@@ -683,8 +747,15 @@ export class PostProcessingSystem {
     const lowSun = Math.max(0, Math.min(1, (24 - celestial.sunElevationDeg) / 15));
     const warmGrade = Math.max(0, Math.min(1, celestial.gradingTemperature / 0.36));
     this.uGoldenFactor.value = lowSun * warmGrade * celestial.sunHorizonVisibility;
+    const nightT = Math.max(0, Math.min(1, (-celestial.sunElevationDeg - 2) / 14));
+    this.uNightFactor.value = nightT * nightT * (3 - 2 * nightT);
+    const blueHourCoolBlend = Math.max(0, Math.min(1, (1.5 - celestial.sunElevationDeg) / 5.0));
+    const smoothBlueHourCool = blueHourCoolBlend * blueHourCoolBlend * (3 - 2 * blueHourCoolBlend);
+    const effectiveTemperature =
+      celestial.gradingTemperature * (1 - smoothBlueHourCool) +
+      Math.min(celestial.gradingTemperature, -0.06) * smoothBlueHourCool;
     this.uGradingParams.value.set(
-      celestial.gradingTemperature,
+      effectiveTemperature,
       celestial.gradingTint,
       celestial.gradingSaturation,
       1.0,
@@ -694,6 +765,14 @@ export class PostProcessingSystem {
         camera: flareContext.camera,
         celestial,
         horizonVisibility: flareContext.horizonVisibility,
+        viewportAspect: flareContext.viewportAspect,
+        exposureScale,
+        elapsedSeconds: flareContext.elapsedSeconds,
+        qualityTier: flareContext.qualityTier,
+      });
+      this.volumetricGodRays.update({
+        camera: flareContext.camera,
+        celestial,
         viewportAspect: flareContext.viewportAspect,
         exposureScale,
         elapsedSeconds: flareContext.elapsedSeconds,
@@ -714,6 +793,7 @@ export class PostProcessingSystem {
     this.activeTraaNode = null;
     this.activeBloomNode?.dispose();
     this.activeBloomNode = null;
+    this.volumetricGodRays.disposePassNode();
   }
 
   dispose(): void {
@@ -721,5 +801,6 @@ export class PostProcessingSystem {
     this.disposed = true;
     this.disposeGiSsrNodes();
     this.disposePostNodes();
+    this.volumetricGodRays.dispose();
   }
 }

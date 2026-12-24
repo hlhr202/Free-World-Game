@@ -578,7 +578,7 @@ describe('Water physical sky irradiance, Henyey-Greenstein phase, and dual-celes
       scene,
       camera,
       quality,
-      initialTime: 0.25,
+      initialTime: 0.5,
     });
     const waterSystem = new WaterSystem({
       atmosphereSystem: atmosphere,

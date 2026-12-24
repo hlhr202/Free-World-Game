@@ -28,19 +28,11 @@ import {
   vec4,
 } from 'three/tsl';
 import {
-  ClampToEdgeWrapping,
-  DataTexture,
-  FloatType,
-  LinearFilter,
   Matrix4,
-  NearestFilter,
-  NoColorSpace,
   NodeMaterial,
-  RedFormat,
-  RGBAFormat,
-  UnsignedByteType,
   Vector3,
   Vector4,
+  type DataTexture,
   type Node,
   type StorageBufferNode,
 } from 'three/webgpu';
@@ -53,9 +45,11 @@ import {
 import type { ResolvedQualityPolicy } from '../quality';
 import {
   applyDualCelestialCausticsTSL,
+  createWaterPlaceholderTexture,
   evaluateDualCelestialFoamLitTSL,
   evaluateWaterAerialCompositeTSL,
   evaluateWaterSkyReflectionTSL,
+  resolveEffectiveWaterPresetParams,
 } from './water-celestial-optics';
 import {
   evaluateDualCelestialGlintAndSssTSL,
@@ -95,6 +89,7 @@ type N3 = Node<'vec3'>;
 type N4 = Node<'vec4'>;
 type TexVec4 = ReturnType<typeof texture<'vec4'>>;
 type ShadowSampleFn = (worldPos: N3) => NF;
+type NightSkyReflectionFn = (reflDir: N3, moonDir: N3) => N3;
 
 const MAX_REFRACTION_OFFSET_UV = 0.032;
 const DEEP_OCEAN_FALLBACK_PATH_M = 60.0;
@@ -114,6 +109,8 @@ export interface WaterMaterialUniforms {
   qualityFlags: Vector4;
   worldToEcef: Matrix4;
   atmosphereMeta: Vector4;
+  solarHaloTintStrength: Vector4;
+  lunarHaloTintStrength: Vector4;
   sunDirEcef: Vector3;
   moonDirEcef: Vector3;
   viewFromClip: Matrix4;
@@ -150,43 +147,6 @@ export interface WaterMaterialHandle {
   dispose: () => void;
 }
 
-function createPlaceholderTexture(kind: 'height' | 'waterField' | 'preset'): DataTexture {
-  const tex =
-    kind === 'height'
-      ? new DataTexture(new Float32Array([0]), 1, 1, RedFormat, FloatType)
-      : kind === 'waterField'
-        ? new DataTexture(new Float32Array([0, 0, -1000, 1000]), 1, 1, RGBAFormat, FloatType)
-        : new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, RGBAFormat, UnsignedByteType);
-  tex.wrapS = ClampToEdgeWrapping;
-  tex.wrapT = ClampToEdgeWrapping;
-  tex.minFilter = kind === 'preset' ? LinearFilter : NearestFilter;
-  tex.magFilter = kind === 'preset' ? LinearFilter : NearestFilter;
-  tex.colorSpace = NoColorSpace;
-  tex.generateMipmaps = false;
-  tex.flipY = false;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createPlaceholderScreenTexture(): DataTexture {
-  const tex = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, RGBAFormat, UnsignedByteType);
-  tex.wrapS = ClampToEdgeWrapping;
-  tex.wrapT = ClampToEdgeWrapping;
-  tex.minFilter = LinearFilter;
-  tex.magFilter = LinearFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function resolveEffectivePresetParams(
-  presetId: WaterOpticalPresetId,
-  override: WaterOpticalOverride | null,
-): WaterOpticalOverride {
-  if (override) return override;
-  return WATER_OPTICAL_PRESETS[presetId];
-}
-
 export function createWaterMaterial(options: {
   cascades: readonly [WaterCascadeTextures, WaterCascadeTextures];
   rippleCompute: WaterRippleCompute;
@@ -194,10 +154,11 @@ export function createWaterMaterial(options: {
   waterFieldTexNode?: TexVec4 | undefined;
   cloudShadowFn?: ShadowSampleFn | null | undefined;
   farShadowFn?: ShadowSampleFn | null | undefined;
+  nightSkyReflectionFn?: NightSkyReflectionFn | null | undefined;
 }): WaterMaterialHandle {
   const ownedTextures: DataTexture[] = [];
   const makeOwned = (kind: 'height' | 'waterField' | 'preset'): TexVec4 => {
-    const tex = createPlaceholderTexture(kind);
+    const tex = createWaterPlaceholderTexture(kind);
     ownedTextures.push(tex);
     return texture<'vec4'>(tex);
   };
@@ -205,13 +166,15 @@ export function createWaterMaterial(options: {
   const heightTexNode = options.heightTexNode ?? makeOwned('height');
   const waterFieldTexNode = options.waterFieldTexNode ?? makeOwned('waterField');
   const waterPresetTexNode = makeOwned('preset');
-  const placeholderScreenTex = createPlaceholderScreenTexture();
+  const placeholderScreenTex = createWaterPlaceholderTexture('screen');
   ownedTextures.push(placeholderScreenTex);
   let activePreWaterColorTex: TextureNode = texture<'vec4'>(placeholderScreenTex);
   let activeOpaqueDepthTex: TextureNode = texture<'vec4'>(placeholderScreenTex);
   let useAtmosphereContext = false;
   let cloudShadowSampler: ShadowSampleFn | null = options.cloudShadowFn ?? null;
   let farShadowSampler: ShadowSampleFn | null = options.farShadowFn ?? null;
+  const nightSkyReflectionSampler: NightSkyReflectionFn | null =
+    options.nightSkyReflectionFn ?? null;
 
   const uDomain = uniform(new Vector4(-800, -800, 1600, 1600));
   const uHeightGrid = uniform(new Vector4(513, 513, 512, 3.125));
@@ -227,7 +190,9 @@ export function createWaterMaterial(options: {
   const uQualityFlags = uniform(new Vector4(1.0, 1.0, 10.0, 1.0));
   const uWadingHeatmap = uniform(0.0);
   const uWorldToEcef = uniform(new Matrix4());
-  const uAtmosphereMeta = uniform(new Vector4(0.001, 0.0, 1.0, 1.0));
+  const uAtmosphereMeta = uniform(new Vector4(0.001, 0.0, 0.0, 1.0));
+  const uSolarHaloTintStrength = uniform(new Vector4(1.0, 0.95, 0.86, 0.0));
+  const uLunarHaloTintStrength = uniform(new Vector4(0.72, 0.84, 1.0, 0.0));
   const uSunDirEcef = uniform(new Vector3(0.48, -0.4, 0.78));
   const uMoonDirEcef = uniform(new Vector3(-0.48, 0.4, -0.78));
   const uViewFromClip = uniform(new Matrix4());
@@ -757,6 +722,9 @@ export function createWaterMaterial(options: {
         sunDirEcef: uSunDirEcef,
         moonDirEcef: uMoonDirEcef,
         nightSkyFillWeight,
+        solarHaloTintStrength: uSolarHaloTintStrength,
+        lunarHaloTintStrength: uLunarHaloTintStrength,
+        nightSkyReflectionFn: nightSkyReflectionSampler,
       });
 
       const ssrRoughnessFade = float(1.0).sub(
@@ -893,7 +861,7 @@ export function createWaterMaterial(options: {
     writePresetOptics('SiltyRiver', presetSilty);
     writePresetOptics(
       'DeepOcean',
-      resolveEffectivePresetParams(recipe.ocean.opticalPreset, recipe.ocean.opticalOverride),
+      resolveEffectiveWaterPresetParams(recipe.ocean.opticalPreset, recipe.ocean.opticalOverride),
     );
     uOceanParams.value.set(
       recipe.ocean.seaLevelM,
@@ -924,6 +892,8 @@ export function createWaterMaterial(options: {
       qualityFlags: uQualityFlags.value,
       worldToEcef: uWorldToEcef.value,
       atmosphereMeta: uAtmosphereMeta.value,
+      solarHaloTintStrength: uSolarHaloTintStrength.value,
+      lunarHaloTintStrength: uLunarHaloTintStrength.value,
       sunDirEcef: uSunDirEcef.value,
       moonDirEcef: uMoonDirEcef.value,
       viewFromClip: uViewFromClip.value,

@@ -1,5 +1,53 @@
+import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { CSMFrustum } from 'three/addons/csm/CSMFrustum.js';
 import * as tsl from 'three/tsl';
-import { Node as NodeBase, type Node, type Texture } from 'three/webgpu';
+import {
+  Box3,
+  Matrix4,
+  Node as NodeBase,
+  Vector3,
+  type DirectionalLight,
+  type DirectionalLightShadow,
+  type Node,
+  type ShadowBaseNode,
+  type Texture,
+} from 'three/webgpu';
+import { cascadeShadowLayerMask } from '../shadow-layers';
+
+export const SHADOW_CAMERA_NEAR_M = 0.5;
+export const SHADOW_CAMERA_FAR_M = 3200;
+export const SHADOW_DEPTH_BIAS = -0.00014;
+export const SHADOW_NORMAL_BIAS = 0.16;
+export const CSM_SUN_ACTIVE_INTENSITY_MIN = 0.0001;
+
+const CSM_SUN_ROTATION_COS_THRESHOLD = 0.999995;
+const CSM_FAR_CASCADE_REFRESH_INTERVAL_FRAMES = [1, 1, 4, 8] as const;
+const CSM_FAR_CASCADE_REFRESH_PHASE_OFFSET = [0, 0, 0, 2] as const;
+const CSM_FAR_CASCADE_MOVE_TEXEL_THRESHOLD = 6.0;
+const CSM_FAR_CASCADE_TURN_COS_THRESHOLD = 0.999;
+
+const scratchCsmLightDir = new Vector3();
+const scratchCsmLightOrient = new Matrix4();
+const scratchCsmLightOrientInv = new Matrix4();
+const scratchCsmCamToLight = new Matrix4();
+const scratchCsmFrustum = new CSMFrustum();
+const scratchCsmBounds = new Box3();
+const scratchCsmCenter = new Vector3();
+const scratchCsmCamForward = new Vector3();
+const scratchCsmUp = new Vector3(0, 1, 0);
+
+interface CascadeCacheEntry {
+  dirty: boolean;
+  lastUpdatedFrame: number;
+  readonly lastCameraPosition: Vector3;
+  readonly lastCameraForward: Vector3;
+  readonly lastSunDirection: Vector3;
+}
+
+export type WebGPUDirectionalShadow = DirectionalLightShadow & {
+  shadowNode?: ShadowBaseNode | null;
+  filterNode?: ShadowFilterFnNode | null;
+};
 
 export type CloudShadowNodeFn = (worldPos: Node<'vec3'>) => Node<'float'>;
 
@@ -127,3 +175,183 @@ export function createVogelDiskPcssFilterNode() {
 }
 
 export type ShadowFilterFnNode = ReturnType<typeof createVogelDiskPcssFilterNode>;
+
+export class WorldLockedCsmShadowNode extends CSMShadowNode {
+  pcssFilterNode: ShadowFilterFnNode | null = null;
+  private readonly cascadeCache: CascadeCacheEntry[] = [];
+  private updateFrameCounter = 0;
+
+  private ensureCascadeCacheEntries(): void {
+    while (this.cascadeCache.length < this.lights.length) {
+      this.cascadeCache.push({
+        dirty: true,
+        lastUpdatedFrame: -1000,
+        lastCameraPosition: new Vector3(),
+        lastCameraForward: new Vector3(0, 0, -1),
+        lastSunDirection: new Vector3(0, -1, 0),
+      });
+    }
+  }
+
+  invalidateCachedCascades(): void {
+    for (const entry of this.cascadeCache) {
+      entry.dirty = true;
+    }
+  }
+
+  override updateFrustums(): void {
+    super.updateFrustums();
+    this.ensureCascadeCacheEntries();
+    this.invalidateCachedCascades();
+    const depthSpanM = Math.max(100, SHADOW_CAMERA_FAR_M - SHADOW_CAMERA_NEAR_M);
+    this.lights.forEach((light, cascadeIndex) => {
+      if (light.shadow) {
+        light.shadow.camera.layers.mask = cascadeShadowLayerMask(cascadeIndex);
+        light.shadow.autoUpdate = false;
+        light.shadow.needsUpdate = true;
+        if (this.pcssFilterNode) {
+          (light.shadow as WebGPUDirectionalShadow).filterNode = this.pcssFilterNode;
+        }
+      }
+    });
+    if (!this.camera) return;
+    const lastCascadeIndex = this.frustums.length - 1;
+    for (let i = 0; i <= lastCascadeIndex; i++) {
+      const cascadeLight = this.lights[i];
+      const shadowCam = cascadeLight?.shadow?.camera;
+      const frustum = this.frustums[i];
+      if (!cascadeLight?.shadow || !shadowCam || !frustum) continue;
+      const mapResolutionPx = Math.max(512, cascadeLight.shadow.mapSize.x || 2048);
+      const farCorner0 = frustum.vertices.far[0];
+      const farCorner2 = frustum.vertices.far[2];
+      const nearCorner0 = frustum.vertices.near[0];
+      const nearCorner2 = frustum.vertices.near[2];
+      const superExtent = Math.max(
+        Math.abs(shadowCam.left),
+        Math.abs(shadowCam.right),
+        Math.abs(shadowCam.top),
+        Math.abs(shadowCam.bottom),
+      );
+      let halfExtent = superExtent;
+      if (this.fade && i < lastCascadeIndex && farCorner0 && farCorner2 && nearCorner2) {
+        const spaceDiagonal = nearCorner0 ? nearCorner0.distanceTo(farCorner2) : 0;
+        const baseWidth = Math.max(
+          farCorner0.distanceTo(farCorner2),
+          farCorner0.distanceTo(nearCorner2),
+          spaceDiagonal,
+        );
+        halfExtent = Math.max(superExtent, (baseWidth * (1 + 0.28 * (this.breaks[i] ?? 1))) / 2);
+      }
+      Object.assign(shadowCam, {
+        left: -halfExtent,
+        right: halfExtent,
+        top: halfExtent,
+        bottom: -halfExtent,
+      });
+      shadowCam.updateProjectionMatrix();
+
+      const texelSizeM = (halfExtent * 2) / mapResolutionPx;
+      cascadeLight.shadow.bias = Math.min(SHADOW_DEPTH_BIAS, -(texelSizeM * 1.45) / depthSpanM);
+      cascadeLight.shadow.normalBias = Math.max(SHADOW_NORMAL_BIAS, texelSizeM * 0.85);
+    }
+  }
+
+  override updateBefore(): boolean | undefined {
+    const primaryLight = this.light as DirectionalLight;
+    const parent = primaryLight.parent;
+    const camera = this.camera;
+    if (!parent || !camera) return undefined;
+
+    this.ensureCascadeCacheEntries();
+    for (let i = 0; i < this.lights.length; i++) {
+      const cascadeLight = this.lights[i];
+      if (cascadeLight && cascadeLight.parent === null) {
+        parent.add(cascadeLight.target);
+        parent.add(cascadeLight);
+      }
+    }
+
+    if (!primaryLight.castShadow || primaryLight.intensity <= CSM_SUN_ACTIVE_INTENSITY_MIN) {
+      for (let i = 0; i < this.lights.length; i++) {
+        const cascadeShadow = this.lights[i]?.shadow;
+        if (cascadeShadow) {
+          cascadeShadow.autoUpdate = false;
+          cascadeShadow.needsUpdate = false;
+        }
+      }
+      return undefined;
+    }
+
+    this.updateFrameCounter += 1;
+    scratchCsmLightDir.subVectors(primaryLight.target.position, primaryLight.position).normalize();
+    scratchCsmLightOrient.lookAt(primaryLight.position, primaryLight.target.position, scratchCsmUp);
+    scratchCsmLightOrientInv.copy(scratchCsmLightOrient).invert();
+    camera.getWorldDirection(scratchCsmCamForward);
+
+    for (let i = 0; i < this.frustums.length; i++) {
+      const cascadeLight = this.lights[i];
+      const cascadeFrustum = this.frustums[i];
+      const cacheEntry = this.cascadeCache[i];
+      if (!cascadeLight?.shadow || !cascadeFrustum || !cacheEntry) continue;
+
+      const cascadeShadow = cascadeLight.shadow;
+      const shadowCam = cascadeShadow.camera;
+      const texelWidth = (shadowCam.right - shadowCam.left) / cascadeShadow.mapSize.width;
+      const texelHeight = (shadowCam.top - shadowCam.bottom) / cascadeShadow.mapSize.height;
+
+      const interval = CSM_FAR_CASCADE_REFRESH_INTERVAL_FRAMES[i] ?? 8;
+      const phaseOffset = CSM_FAR_CASCADE_REFRESH_PHASE_OFFSET[i] ?? 0;
+      const isNearCascade = interval <= 1;
+      const sunMoved =
+        cacheEntry.lastSunDirection.dot(scratchCsmLightDir) < CSM_SUN_ROTATION_COS_THRESHOLD;
+      const camMoveDist = cacheEntry.lastCameraPosition.distanceTo(camera.position);
+      const camMovedFar =
+        camMoveDist > Math.max(texelWidth, texelHeight) * CSM_FAR_CASCADE_MOVE_TEXEL_THRESHOLD;
+      const camTurned =
+        cacheEntry.lastCameraForward.dot(scratchCsmCamForward) < CSM_FAR_CASCADE_TURN_COS_THRESHOLD;
+      const periodicDue =
+        this.updateFrameCounter - cacheEntry.lastUpdatedFrame >= interval &&
+        (this.updateFrameCounter + phaseOffset) % interval === 0;
+
+      const shouldRefresh =
+        isNearCascade || cacheEntry.dirty || sunMoved || camMovedFar || camTurned || periodicDue;
+
+      cascadeShadow.autoUpdate = false;
+      if (!shouldRefresh) {
+        cascadeShadow.needsUpdate = false;
+        continue;
+      }
+
+      scratchCsmCamToLight.multiplyMatrices(scratchCsmLightOrientInv, camera.matrixWorld);
+      cascadeFrustum.toSpace(scratchCsmCamToLight, scratchCsmFrustum);
+      const nearVerts = scratchCsmFrustum.vertices.near;
+      const farVerts = scratchCsmFrustum.vertices.far;
+      scratchCsmBounds.makeEmpty();
+      for (let j = 0; j < 4; j++) {
+        const nearV = nearVerts[j];
+        const farV = farVerts[j];
+        if (nearV) scratchCsmBounds.expandByPoint(nearV);
+        if (farV) scratchCsmBounds.expandByPoint(farV);
+      }
+
+      scratchCsmBounds.getCenter(scratchCsmCenter);
+      scratchCsmCenter.z = scratchCsmBounds.max.z + this.lightMargin;
+      scratchCsmCenter.x = Math.floor(scratchCsmCenter.x / texelWidth) * texelWidth;
+      scratchCsmCenter.y = Math.floor(scratchCsmCenter.y / texelHeight) * texelHeight;
+      scratchCsmCenter.applyMatrix4(scratchCsmLightOrient);
+
+      cascadeLight.position.copy(scratchCsmCenter);
+      cascadeLight.target.position.copy(scratchCsmCenter).add(scratchCsmLightDir);
+      cascadeLight.updateMatrixWorld();
+      cascadeLight.target.updateMatrixWorld();
+
+      cascadeShadow.needsUpdate = true;
+      cacheEntry.dirty = false;
+      cacheEntry.lastUpdatedFrame = this.updateFrameCounter;
+      cacheEntry.lastCameraPosition.copy(camera.position);
+      cacheEntry.lastCameraForward.copy(scratchCsmCamForward);
+      cacheEntry.lastSunDirection.copy(scratchCsmLightDir);
+    }
+    return undefined;
+  }
+}

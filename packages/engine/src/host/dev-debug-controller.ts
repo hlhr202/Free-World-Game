@@ -53,9 +53,10 @@ export function updateWorldRenderSystems(params: {
   postProcessing: PostProcessingSystem;
 }): CelestialLightingState {
   const celestial = params.atmosphere.update(params.dt, params.elapsed);
+  const activeKeyLight = params.atmosphere.getActiveShadowKeyLight();
   params.terrainSystem.syncCelestialShadowState(
-    celestial.sunDirection,
-    celestial.sunHorizonVisibility,
+    activeKeyLight.direction,
+    activeKeyLight.visibility,
     params.atmosphere.getAppliedShadowDistanceM(),
     params.renderer,
   );
@@ -90,8 +91,8 @@ export function updateWorldRenderSystems(params: {
     params.dt,
     params.elapsed,
     params.viewportHeight,
-    celestial.sunDirection,
-    celestial.sunHorizonVisibility,
+    activeKeyLight.direction,
+    activeKeyLight.visibility,
     params.atmosphere.getCascadeShadowCameras(),
   );
   params.sparseFoliageSystem.update(

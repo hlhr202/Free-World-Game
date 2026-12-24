@@ -31,7 +31,7 @@ import {
 import type { CelestialLightingState } from './time-of-day';
 
 export const MOON_DISK_DISTANCE_M = 500.0;
-export const MOON_DISK_ANGULAR_RADIUS_DEG = 0.259;
+export const MOON_DISK_ANGULAR_RADIUS_DEG = 1.35;
 
 export function moonDiskRadiusM(distanceM = MOON_DISK_DISTANCE_M): number {
   return distanceM * Math.tan((MOON_DISK_ANGULAR_RADIUS_DEG * Math.PI) / 180);
@@ -76,14 +76,21 @@ const craterField = Fn(([p, scale]: [Node<'vec3'>, Node<'float'>]): Node<'float'
   const cell = floor(scaled);
   const local = fract(scaled);
   const rnd = hash33(cell);
-  const center = rnd.mul(0.55).add(0.225);
-  const dist = length(local.sub(center));
-  const radius = rnd.x.mul(0.22).add(0.16);
-  const bowl = smoothstep(radius.mul(0.85), radius.mul(0.15), dist).mul(-0.22);
-  const rim = smoothstep(radius.mul(1.25), radius, dist)
-    .mul(smoothstep(radius.mul(0.72), radius, dist))
-    .mul(0.16);
-  return bowl.add(rim);
+  const center = rnd.mul(0.52).add(0.24);
+  const offset = local.sub(center);
+  const dist = length(offset);
+  const radius = rnd.x.mul(0.2).add(0.16);
+  const bowl = smoothstep(radius.mul(0.88), radius.mul(0.18), dist).mul(-0.26);
+  const rim = smoothstep(radius.mul(1.24), radius, dist)
+    .mul(smoothstep(radius.mul(0.74), radius, dist))
+    .mul(0.2);
+  const directionalRelief = offset.x
+    .mul(0.7)
+    .add(offset.y.mul(0.7))
+    .div(max(dist, float(0.001)))
+    .mul(smoothstep(radius.mul(1.15), radius.mul(0.35), dist))
+    .mul(0.08);
+  return bowl.add(rim).add(directionalRelief);
 });
 
 export class PrimaryMoonDisk {
@@ -98,7 +105,7 @@ export class PrimaryMoonDisk {
 
   constructor(distanceM = MOON_DISK_DISTANCE_M) {
     this.distanceM = distanceM;
-    const geometry = new SphereGeometry(moonDiskRadiusM(distanceM), 32, 24);
+    const geometry = new SphereGeometry(moonDiskRadiusM(distanceM), 48, 32);
 
     const material = new MeshBasicNodeMaterial();
     material.name = 'PrimaryMoonDiskMaterial';
@@ -117,28 +124,65 @@ export class PrimaryMoonDisk {
 
     material.colorNode = Fn(() => {
       const nLocal = normalLocal.normalize();
-      const mariaLow = valueNoise3D(nLocal.mul(3.2));
-      const mariaMid = valueNoise3D(nLocal.mul(7.1).add(vec3(11.4, 4.2, 7.8)));
-      const detail = valueNoise3D(nLocal.mul(21.0));
-      const mareMask = smoothstep(0.38, 0.72, mariaLow.mul(0.68).add(mariaMid.mul(0.32)));
+      const warpVec = vec3(
+        valueNoise3D(nLocal.mul(2.8).add(vec3(4.1, 2.3, 9.7))).sub(0.5),
+        valueNoise3D(nLocal.mul(2.8).add(vec3(11.6, 7.2, 1.8))).sub(0.5),
+        valueNoise3D(nLocal.mul(2.8).add(vec3(2.9, 13.4, 6.5))).sub(0.5),
+      );
+      const warpedLocal = nLocal.add(warpVec.mul(0.28)).normalize();
+      const mariaLow = valueNoise3D(warpedLocal.mul(2.4).add(vec3(1.7, 0.4, 2.9)));
+      const mariaMid = valueNoise3D(warpedLocal.mul(5.8).add(vec3(11.4, 4.2, 7.8)));
+      const mariaFine = valueNoise3D(warpedLocal.mul(13.5).add(vec3(6.3, 15.1, 3.2)));
+      const microRegolith = valueNoise3D(nLocal.mul(28.0));
+      const mareSignal = mariaLow.mul(0.56).add(mariaMid.mul(0.3)).add(mariaFine.mul(0.14));
+      const mareMask = smoothstep(0.36, 0.66, mareSignal);
 
-      const craters = craterField(nLocal, float(8.5)).add(
-        craterField(nLocal.add(vec3(3.7, 8.1, 1.9)), float(17.0)).mul(0.55),
+      const basinWest = smoothstep(0.68, 0.16, length(nLocal.sub(vec3(-0.32, 0.18, 0.93))));
+      const basinEast = smoothstep(0.54, 0.14, length(nLocal.sub(vec3(0.34, 0.12, 0.93))));
+      const basinNorth = smoothstep(0.46, 0.12, length(nLocal.sub(vec3(0.06, 0.42, 0.9))));
+      const sculptMaria = clamp(
+        mareMask.sub(basinWest.mul(0.52)).sub(basinEast.mul(0.44)).sub(basinNorth.mul(0.34)),
+        0.0,
+        1.0,
       );
 
-      const highlandColor = vec3(0.84, 0.85, 0.87);
-      const mareColor = vec3(0.46, 0.49, 0.54);
-      const baseAlbedo = mix(mareColor, highlandColor, mareMask)
-        .add(detail.sub(0.5).mul(0.1))
-        .add(craters);
+      const macroCraters = craterField(nLocal, float(4.8));
+      const midCraters = craterField(nLocal.add(vec3(3.7, 8.1, 1.9)), float(10.5)).mul(0.68);
+      const microCraters = craterField(nLocal.add(vec3(9.2, 2.4, 6.1)), float(21.0)).mul(0.36);
+      const craters = macroCraters.add(midCraters).add(microCraters);
+
+      const tychoCenter = vec3(0.18, -0.44, 0.88).normalize();
+      const tychoDist = length(nLocal.sub(tychoCenter));
+      const tychoSplash = smoothstep(0.28, 0.03, tychoDist).mul(
+        float(0.5).add(valueNoise3D(nLocal.mul(18.0)).mul(0.5)),
+      );
+
+      const highlandColor = vec3(0.9, 0.92, 0.96);
+      const mareColor = vec3(0.26, 0.3, 0.37);
+      const baseAlbedo = clamp(
+        mix(mareColor, highlandColor, sculptMaria)
+          .add(microRegolith.sub(0.5).mul(0.14))
+          .add(craters.mul(0.75))
+          .add(vec3(0.26, 0.27, 0.29).mul(tychoSplash)),
+        0.1,
+        1.18,
+      );
+
+      const viewAlign = max(dot(normalView.normalize(), positionViewDirection.normalize()), 0.0);
+      const limbShading = float(0.74).add(smoothstep(0.0, 0.55, viewAlign).mul(0.26));
 
       const nWorld = normalWorld.normalize();
       const sunLit = max(dot(nWorld, this.uSunDirection), 0.0);
       const phaseFactor = clamp(this.uMoonPhase, 0.0, 1.0);
-      const terminator = smoothstep(0.0, 0.14, sunLit);
-      const litWeight = mix(float(0.06), float(1.0), terminator);
-      const phaseGlow = float(0.6).add(phaseFactor.mul(1.1));
-      return clamp(baseAlbedo.mul(this.uMoonTint).mul(litWeight).mul(phaseGlow), 0.0, 4.0);
+      const terminator = smoothstep(0.0, 0.16, sunLit);
+      const litWeight = mix(float(0.05), float(1.0), terminator);
+      const fullMoonTint = mix(vec3(0.88, 0.93, 1.0), this.uMoonTint, float(0.45));
+      const phaseRadiance = float(0.26).add(phaseFactor.mul(0.46));
+      return clamp(
+        baseAlbedo.mul(fullMoonTint).mul(limbShading).mul(litWeight).mul(phaseRadiance),
+        0.0,
+        1.4,
+      );
     })();
 
     material.opacityNode = Fn(() => {

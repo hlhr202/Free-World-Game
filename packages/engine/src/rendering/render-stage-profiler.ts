@@ -81,6 +81,12 @@ export const RENDER_STAGES = {
     category: 'compute',
     order: 100,
   },
+  nightSkyBake: {
+    id: 'compute.night-sky-bake',
+    label: '银河星空贴图烘焙',
+    category: 'compute',
+    order: 105,
+  },
   terrainHorizonCompute: {
     id: 'compute.terrain-horizon',
     label: '地形远距山影烘焙',
@@ -170,6 +176,12 @@ export const RENDER_STAGES = {
     label: '物理水体折射与波浪合成',
     category: 'atmosphere',
     order: 260,
+  },
+  volumetricGodRays: {
+    id: 'render.volumetric-god-rays',
+    label: '太阳与月光体积光（丁达尔效应）',
+    category: 'atmosphere',
+    order: 265,
   },
   traa: {
     id: 'render.traa',

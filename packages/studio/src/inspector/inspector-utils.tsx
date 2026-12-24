@@ -66,11 +66,12 @@ export function hexToSrgbaObj(
 }
 
 const CLOUD_PRESET_LABELS_CN: Record<string, string> = {
-  fair: '晴间少云',
-  clear: '万里微云',
+  clear: '无云',
+  fair: '少云',
+  cloudy: '多云',
+  overcast: '阴天',
   default: '均衡云层',
   best: '高耸浓积云',
-  overcast: '阴天密云',
 };
 
 const SKY_PRESET_LABELS_CN: Record<string, string> = {

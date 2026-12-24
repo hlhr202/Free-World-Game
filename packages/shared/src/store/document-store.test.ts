@@ -61,12 +61,12 @@ describe('transcribed .ron defaults and Zod v4 schemas', () => {
     expect(recipe.ocean.coastlinePointsXzM.length).toBeGreaterThanOrEqual(4);
 
     expect(Object.keys(DEFAULT_ENVIRONMENT_CATALOG.clouds)).toEqual(
-      expect.arrayContaining(['clear', 'fair', 'overcast', 'best', 'default']),
+      expect.arrayContaining(['clear', 'fair', 'cloudy', 'overcast', 'best', 'default']),
     );
     expect(Object.keys(DEFAULT_ENVIRONMENT_CATALOG.sky)).toEqual(
       expect.arrayContaining(['default', 'hazy']),
     );
-    expect(DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day.keyframes).toHaveLength(4);
+    expect(DEFAULT_ENVIRONMENT_CATALOG.timeOfDay.day.keyframes).toHaveLength(10);
   });
 });
 

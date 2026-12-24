@@ -16,6 +16,13 @@ export const CAMERA_MIN_DISTANCE = 0.45;
 export const CAMERA_PULLBACK_SKIN = 0.1;
 export const CAMERA_ORBIT_SWEEP_PIVOT_HEIGHT = 1.0;
 export const CAMERA_WATER_SURFACE_CLEARANCE_M = 0.28;
+export const CAMERA_SKY_GAZE_START_PITCH_RAD = 0.24;
+export const CAMERA_UPWARD_GAZE_MAX_PITCH_RAD = 1.12;
+export const CAMERA_UPWARD_GAZE_GROUND_CLEARANCE_M = 0.36;
+export const CAMERA_UPWARD_GAZE_MIN_DISTANCE_M = 4.4;
+export const CAMERA_UPWARD_GAZE_LOOK_DISTANCE_M = 28.0;
+const CAMERA_MOUSE_DAMPING_RATE = 18.0;
+const CAMERA_SPRING_ARM_RECOVER_RATE = 10.0;
 
 export interface CameraImpulseState {
   direction: Vec3Obj;
@@ -143,15 +150,61 @@ export function evaluateCameraRigMath(input: CameraRigMathInput): CameraRigEvalR
   const alpha = dt > 0 ? 1 - Math.exp(-config.aim.blendRate * dt) : 0;
   const aimBlend = clamp(input.aimBlend + (goal - input.aimBlend) * alpha, 0, 1);
 
-  const orbitPos = computeOrbitPosition(playerPosition, yaw, pitch, config.orbit.distance);
+  let orbitPos: Vec3Obj;
+  let orbitLookTarget: Vec3Obj;
+  if (pitch < CAMERA_SKY_GAZE_START_PITCH_RAD) {
+    const startPitch = CAMERA_SKY_GAZE_START_PITCH_RAD;
+    const dist = config.orbit.distance;
+    const startHoriz = Math.cos(startPitch) * dist;
+    const startHeight = Math.sin(startPitch) * dist;
+    const floorHeight = Math.min(
+      CAMERA_UPWARD_GAZE_GROUND_CLEARANCE_M,
+      Math.max(0.2, startHeight * 0.5),
+    );
+    const heightSpan = Math.max(0.05, startHeight - floorHeight);
+    const heightDecayRate = (Math.cos(startPitch) * dist) / heightSpan;
+    const deltaPitch = startPitch - pitch;
+    const smoothHeight = floorHeight + heightSpan * Math.exp(-heightDecayRate * deltaPitch);
+
+    const gazeSpan = startPitch + CAMERA_UPWARD_GAZE_MAX_PITCH_RAD;
+    const gazeT = clamp(deltaPitch / gazeSpan, 0, 1);
+    const gazeQuintic = gazeT * gazeT * gazeT * (gazeT * (gazeT * 6 - 15) + 10);
+    const minHoriz = Math.min(startHoriz, CAMERA_UPWARD_GAZE_MIN_DISTANCE_M);
+    const horizontalDist = lerp(startHoriz, minHoriz, gazeQuintic);
+
+    orbitPos = {
+      x: playerPosition.x + Math.sin(yaw) * horizontalDist,
+      y: playerPosition.y + smoothHeight,
+      z: playerPosition.z + Math.cos(yaw) * horizontalDist,
+    };
+
+    const startLookElev = Math.atan2(
+      CAMERA_ORBIT_LOOK_HEIGHT - startHeight,
+      Math.max(startHoriz, 0.5),
+    );
+    const targetMaxLookElev = 1.16;
+    const lookElev = Math.min(
+      Math.PI * 0.46,
+      startLookElev + ((targetMaxLookElev - startLookElev) / gazeSpan) * deltaPitch,
+    );
+    const cosElev = Math.cos(lookElev);
+    const sinElev = Math.sin(lookElev);
+    orbitLookTarget = {
+      x: orbitPos.x - cosElev * Math.sin(yaw) * CAMERA_UPWARD_GAZE_LOOK_DISTANCE_M,
+      y: orbitPos.y + sinElev * CAMERA_UPWARD_GAZE_LOOK_DISTANCE_M,
+      z: orbitPos.z - cosElev * Math.cos(yaw) * CAMERA_UPWARD_GAZE_LOOK_DISTANCE_M,
+    };
+  } else {
+    orbitPos = computeOrbitPosition(playerPosition, yaw, pitch, config.orbit.distance);
+    orbitLookTarget = {
+      x: playerPosition.x,
+      y: playerPosition.y + CAMERA_ORBIT_LOOK_HEIGHT,
+      z: playerPosition.z,
+    };
+  }
+
   const aimPos = computeAimCameraPosition(playerPosition, yaw, pitch, config.aim);
   const desiredPos = lerpVec3(orbitPos, aimPos, aimBlend);
-
-  const orbitLookTarget: Vec3Obj = {
-    x: playerPosition.x,
-    y: playerPosition.y + CAMERA_ORBIT_LOOK_HEIGHT,
-    z: playerPosition.z,
-  };
   const aimLookTarget = aimFocusPoint(playerPosition, yaw, pitch, config.aim);
   const lookTarget = lerpVec3(orbitLookTarget, aimLookTarget, aimBlend);
 
@@ -276,6 +329,11 @@ export class CameraRig {
   private config: CameraConfig;
   private impulse: CameraImpulseState | null = null;
   private impulseCounter = 0;
+  private smoothedYaw = CAMERA_INITIAL_YAW;
+  private smoothedPitch = CAMERA_INITIAL_PITCH;
+  private lastMouseYaw = CAMERA_INITIAL_YAW;
+  private lastMousePitch = CAMERA_INITIAL_PITCH;
+  private smoothedSpringArmDist: number | null = null;
 
   constructor(config?: CameraConfig) {
     this.config = config ?? DEFAULT_GAMEPLAY_CATALOG.profiles.default.camera;
@@ -293,8 +351,12 @@ export class CameraRig {
     const [sensX, sensY] = this.config.orbit.sensitivity;
     const minPitch = aiming ? this.config.aim.pitchMin : this.config.orbit.pitchMin;
     const maxPitch = aiming ? this.config.aim.pitchMax : this.config.orbit.pitchMax;
+    if (this.yaw !== this.lastMouseYaw) this.smoothedYaw = this.yaw;
+    if (this.pitch !== this.lastMousePitch) this.smoothedPitch = this.pitch;
     this.yaw -= dx * sensX;
     this.pitch = clamp(this.pitch + dy * sensY, minPitch, maxPitch);
+    this.lastMouseYaw = this.yaw;
+    this.lastMousePitch = this.pitch;
   }
 
   triggerImpulse(magnitude: number, duration: number, direction?: Partial<Vec3Obj>): void {
@@ -344,6 +406,31 @@ export class CameraRig {
     const maxPitch = params.aiming ? this.config.aim.pitchMax : this.config.orbit.pitchMax;
     this.pitch = clamp(this.pitch, minPitch, maxPitch);
 
+    const directYawOverride = this.yaw !== this.lastMouseYaw;
+    const directPitchOverride = this.pitch !== this.lastMousePitch;
+    if (directYawOverride) {
+      this.smoothedYaw = this.yaw;
+      this.lastMouseYaw = this.yaw;
+    }
+    if (directPitchOverride) {
+      this.smoothedPitch = this.pitch;
+      this.lastMousePitch = this.pitch;
+    }
+
+    const safeDt = Math.max(0, params.dt);
+    if (safeDt > 0 && (!directYawOverride || !directPitchOverride)) {
+      const dampAlpha = 1 - Math.exp(-CAMERA_MOUSE_DAMPING_RATE * safeDt);
+      this.smoothedYaw = lerp(this.smoothedYaw, this.yaw, dampAlpha);
+      this.smoothedPitch = clamp(
+        lerp(this.smoothedPitch, this.pitch, dampAlpha),
+        minPitch,
+        maxPitch,
+      );
+    } else {
+      this.smoothedYaw = this.yaw;
+      this.smoothedPitch = this.pitch;
+    }
+
     const physicsWorld = params.physics;
     const springArmCast: SpringArmCastFn | undefined = physicsWorld
       ? (origin, radius, dir, maxDist) =>
@@ -359,8 +446,8 @@ export class CameraRig {
 
     const result = evaluateCameraRigMath({
       playerPosition: params.playerPosition,
-      yaw: this.yaw,
-      pitch: this.pitch,
+      yaw: this.smoothedYaw,
+      pitch: this.smoothedPitch,
       aiming: params.aiming,
       aimBlend: this.aimBlend,
       dt: params.dt,
@@ -369,6 +456,43 @@ export class CameraRig {
       springArmCast,
       waterSurfaceSampler: params.waterSurfaceSampler,
     });
+
+    if (
+      !directYawOverride &&
+      !directPitchOverride &&
+      safeDt > 0 &&
+      this.smoothedSpringArmDist !== null
+    ) {
+      if (result.springArmDistance < this.smoothedSpringArmDist) {
+        this.smoothedSpringArmDist = result.springArmDistance;
+      } else {
+        const recoverAlpha = 1 - Math.exp(-CAMERA_SPRING_ARM_RECOVER_RATE * safeDt);
+        const blendedDist = lerp(
+          this.smoothedSpringArmDist,
+          result.springArmDistance,
+          recoverAlpha,
+        );
+        this.smoothedSpringArmDist = blendedDist;
+        if (result.springArmDistance > 1e-4 && blendedDist < result.springArmDistance - 1e-4) {
+          const pivotY =
+            params.playerPosition.y +
+            lerp(CAMERA_ORBIT_SWEEP_PIVOT_HEIGHT, this.config.aim.pivotHeight, result.aimBlend);
+          const ox = result.position.x - params.playerPosition.x;
+          const oy = result.position.y - pivotY;
+          const oz = result.position.z - params.playerPosition.z;
+          const curLen = Math.hypot(ox, oy, oz);
+          if (curLen > 1e-4) {
+            const scale = blendedDist / curLen;
+            result.position.x = params.playerPosition.x + ox * scale;
+            result.position.y = pivotY + oy * scale;
+            result.position.z = params.playerPosition.z + oz * scale;
+            result.springArmDistance = blendedDist;
+          }
+        }
+      }
+    } else {
+      this.smoothedSpringArmDist = result.springArmDistance;
+    }
 
     if (params.physics) {
       const floorHit = params.physics.castRay(

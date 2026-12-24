@@ -74,7 +74,7 @@ export const DEFAULT_GAMEPLAY_CATALOG: GameplayCatalog = {
         orbit: {
           distance: 12.0,
           sensitivity: [0.005, 0.005],
-          pitchMin: 0.05,
+          pitchMin: -1.12,
           pitchMax: 1.5,
         },
         aim: {

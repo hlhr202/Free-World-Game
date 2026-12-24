@@ -4,6 +4,7 @@ import type { CloudLightingSummary } from '../atmosphere/atmosphere-system';
 
 export const CLOUD_TEMPORAL_JITTER_PERIOD = 16;
 export const CLOUD_SUMMARY_INTERVAL_SECONDS = 0.25;
+export const CLOUD_WIND_SHEAR_REFERENCE_SECONDS = 90;
 
 export const CLOUD_TEMPORAL_JITTER_SEQUENCE: readonly (readonly [number, number])[] = [
   [0.0, -1.0 / 6.0],
@@ -298,12 +299,14 @@ export function cloudSampleCoordinates(
   const detailWorldX = posX + p.weatherOffsetM[0] + p.detailWindMps[0] * time + evolX + dxSeed;
   const detailWorldZ = posZ + p.weatherOffsetM[1] + p.detailWindMps[1] * time + evolZ + dzSeed;
 
-  const clampedTime = Math.max(0, time);
   return {
     weather: [weatherWorldX / p.weatherScaleM, weatherWorldZ / p.weatherScaleM],
     shape: [shapeWorldX / p.shapeScaleM, shapeWorldZ / p.shapeScaleM],
     detail: [detailWorldX / p.detailScaleM, detailWorldZ / p.detailScaleM],
-    windShear: [p.windShearMps[0] * clampedTime, p.windShearMps[1] * clampedTime],
+    windShear: [
+      p.windShearMps[0] * CLOUD_WIND_SHEAR_REFERENCE_SECONDS,
+      p.windShearMps[1] * CLOUD_WIND_SHEAR_REFERENCE_SECONDS,
+    ],
   };
 }
 

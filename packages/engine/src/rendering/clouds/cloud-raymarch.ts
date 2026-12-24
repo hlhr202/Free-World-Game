@@ -43,6 +43,14 @@ const CAMERA_CUT_DIST_M = 64;
 const SPARSE_CAMERA_MOVE_THRESHOLD_M = 0.35;
 const SPARSE_CAMERA_TURN_COS_THRESHOLD = 0.99999;
 const SPARSE_SETTLE_CONSECUTIVE_FRAMES = 6;
+const CLOUD_LIGHTING_CHANGE_SUN_COS = 0.999998;
+const CLOUD_LIGHTING_JUMP_SUN_COS = 0.996;
+const CLOUD_LIGHTING_CHANGE_ELEV_DEG = 0.015;
+const CLOUD_LIGHTING_JUMP_ELEV_DEG = 2.5;
+const CLOUD_LIGHTING_CHANGE_COLOR_DELTA = 0.002;
+const CLOUD_LIGHTING_JUMP_COLOR_DELTA = 0.08;
+const CLOUD_LIGHTING_CHANGE_LUX_DELTA = 15.0;
+const CLOUD_LIGHTING_CHANGE_MOON_LUX_DELTA = 0.003;
 const CONSERVATIVE_DEPTH_CORNER_OFFSETS: readonly [number, number][] = [
   [-1.5, -1.5],
   [1.5, -1.5],
@@ -78,6 +86,12 @@ export class CloudRaymarcher {
   private readonly prevCamPos = new Vector3();
   private readonly prevCamForward = new Vector3(0, 0, -1);
   private readonly curCamForward = new Vector3(0, 0, -1);
+  private readonly prevSunDir = new Vector3(0.534, 0.802, 0.267);
+  private readonly prevSunColor = new Vector3(1, 1, 1);
+  private prevSunElevationDeg = 53.3;
+  private prevSunIlluminanceLux = 80_000;
+  private prevMoonIlluminanceLux = 0;
+  private hasLightingHistory = false;
   private readonly tempViewProj = new Matrix4();
   private frameCounter = 0;
   private recoveryFrames = 2;
@@ -121,7 +135,18 @@ export class CloudRaymarcher {
     this.raymarchMaterial.name = 'CloudRaymarch';
   }
 
-  prepareFrame(camera: Camera, quality: ResolvedQualityPolicy, pixelRatio = 1) {
+  prepareFrame(
+    camera: Camera,
+    quality: ResolvedQualityPolicy,
+    pixelRatio = 1,
+    lighting?: {
+      readonly sunDirection: Vector3;
+      readonly sunElevationDeg: number;
+      readonly sunColor: readonly [number, number, number];
+      readonly sunIlluminanceLux: number;
+      readonly moonIlluminanceLux: number;
+    },
+  ) {
     this.activeCamera = camera;
     camera.updateMatrixWorld();
     const dprScale = pixelRatio > 1.05 ? 1 / Math.sqrt(pixelRatio) : 1;
@@ -129,7 +154,40 @@ export class CloudRaymarcher {
     camera.getWorldDirection(this.curCamForward);
     const camMoveDistM = this.prevCamPos.distanceTo(camera.position);
     const camTurnCos = this.prevCamForward.dot(this.curCamForward);
-    if (!this.historyValid || camMoveDistM > CAMERA_CUT_DIST_M) {
+
+    let lightingTransitioning = false;
+    let lightingJumped = false;
+    if (lighting) {
+      if (this.hasLightingHistory) {
+        const sunDirDot = this.prevSunDir.dot(lighting.sunDirection);
+        const elevDelta = Math.abs(lighting.sunElevationDeg - this.prevSunElevationDeg);
+        const colorDelta =
+          Math.abs(lighting.sunColor[0] - this.prevSunColor.x) +
+          Math.abs(lighting.sunColor[1] - this.prevSunColor.y) +
+          Math.abs(lighting.sunColor[2] - this.prevSunColor.z);
+        const sunLuxDelta = Math.abs(lighting.sunIlluminanceLux - this.prevSunIlluminanceLux);
+        const moonLuxDelta = Math.abs(lighting.moonIlluminanceLux - this.prevMoonIlluminanceLux);
+        lightingJumped =
+          sunDirDot < CLOUD_LIGHTING_JUMP_SUN_COS ||
+          elevDelta > CLOUD_LIGHTING_JUMP_ELEV_DEG ||
+          colorDelta > CLOUD_LIGHTING_JUMP_COLOR_DELTA;
+        lightingTransitioning =
+          lightingJumped ||
+          sunDirDot < CLOUD_LIGHTING_CHANGE_SUN_COS ||
+          elevDelta > CLOUD_LIGHTING_CHANGE_ELEV_DEG ||
+          colorDelta > CLOUD_LIGHTING_CHANGE_COLOR_DELTA ||
+          sunLuxDelta > CLOUD_LIGHTING_CHANGE_LUX_DELTA ||
+          moonLuxDelta > CLOUD_LIGHTING_CHANGE_MOON_LUX_DELTA;
+      }
+      this.prevSunDir.copy(lighting.sunDirection);
+      this.prevSunColor.set(lighting.sunColor[0], lighting.sunColor[1], lighting.sunColor[2]);
+      this.prevSunElevationDeg = lighting.sunElevationDeg;
+      this.prevSunIlluminanceLux = lighting.sunIlluminanceLux;
+      this.prevMoonIlluminanceLux = lighting.moonIlluminanceLux;
+      this.hasLightingHistory = true;
+    }
+
+    if (!this.historyValid || camMoveDistM > CAMERA_CUT_DIST_M || lightingJumped) {
       this.recoveryFrames = 2;
       this.calmFrames = 0;
       this.historyValid = false;
@@ -137,6 +195,7 @@ export class CloudRaymarcher {
     const cameraCalmThisFrame =
       this.historyValid &&
       this.recoveryFrames === 0 &&
+      !lightingTransitioning &&
       quality.clouds.temporalReprojection &&
       camMoveDistM <= SPARSE_CAMERA_MOVE_THRESHOLD_M &&
       camTurnCos >= SPARSE_CAMERA_TURN_COS_THRESHOLD;
@@ -152,6 +211,7 @@ export class CloudRaymarcher {
       recoveryFrames: this.recoveryFrames,
       renderScale: this.lastRenderScale,
       sparseUpdateEligible: this.sparseUpdateEligible,
+      lightingTransitioning,
     };
   }
 
@@ -398,8 +458,8 @@ export class CloudRaymarcher {
             .and(pathLen.lessThanEqual(0.0));
 
           If(pathLen.greaterThan(0.0).and(endD.greaterThan(startD)), () => {
-            const steps = clamp(tsl.ceil(pathLen.div(450.0)), u.fadesSteps.z, u.fadesSteps.w);
-            const fineStep = pathLen.div(steps);
+            const steps = clamp(tsl.ceil(pathLen.div(380.0)), u.fadesSteps.z, u.fadesSteps.w);
+            const baseStep = pathLen.div(steps);
             const bnRank = tsl.textureLoad(
               tex.blueNoiseNode,
               tsl.ivec2(pixF.mod(bnDims)),
@@ -409,14 +469,19 @@ export class CloudRaymarcher {
             const perm = cycleIdx.mul(5.0).mod(16.0).add(0.5).div(16.0);
             const rayJitter = select(
               sparseMode,
-              mix(float(0.32), float(0.68), fract(bnRank.add(perm))),
-              float(0.5),
+              fract(bnRank.add(perm)),
+              mix(float(0.04), float(0.96), bnRank),
             );
 
             const sunDir = u.sunDirIlluminance.xyz.div(
               max(length(u.sunDirIlluminance.xyz), 0.0001),
             );
             const sunStr = min(max(u.sunDirIlluminance.w, 0.0).mul(0.00001), 2.0);
+            const moonDir = u.moonDirIlluminance.xyz.div(
+              max(length(u.moonDirIlluminance.xyz), 0.0001),
+            );
+            const moonLux = max(u.moonDirIlluminance.w, 0.0);
+            const sunElevDeg = u.moonColorSunElev.w;
             const sunUp = select(tsl.abs(sunDir.y).greaterThan(0.9), vec3(1, 0, 0), vec3(0, 1, 0));
             const sunTan = tsl.normalize(tsl.cross(sunDir, sunUp));
             const sunBitan = tsl.cross(sunDir, sunTan);
@@ -424,11 +489,62 @@ export class CloudRaymarcher {
             const cosTheta = clamp(dot(worldDir, sunDir), -1.0, 1.0);
             const phase = dualLobePhaseTSL(cosTheta);
             const silverFwd = tsl.pow(max(cosTheta, 0.0), 12.0);
+            const sunNearFactor = tsl.pow(max(cosTheta, 0.0), float(3.8));
+            const sunMidFactor = tsl.pow(max(cosTheta, 0.0), float(1.25));
+            const lowHorizonFactor = float(1.0).sub(
+              tsl.smoothstep(float(0.03), float(0.42), max(worldDir.y, 0.0)),
+            );
+            const horizonGoldBand = exp(max(worldDir.y, 0.0).mul(-8.5));
+            const sunHorizCos = clamp(
+              dot(vec2(worldDir.x, worldDir.z).normalize(), vec2(sunDir.x, sunDir.z).normalize()),
+              -1.0,
+              1.0,
+            );
+            const sunAzimuthAlign = max(sunHorizCos, 0.0);
+            const goldZone = clamp(
+              sunNearFactor
+                .mul(0.95)
+                .add(horizonGoldBand.mul(tsl.pow(sunAzimuthAlign, float(1.4))).mul(0.88)),
+              0.0,
+              1.0,
+            );
+            const orangeZone = clamp(
+              sunMidFactor
+                .mul(0.75)
+                .add(tsl.pow(sunAzimuthAlign, float(1.1)).mul(lowHorizonFactor).mul(0.55)),
+              0.0,
+              1.0,
+            );
+            const sunsetNorm = float(1.0).div(
+              max(u.exposureScale, float(0.5)).mul(max(u.sunColorBrightness.w, float(0.25))),
+            );
+            const moonCos = clamp(dot(worldDir, moonDir), -1.0, 1.0);
+            const moonPhase = dualLobePhaseTSL(moonCos);
+            const moonSilver = tsl.pow(max(moonCos, 0.0), 10.0);
+            const solarTintWarmth = clamp(
+              u.sunColorBrightness.r.sub(u.sunColorBrightness.b).mul(1.35),
+              0.0,
+              1.0,
+            );
+            const highDayWeight = tsl.smoothstep(float(14.0), float(34.0), sunElevDeg);
+            const lowSunBand = tsl
+              .smoothstep(float(-1.8), float(3.2), sunElevDeg)
+              .mul(float(1.0).sub(tsl.smoothstep(float(12.5), float(28.0), sunElevDeg)));
+            const fierySunsetWeight = lowSunBand.mul(float(0.28).add(solarTintWarmth.mul(0.72)));
+            const afterglowBand = tsl
+              .smoothstep(float(-2.8), float(-0.2), sunElevDeg)
+              .mul(float(1.0).sub(tsl.smoothstep(float(1.2), float(8.5), sunElevDeg)));
+            const fieryAfterglowWeight = afterglowBand.mul(
+              float(0.3).add(solarTintWarmth.mul(0.7)),
+            );
+            const twilightWeight = tsl
+              .smoothstep(float(-14.0), float(-2.5), sunElevDeg)
+              .mul(float(1.0).sub(tsl.smoothstep(float(0.0), float(8.5), sunElevDeg)));
+            const nightCloudWeight = tsl.smoothstep(float(1.5), float(-6.5), sunElevDeg);
             const thickness = max(u.layerBoundsPolicy.y.sub(u.layerBoundsPolicy.x), 1.0);
 
-            const weatherSkipStride = min(fineStep.mul(4.0), float(900.0));
-            const macroSkipStride = min(fineStep.mul(2.0), float(420.0));
-            const marchD = startD.add(rayJitter.mul(fineStep)).toVar();
+            const invPathLen = float(1.0).div(max(pathLen, float(1.0)));
+            const marchD = startD.add(rayJitter.mul(baseStep.mul(0.62))).toVar();
             const fineRec = int(0).toVar();
             const coarseKind = int(0).toVar();
             const transmittance = float(1.0).toVar();
@@ -437,12 +553,18 @@ export class CloudRaymarcher {
             const weightSum = float(0).toVar();
             const confidence = float(0).toVar();
             const cachedShadow = float(1.0).toVar();
-            const shadowValid = int(0).toVar();
+            const hasShadowSample = int(0).toVar();
+            const shadowSamplesSinceEval = int(99).toVar();
+            const shadowEvalCount = int(0).toVar();
 
             Loop({ start: int(0), end: int(256), type: 'int', condition: '<' }, () => {
               If(marchD.greaterThanEqual(limitEnd).or(transmittance.lessThanEqual(0.02)), () => {
                 Break();
               });
+              const rayProgress = clamp(marchD.sub(startD).mul(invPathLen), 0.0, 1.0);
+              const stepLen = baseStep.mul(mix(float(0.62), float(1.48), rayProgress));
+              const weatherSkipStride = stepLen.mul(3.0);
+              const macroSkipStride = stepLen.mul(1.75);
               const relPos = relOrigin.add(worldDir.mul(marchD));
               const rDist = length(relPos);
               const alt = rDist.sub(planetR);
@@ -456,8 +578,10 @@ export class CloudRaymarcher {
               );
 
               If(fields.x.lessThanEqual(0.001), () => {
+                shadowSamplesSinceEval.assign(int(99));
+                hasShadowSample.assign(int(0));
                 If(fineRec.greaterThan(0), () => {
-                  marchD.addAssign(fineStep);
+                  marchD.addAssign(stepLen);
                   fineRec.subAssign(1);
                   coarseKind.assign(0);
                 })
@@ -471,16 +595,16 @@ export class CloudRaymarcher {
                 Continue();
               });
               If(coarseKind.equal(1), () => {
-                marchD.assign(
-                  max(marchD.sub(max(weatherSkipStride.sub(fineStep), float(0.0))), startD),
-                );
-                fineRec.assign(4);
+                marchD.assign(max(marchD.sub(stepLen.mul(2.0)), startD));
+                fineRec.assign(3);
                 coarseKind.assign(0);
                 Continue();
               });
               If(h.greaterThanEqual(fields.z), () => {
+                shadowSamplesSinceEval.assign(int(99));
+                hasShadowSample.assign(int(0));
                 If(fineRec.greaterThan(0), () => {
-                  marchD.addAssign(fineStep);
+                  marchD.addAssign(stepLen);
                   fineRec.subAssign(1);
                   coarseKind.assign(0);
                 }).Else(() => {
@@ -490,13 +614,18 @@ export class CloudRaymarcher {
                 Continue();
               });
 
-              const cUv = fract(relPos.xz.mul(invD.mul(0.5)).add(u.detailCurlOffsets.zw));
+              const cUv = fract(
+                relPos.xz
+                  .mul(invD.mul(0.5))
+                  .add(vec2(h.mul(0.32), h.mul(-0.24)))
+                  .add(u.detailCurlOffsets.zw),
+              );
               const curl = tex.curlNode.sample(cUv).level(float(0)).rg.mul(2.0).sub(1.0);
               const shear = u.windShearContrastSteps.xy.mul(h);
               const baseOff = u.weatherShapeOffsets.zw.add(curl.mul(0.035)).add(shear.mul(invS));
               const sPos = vec3(
                 relPos.x.mul(invS).add(baseOff.x),
-                alt.mul(invS).mul(2.25),
+                alt.mul(invS).mul(1.55),
                 relPos.z.mul(invS).add(baseOff.y),
               );
               const shapeVec = tex.shapeNode.sample(sPos).level(float(0));
@@ -509,8 +638,10 @@ export class CloudRaymarcher {
               const macro = cloudMacroDensityTSL(h, fields, u.fadesSteps.x, u.fadesSteps.y, shape);
 
               If(macro.y.lessThanEqual(0.0001), () => {
+                shadowSamplesSinceEval.assign(int(99));
+                hasShadowSample.assign(int(0));
                 If(fineRec.greaterThan(0), () => {
-                  marchD.addAssign(fineStep);
+                  marchD.addAssign(stepLen);
                   fineRec.subAssign(1);
                   coarseKind.assign(0);
                 }).Else(() => {
@@ -520,9 +651,7 @@ export class CloudRaymarcher {
                 Continue();
               });
               If(coarseKind.equal(2), () => {
-                marchD.assign(
-                  max(marchD.sub(max(macroSkipStride.sub(fineStep), float(0.0))), startD),
-                );
+                marchD.assign(max(marchD.sub(stepLen.mul(0.75)), startD));
                 fineRec.assign(2);
                 coarseKind.assign(0);
                 Continue();
@@ -543,7 +672,7 @@ export class CloudRaymarcher {
                 const detOff = u.detailCurlOffsets.xy.add(curl.mul(0.08)).add(shear.mul(invD));
                 const dPos = vec3(
                   relPos.x.mul(invD).add(detOff.x),
-                  alt.mul(invD).mul(2.25),
+                  alt.mul(invD).mul(1.55),
                   relPos.z.mul(invD).add(detOff.y),
                 );
                 const detVec = tex.detailNode.sample(dPos).level(float(0));
@@ -554,16 +683,34 @@ export class CloudRaymarcher {
               const density = macro.x.mul(eroded).mul(u.coverageDensityTypeShadow.y).mul(dFade);
               If(density.greaterThan(0.0001), () => {
                 confidence.assign(max(confidence, clamp(density.mul(1.5), 0.0, 1.0)));
-                const stepT = exp(density.mul(fineStep).mul(-0.00035));
+                const stepT = exp(density.mul(stepLen).mul(-0.00038));
                 const contrib = transmittance.mul(float(1.0).sub(stepT));
                 depthSum.addAssign(marchD.mul(contrib));
                 weightSum.addAssign(contrib);
 
-                const sunElev = clamp(dot(sunDir, relPos.div(rDist)), 0.0, 1.0);
-                const daylight = clamp(sunStr.mul(1.25), 0.0, 1.0).mul(
-                  tsl.smoothstep(0.0, 0.25, sunElev),
+                const localUp = relPos.div(rDist);
+                const localSunElevRaw = dot(sunDir, localUp);
+                const horizonDip = tsl.sqrt(max(alt, float(0.0)).mul(2.0).div(planetR));
+                const effectiveSunElev = clamp(localSunElevRaw.add(horizonDip), 0.0, 1.0);
+                const sunElev = clamp(localSunElevRaw, 0.0, 1.0);
+                const localMoonElev = clamp(dot(moonDir, localUp), 0.0, 1.0);
+                const directDaylight = clamp(sunStr.mul(1.25), 0.0, 1.0).mul(
+                  tsl.smoothstep(0.0, 0.25, effectiveSunElev),
                 );
-                If(daylight.greaterThan(0.001).and(shadowValid.equal(0)), () => {
+                const cloudSolarActive = clamp(
+                  max(
+                    directDaylight,
+                    max(fierySunsetWeight.mul(0.9), fieryAfterglowWeight.mul(0.75)),
+                  ),
+                  0.0,
+                  1.0,
+                );
+                const needsShadowRefresh = shadowSamplesSinceEval
+                  .greaterThanEqual(int(2))
+                  .and(shadowEvalCount.lessThan(int(6)))
+                  .and(transmittance.greaterThan(0.06))
+                  .and(density.greaterThan(0.008).or(hasShadowSample.equal(int(0))));
+                If(cloudSolarActive.greaterThan(0.001).and(needsShadowRefresh), () => {
                   const s = evalCloudSelfShadowTSL(
                     u,
                     tex,
@@ -572,11 +719,29 @@ export class CloudRaymarcher {
                     planetR,
                     thickness,
                   );
-                  cachedShadow.assign(s);
-                  shadowValid.assign(1);
+                  cachedShadow.assign(
+                    select(hasShadowSample.greaterThan(0), mix(cachedShadow, s, float(0.65)), s),
+                  );
+                  hasShadowSample.assign(int(1));
+                  shadowSamplesSinceEval.assign(int(0));
+                  shadowEvalCount.addAssign(int(1));
                 });
+                shadowSamplesSinceEval.addAssign(int(1));
 
-                const selfShadow = select(daylight.greaterThan(0.001), cachedShadow, float(1.0));
+                const selfShadow = select(
+                  cloudSolarActive.greaterThan(0.001),
+                  cachedShadow,
+                  float(1.0),
+                );
+                const shadowStrength = max(
+                  clamp(u.coverageDensityTypeShadow.w, 0.0, 1.0),
+                  float(0.05),
+                );
+                const rawShadow = clamp(
+                  selfShadow.sub(float(1.0).sub(shadowStrength)).div(shadowStrength),
+                  0.0,
+                  1.0,
+                );
                 const powder = clamp(
                   float(1.0).sub(exp(clamp(density, 0.0, 1.0).mul(-2.0))),
                   0.0,
@@ -589,41 +754,164 @@ export class CloudRaymarcher {
                 );
                 const smH = clamp(h, 0.0, 1.0);
                 const smoothH = smH.mul(smH).mul(float(3.0).sub(smH.mul(2.0)));
-                const skyAmb = vec3(4.2, 3.9, 3.6).mul(float(0.35).add(smoothH.mul(0.65)));
-                const gBounce = vec3(0.4, 0.38, 0.34).mul(
-                  float(1.0)
-                    .sub(smoothH)
-                    .mul(float(0.08).add(sunElev.mul(0.12))),
+                const undersideMask = float(1.0).sub(smoothH);
+
+                const daySkyAmb = mix(vec3(1.52, 1.56, 1.66), vec3(3.85, 3.88, 3.92), smoothH);
+                const blueHourSkyAmb = mix(
+                  vec3(0.016, 0.024, 0.062),
+                  vec3(0.009, 0.017, 0.052),
+                  smoothH,
                 );
-                const ambient = skyAmb.add(gBounce).mul(mix(float(0.03), float(1.0), daylight));
-                const directSun = u.sunColorBrightness.rgb
+                const nightSkyAmb = vec3(0.0042, 0.0078, 0.0175).mul(
+                  float(0.38).add(smoothH.mul(0.62)),
+                );
+                const dayGroundBounce = vec3(0.4, 0.38, 0.34).mul(
+                  undersideMask.mul(float(0.08).add(sunElev.mul(0.12))),
+                );
+                const duskBlendedAmb = mix(nightSkyAmb, blueHourSkyAmb, twilightWeight);
+                const dayAmbient = mix(
+                  duskBlendedAmb,
+                  daySkyAmb.add(dayGroundBounce),
+                  directDaylight,
+                );
+                const dayDirectSun = u.sunColorBrightness.rgb
                   .mul(sunStr)
                   .mul(sunElev)
                   .mul(selfShadow)
-                  .mul(phase.mul(float(1.0).add(powder.mul(0.3))).add(silver.mul(1.15)));
-                const multi = u.sunColorBrightness.rgb
+                  .mul(phase.mul(float(1.0).add(powder.mul(0.3))).add(silver.mul(1.2)));
+                const dayMulti = u.sunColorBrightness.rgb
                   .mul(sunStr)
-                  .mul(daylight)
+                  .mul(directDaylight)
                   .mul(
                     powder
                       .mul(float(1.0).sub(selfShadow))
                       .mul(float(0.35).add(sunElev.mul(0.65)))
                       .mul(0.35),
                   );
-                const lit = ambient
-                  .add(directSun)
-                  .add(multi)
+                const dayLit = dayAmbient.add(dayDirectSun).add(dayMulti);
+
+                const localInternalOcclusion = exp(
+                  density.mul(float(1.85)).add(smoothH.mul(1.1)).negate(),
+                );
+                const sunLitFactor = clamp(
+                  rawShadow
+                    .mul(0.72)
+                    .add(localInternalOcclusion.mul(0.38))
+                    .mul(undersideMask.mul(0.68).add(0.32)),
+                  0.0,
+                  1.0,
+                );
+                const flameIntensity = clamp(
+                  tsl
+                    .pow(sunLitFactor, float(0.78))
+                    .mul(float(0.38).add(orangeZone.mul(0.55)).add(goldZone.mul(0.45)))
+                    .add(silver.mul(0.65).mul(rawShadow)),
+                  0.0,
+                  1.0,
+                );
+
+                const moltenGold = vec3(2.75, 1.12, 0.065);
+                const flameVermilion = vec3(2.2, 0.27, 0.016);
+                const crimsonCoral = vec3(1.18, 0.1, 0.145);
+                const darkVioletShadow = mix(
+                  vec3(0.085, 0.065, 0.155),
+                  vec3(0.045, 0.052, 0.135),
+                  smoothH,
+                );
+                const distantHorizonWarm = tsl
+                  .smoothstep(float(18000.0), float(85000.0), marchD)
+                  .mul(lowHorizonFactor);
+
+                const fireMidColor = mix(crimsonCoral, flameVermilion, orangeZone);
+                const firePeakColor = mix(
+                  flameVermilion,
+                  moltenGold,
+                  clamp(goldZone.add(silver.mul(0.5)), 0.0, 1.0),
+                );
+                const shadowToCrimson = mix(
+                  darkVioletShadow,
+                  fireMidColor,
+                  tsl.smoothstep(float(0.14), float(0.58), flameIntensity),
+                );
+                const sunsetCoreColor = mix(
+                  shadowToCrimson,
+                  firePeakColor,
+                  tsl.smoothstep(float(0.48), float(0.92), flameIntensity),
+                );
+                const sunsetFireExposed = sunsetCoreColor
+                  .add(
+                    moltenGold
+                      .mul(silver)
+                      .mul(rawShadow)
+                      .mul(float(1.0).sub(powder.mul(0.5)))
+                      .mul(0.85),
+                  )
+                  .add(mix(flameVermilion, moltenGold, goldZone).mul(distantHorizonWarm).mul(0.22));
+                const sunsetFireLit = sunsetFireExposed.mul(sunsetNorm);
+
+                const fieryBlend = clamp(
+                  fierySunsetWeight
+                    .mul(0.96)
+                    .add(fieryAfterglowWeight.mul(0.68))
+                    .mul(float(1.0).sub(highDayWeight)),
+                  0.0,
+                  1.0,
+                );
+                const sunsetScaleFade = clamp(
+                  directDaylight
+                    .mul(0.65)
+                    .add(fierySunsetWeight.mul(0.85))
+                    .add(fieryAfterglowWeight.mul(0.38)),
+                  0.0,
+                  1.0,
+                );
+                const solarLit = mix(
+                  dayLit,
+                  mix(duskBlendedAmb, sunsetFireLit, sunsetScaleFade),
+                  fieryBlend,
+                );
+
+                const directMoon = u.moonColorSunElev.rgb
+                  .mul(moonLux)
+                  .mul(localMoonElev)
+                  .mul(nightCloudWeight)
+                  .mul(
+                    moonPhase
+                      .mul(0.055)
+                      .add(moonSilver.mul(0.095).mul(float(1.0).sub(powder.mul(0.45)))),
+                  );
+
+                const lit = solarLit
+                  .add(directMoon)
                   .mul(u.colorTintActive.rgb)
                   .mul(u.sunColorBrightness.w);
+                const contrastActivity = clamp(
+                  max(
+                    directDaylight,
+                    max(fierySunsetWeight.mul(0.9), fieryAfterglowWeight.mul(0.45)),
+                  ),
+                  0.0,
+                  1.0,
+                );
+                const contrastPivot = mix(
+                  float(0.18),
+                  float(0.14).div(max(u.exposureScale, float(0.5))),
+                  fieryBlend,
+                ).mul(contrastActivity);
+                const effectiveContrast = mix(
+                  float(1.0),
+                  u.windShearContrastSteps.z,
+                  contrastActivity,
+                );
                 const contrasted = max(
-                  lit.sub(0.18).mul(u.windShearContrastSteps.z).add(0.18),
+                  lit.sub(contrastPivot).mul(effectiveContrast).add(contrastPivot),
                   vec3(0),
                 );
                 radiance.addAssign(contrib.mul(contrasted));
                 transmittance.mulAssign(stepT);
               });
 
-              marchD.addAssign(fineStep);
+              marchD.addAssign(stepLen);
               If(fineRec.greaterThan(0), () => {
                 fineRec.subAssign(1);
               });

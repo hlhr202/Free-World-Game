@@ -31,6 +31,7 @@ import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
 import type { CloudProceduralNoise, CloudProfile, EnvironmentCatalog } from '@free-world/shared';
 import type { AtmosphereSystem } from '../atmosphere/atmosphere-system';
 import type { ResolvedQualityPolicy } from '../quality';
+import { computeExposureFromEv100 } from '../render-pipeline';
 import { CloudRaymarcher } from './cloud-raymarch';
 import { CloudShadowCompute } from './cloud-shadow-compute';
 import {
@@ -64,7 +65,11 @@ export interface CloudSystemOptions {
 const DEFAULT_SUN_DIRECTION = new Vector3(0.534, 0.802, 0.267).normalize();
 const DEFAULT_SUN_COLOR: readonly [number, number, number] = [1.0, 1.0, 1.0];
 const DEFAULT_SUN_ILLUMINANCE_LUX = 80_000;
+const DEFAULT_SUN_ELEVATION_DEG = 53.3;
+const DEFAULT_MOON_DIRECTION = new Vector3(0.0, Math.SQRT1_2, -Math.SQRT1_2).normalize();
+const DEFAULT_MOON_COLOR: readonly [number, number, number] = [0.48, 0.74, 1.0];
 const CLOUD_SPARSE_2X2_PHASE_ORDER = [0, 3, 1, 2] as const;
+const CLOUD_TRANSITION_TEMPORAL_BLEND_WEIGHT = 0.32;
 
 class CloudCompositeNode extends Node {
   constructor(
@@ -130,8 +135,13 @@ function syncCloudRaymarchUniforms(
   opts: {
     camera: Camera;
     sunDirection: Vector3;
+    sunElevationDeg: number;
     sunColor: readonly [number, number, number];
     sunIlluminanceLux: number;
+    moonDirection: Vector3;
+    moonColor: readonly [number, number, number];
+    moonIlluminanceLux: number;
+    exposureScale: number;
     weather: CloudWeatherState;
     progress: number;
     quality: ResolvedQualityPolicy;
@@ -143,6 +153,7 @@ function syncCloudRaymarchUniforms(
     recoveryFrames: number;
     renderScale: number;
     sparseUpdateEligible: boolean;
+    lightingTransitioning: boolean;
   },
 ): void {
   const cp = opts.quality.clouds;
@@ -198,7 +209,7 @@ function syncCloudRaymarchUniforms(
     1 / dom.detailScaleM,
     opts.quality.tier === 'low' ? 0.25 : 0.6,
   );
-  const sSteps = opts.quality.tier === 'high' ? 6 : opts.quality.tier === 'low' ? 3 : 5;
+  const sSteps = opts.quality.tier === 'high' ? 4 : opts.quality.tier === 'low' ? 2 : 3;
   u.windShearContrastSteps.value.set(
     coords.windShear[0],
     coords.windShear[1],
@@ -217,6 +228,19 @@ function syncCloudRaymarchUniforms(
     opts.sunColor[2],
     lerp(s.brightness, d.brightness),
   );
+  u.moonDirIlluminance.value.set(
+    opts.moonDirection.x,
+    opts.moonDirection.y,
+    opts.moonDirection.z,
+    Math.max(0, opts.moonIlluminanceLux),
+  );
+  u.moonColorSunElev.value.set(
+    opts.moonColor[0],
+    opts.moonColor[1],
+    opts.moonColor[2],
+    opts.sunElevationDeg,
+  );
+  u.exposureScale.value = Math.max(0.15, opts.exposureScale);
   u.colorTintActive.value.set(
     lerp(s.colorTint[0], d.colorTint[0]),
     lerp(s.colorTint[1], d.colorTint[1]),
@@ -228,9 +252,13 @@ function syncCloudRaymarchUniforms(
   const [jx, jy] = cloudTemporalJitter(idx16);
   const [bnX, bnY] = cloudBlueNoiseFrameOffset(idx16);
   const weatherTransitioning = opts.progress > 0.001 && opts.progress < 0.999;
-  const sparseRaymarchFlag = opts.sparseUpdateEligible && !weatherTransitioning ? 1.0 : 0.0;
+  const sparseRaymarchFlag =
+    opts.sparseUpdateEligible && !weatherTransitioning && !opts.lightingTransitioning ? 1.0 : 0.0;
   const sparsePhase2x2 = CLOUD_SPARSE_2X2_PHASE_ORDER[opts.frameCounter & 3] ?? 0;
-  const maxW = cp.temporalReprojection ? (opts.quality.tier === 'high' ? 0.9 : 0.86) : 0.0;
+  const baseMaxW = cp.temporalReprojection ? (opts.quality.tier === 'high' ? 0.9 : 0.86) : 0.0;
+  const maxW = opts.lightingTransitioning
+    ? Math.min(baseMaxW, CLOUD_TRANSITION_TEMPORAL_BLEND_WEIGHT)
+    : baseMaxW;
   u.temporalParams.value.set(
     opts.historyValid ? 1.0 : 0.0,
     maxW,
@@ -345,9 +373,16 @@ export class CloudSystem {
     }
 
     const celestial = atmosphere?.getCelestialState();
+    const activeShadowKey = atmosphere?.getActiveShadowKeyLight();
     const sunDirection = celestial?.sunDirection ?? DEFAULT_SUN_DIRECTION;
+    const sunElevationDeg = celestial?.sunElevationDeg ?? DEFAULT_SUN_ELEVATION_DEG;
+    const shadowLightDirection = activeShadowKey?.direction ?? sunDirection;
     const sunColor = celestial?.solarTint ?? DEFAULT_SUN_COLOR;
     const sunIlluminanceLux = celestial?.finalIlluminanceLux ?? DEFAULT_SUN_ILLUMINANCE_LUX;
+    const moonDirection = celestial?.moonDirection ?? DEFAULT_MOON_DIRECTION;
+    const moonColor = celestial?.moonTint ?? DEFAULT_MOON_COLOR;
+    const moonIlluminanceLux = celestial?.finalMoonIlluminanceLux ?? 0;
+    const exposureScale = celestial ? computeExposureFromEv100(celestial.exposureEv100) : 1.0;
     const planetRadiusM = atmosphere?.parameters.bottomRadius ?? CLOUD_PLANET_RADIUS_M;
 
     const weatherState = this.weather.getState();
@@ -355,7 +390,7 @@ export class CloudSystem {
 
     this.shadowCompute.update(
       renderer,
-      sunDirection,
+      shadowLightDirection,
       weatherState,
       progress,
       qualityPolicy,
@@ -366,12 +401,24 @@ export class CloudSystem {
       camera,
       qualityPolicy,
       renderer.getPixelRatio(),
+      {
+        sunDirection,
+        sunElevationDeg,
+        sunColor,
+        sunIlluminanceLux,
+        moonIlluminanceLux,
+      },
     );
     syncCloudRaymarchUniforms(this.raymarcher.uniforms, {
       camera,
       sunDirection,
+      sunElevationDeg,
       sunColor,
       sunIlluminanceLux,
+      moonDirection,
+      moonColor,
+      moonIlluminanceLux,
+      exposureScale,
       weather: weatherState,
       progress,
       quality: qualityPolicy,
