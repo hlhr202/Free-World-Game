@@ -541,6 +541,7 @@ export function selectWaterCdlodPatches(
       lodLevel,
       depth: leaf.depth,
       edgeMask: edgeMasks[index] ?? 0,
+      morphLockMask: 0,
       morphStart,
       morphEnd,
     };

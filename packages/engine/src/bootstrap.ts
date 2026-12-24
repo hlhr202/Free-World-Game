@@ -92,6 +92,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     terrainMaterial,
     vegetationProfile,
     atmosphere,
+    dustVortexSystem,
     cloudSystem,
     terrainSystem,
     waterSystem,
@@ -206,6 +207,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
 
   const unsubscribeSync = subscribeRuntimeSync(documentStore, {
     atmosphere,
+    dustVortexSystem,
     cloudSystem,
     terrainSystem,
     waterSystem,
@@ -435,10 +437,12 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
         policy,
         dt,
         elapsed,
+        viewportWidth: vp.width,
         viewportHeight: vp.height,
         foliageFocus,
         playerPosition: gameplaySnap.playerPosition,
         atmosphere,
+        dustVortexSystem,
         terrainSystem,
         waterSystem,
         cloudSystem,
@@ -485,7 +489,6 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     screenshotCapturer.flush(canvas);
     input.endFrame();
 
-    pipeline.paceCompletedFrame(frameCpuStartedAtMs);
     rafId = window.requestAnimationFrame(frame);
   };
 
@@ -518,6 +521,7 @@ export async function bootstrap(options?: BootstrapOptions): Promise<void> {
     resetWorld();
     disposeAllDisposables([
       postProcessing,
+      dustVortexSystem,
       sparseFoliageSystem,
       forestSystem,
       grassSystem,

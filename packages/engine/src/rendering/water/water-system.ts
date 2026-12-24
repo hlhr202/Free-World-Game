@@ -686,22 +686,6 @@ export class WaterSystem {
       return;
     }
 
-    this.spectrumCompute.update(renderer, qualityPolicy, elapsed);
-
-    const focusX =
-      playerPosition instanceof Vector3
-        ? playerPosition.x
-        : Array.isArray(playerPosition)
-          ? playerPosition[0]
-          : camera.position.x;
-    const focusZ =
-      playerPosition instanceof Vector3
-        ? playerPosition.z
-        : Array.isArray(playerPosition)
-          ? playerPosition[2]
-          : camera.position.z;
-    this.rippleCompute.update(renderer, qualityPolicy, dt, focusX, focusZ);
-
     const maxDepth =
       qualityPolicy.tier === 'low' ? WATER_CDLOD_NEAR_MAX_DEPTH - 1 : WATER_CDLOD_NEAR_MAX_DEPTH;
     const selection = selectWaterCdlodPatches(this.hierarchy, camera, {
@@ -769,6 +753,24 @@ export class WaterSystem {
         this.domainExtent,
         this.oceanConfig.seaLevelM,
       );
+
+    if (this.hasVisibleWaterGeometry()) {
+      this.spectrumCompute.update(renderer, qualityPolicy, elapsed);
+
+      const focusX =
+        playerPosition instanceof Vector3
+          ? playerPosition.x
+          : Array.isArray(playerPosition)
+            ? playerPosition[0]
+            : camera.position.x;
+      const focusZ =
+        playerPosition instanceof Vector3
+          ? playerPosition.z
+          : Array.isArray(playerPosition)
+            ? playerPosition[2]
+            : camera.position.z;
+      this.rippleCompute.update(renderer, qualityPolicy, dt, focusX, focusZ);
+    }
   }
 
   private ensurePatchPoolCapacity(requiredPatchCount: number): void {

@@ -4,6 +4,7 @@ import type { AssetRegistry } from '../core/asset-registry';
 import type { InputManager } from '../core/input';
 import { GameplaySession } from '../gameplay/gameplay-session';
 import { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
+import { DustVortexSystem } from '../rendering/atmosphere/dust-vortex-system';
 import { CloudSystem } from '../rendering/clouds/cloud-system';
 import { ForestSystem } from '../rendering/foliage/forest-system';
 import { GrassSystem } from '../rendering/foliage/grass-compute';
@@ -80,6 +81,7 @@ export interface AssembledWorldSystems {
   terrainMaterial: ReturnType<typeof resolveInitialCatalogProfiles>['terrainMaterial'];
   vegetationProfile: ReturnType<typeof resolveInitialCatalogProfiles>['vegetationProfile'];
   atmosphere: AtmosphereSystem;
+  dustVortexSystem: DustVortexSystem;
   cloudSystem: CloudSystem;
   terrainSystem: TerrainSystem;
   waterSystem: WaterSystem;
@@ -134,7 +136,16 @@ export function assembleWorldSystems(params: {
   const forestSystem = new ForestSystem();
   const sparseFoliageSystem = new SparseFoliageSystem();
   sparseFoliageSystem.applyVegetationProfile(vegetationProfile);
+  const dustVortexSystem = new DustVortexSystem({
+    lightShadowSampler: (worldPos) =>
+      cloudSystem.sampleCloudShadow(worldPos).mul(terrainSystem.sampleFarShadow(worldPos)),
+  });
+  dustVortexSystem.applyWind(vegetationProfile.wind);
   const postProcessing = new PostProcessingSystem();
+  postProcessing.setCloudColorNode(cloudSystem.raymarcher.outputColorTexNode);
+  postProcessing.setPostOverlayFactory((depthNode, activeCamera) =>
+    dustVortexSystem.createPostOverlayNode(depthNode, activeCamera),
+  );
 
   const gameplaySession = new GameplaySession({
     container: params.appEl,
@@ -166,7 +177,6 @@ export function assembleWorldSystems(params: {
       cloudSystem.createCloudCompositeNode(
         colorNode,
         narrowMrtTextureNode<'float'>(ctx.mrt.depthNode),
-        narrowMrtTextureNode<'vec2'>(ctx.mrt.velocityNode),
       ),
     waterCompositeHook: waterSystem.createCompositeHook(),
     postAaBloomHook: postProcessing.postAaBloomHook,
@@ -177,6 +187,7 @@ export function assembleWorldSystems(params: {
     terrainMaterial,
     vegetationProfile,
     atmosphere,
+    dustVortexSystem,
     cloudSystem,
     terrainSystem,
     waterSystem,

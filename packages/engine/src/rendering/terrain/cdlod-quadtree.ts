@@ -43,6 +43,18 @@ export const CdlodEdgeMaskV1 = {
   WEST: 8,
 } as const;
 
+export const CdlodMorphLockMask = {
+  NONE: 0,
+  TOP: 1,
+  RIGHT: 2,
+  BOTTOM: 4,
+  LEFT: 8,
+  TOP_LEFT: 16,
+  TOP_RIGHT: 32,
+  BOTTOM_RIGHT: 64,
+  BOTTOM_LEFT: 128,
+} as const;
+
 export interface CdlodNode {
   id: number;
   depth: number;
@@ -90,6 +102,7 @@ export interface SelectedCdlodPatch {
   lodLevel: number;
   depth: number;
   edgeMask: number;
+  morphLockMask: number;
   morphStart: number;
   morphEnd: number;
 }
@@ -335,6 +348,48 @@ function requireCdlodNode(nodes: readonly CdlodNode[], nodeId: number): CdlodNod
   return node;
 }
 
+function applyFinerNeighborSeamMasks(
+  finer: CdlodNode,
+  finerIdx: number,
+  coarser: CdlodNode,
+  coarserIdx: number,
+  edgeMasks: Uint8Array,
+  morphLockMasks: Uint8Array,
+): void {
+  const [fx, fz, fw, fh] = finer.quadRect;
+  const [cx, cz, cw, ch] = coarser.quadRect;
+  const fx2 = fx + fw;
+  const fz2 = fz + fh;
+  const cx2 = cx + cw;
+  const cz2 = cz + ch;
+  if (fx > cx2 || cx > fx2 || fz > cz2 || cz > fz2) return;
+
+  const xOverlap = fx < cx2 && cx < fx2;
+  const zOverlap = fz < cz2 && cz < fz2;
+  if (cz2 === fz && xOverlap) {
+    edgeMasks[finerIdx] = (edgeMasks[finerIdx] ?? 0) | CdlodEdgeMaskV1.TOP;
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.BOTTOM;
+  } else if (cx === fx2 && zOverlap) {
+    edgeMasks[finerIdx] = (edgeMasks[finerIdx] ?? 0) | CdlodEdgeMaskV1.RIGHT;
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.LEFT;
+  } else if (cz === fz2 && xOverlap) {
+    edgeMasks[finerIdx] = (edgeMasks[finerIdx] ?? 0) | CdlodEdgeMaskV1.BOTTOM;
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.TOP;
+  } else if (cx2 === fx && zOverlap) {
+    edgeMasks[finerIdx] = (edgeMasks[finerIdx] ?? 0) | CdlodEdgeMaskV1.LEFT;
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.RIGHT;
+  } else if (fx2 === cx && fz2 === cz) {
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.TOP_LEFT;
+  } else if (fx === cx2 && fz2 === cz) {
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.TOP_RIGHT;
+  } else if (fx === cx2 && fz === cz2) {
+    morphLockMasks[coarserIdx] =
+      (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.BOTTOM_RIGHT;
+  } else if (fx2 === cx && fz === cz2) {
+    morphLockMasks[coarserIdx] = (morphLockMasks[coarserIdx] ?? 0) | CdlodMorphLockMask.BOTTOM_LEFT;
+  }
+}
+
 function balanceAndComputeEdges(
   nodes: readonly CdlodNode[],
   initialSelectedIds: readonly number[],
@@ -371,35 +426,25 @@ function balanceAndComputeEdges(
   }
   const sortedSelectedIds = workingIds.toSorted((a, b) => a - b);
   const edgeMasks = new Uint8Array(sortedSelectedIds.length);
+  const morphLockMasks = new Uint8Array(sortedSelectedIds.length);
   let maxNeighborDelta = 0;
   for (const [i, idA] of sortedSelectedIds.entries()) {
     const a = requireCdlodNode(nodes, idA);
-    const [ax, az, aw, ah] = a.quadRect;
     for (let j = i + 1; j < sortedSelectedIds.length; j++) {
       const idB = sortedSelectedIds[j];
       if (idB === undefined) continue;
       const b = requireCdlodNode(nodes, idB);
-      if (!nodesAdjacent(a, b)) continue;
-      maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(a.depth - b.depth));
-      const [bx, bz, bw, bh] = b.quadRect;
+      if (nodesAdjacent(a, b)) {
+        maxNeighborDelta = Math.max(maxNeighborDelta, Math.abs(a.depth - b.depth));
+      }
       if (b.depth < a.depth) {
-        let mask = edgeMasks[i] ?? 0;
-        if (bz + bh === az) mask |= 1;
-        if (bx === ax + aw) mask |= 2;
-        if (bz === az + ah) mask |= 4;
-        if (bx + bw === ax) mask |= 8;
-        edgeMasks[i] = mask;
+        applyFinerNeighborSeamMasks(a, i, b, j, edgeMasks, morphLockMasks);
       } else if (a.depth < b.depth) {
-        let mask = edgeMasks[j] ?? 0;
-        if (az + ah === bz) mask |= 1;
-        if (ax === bx + bw) mask |= 2;
-        if (az === bz + bh) mask |= 4;
-        if (ax + aw === bx) mask |= 8;
-        edgeMasks[j] = mask;
+        applyFinerNeighborSeamMasks(b, j, a, i, edgeMasks, morphLockMasks);
       }
     }
   }
-  return { sortedSelectedIds, edgeMasks, maxNeighborDelta, neighborPasses };
+  return { sortedSelectedIds, edgeMasks, morphLockMasks, maxNeighborDelta, neighborPasses };
 }
 
 const axisDist = (v: number, lo: number, hi: number): number =>
@@ -532,7 +577,7 @@ export class CdlodQuadtreeSelector {
     let mergeCount = 0;
     for (const id of this.splitNodes) if (!nextSplit.has(id)) mergeCount++;
 
-    const { sortedSelectedIds, edgeMasks, maxNeighborDelta, neighborPasses } =
+    const { sortedSelectedIds, edgeMasks, morphLockMasks, maxNeighborDelta, neighborPasses } =
       balanceAndComputeEdges(this.hierarchy.nodes, selectedIds, nextSplit);
     this.splitNodes = nextSplit;
     const selectedSet = new Set(sortedSelectedIds);
@@ -553,6 +598,7 @@ export class CdlodQuadtreeSelector {
         lodLevel: n.lodLevel,
         depth: n.depth,
         edgeMask: edgeMasks[i] ?? 0,
+        morphLockMask: morphLockMasks[i] ?? 0,
         morphStart,
         morphEnd,
       };

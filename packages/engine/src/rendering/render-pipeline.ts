@@ -92,15 +92,7 @@ interface RawBackendDeviceInfo {
   readonly isFallbackAdapter?: boolean | undefined;
 }
 
-const TARGET_QUEUE_RESOLVE_HIGH_WATER_MS = 42.0;
-const TARGET_QUEUE_RESOLVE_LOW_WATER_MS = 34.5;
-const BALANCED_EMERGENCY_RESOLVE_MS = 54.0;
-const MAX_IGNORE_HITCH_RESOLVE_MS = 120.0;
-const MIN_HIGH_TIER_FRAME_INTERVAL_MS = 9.8;
-const MIN_BALANCED_FRAME_INTERVAL_MS = 8.8;
-const MAX_PACED_FRAME_INTERVAL_MS = 14.2;
-const EXTERNAL_VSYNC_GAP_THRESHOLD_MS = 3.5;
-const MIN_SUSTAINED_UNCAPPED_FRAMES = 4;
+const AERIAL_MOON_SCATTERING_VISIBILITY_THRESHOLD = 0.001;
 const scratchDrawingBufferSize = new Vector2();
 
 export function isSceneObjectReadyForPipelinePrewarm(node: Object3D): boolean {
@@ -266,16 +258,11 @@ export class WebGPURenderPipeline {
   private qualityPolicy: ResolvedQualityPolicy;
   private atmosphereSystem: AtmosphereSystem | null = null;
   private aerialPerspectiveNode: AerialPerspectiveNode | null = null;
+  private activeAerialMoonScattering = false;
   private postHooks: PipelinePostHooks = {};
   private postGraphBuilder: PostGraphBuilder | null = null;
   private atmosphereHook: PipelineAtmosphereHook | null = null;
   private detachDeviceDiagnostics: (() => void) | null = null;
-  private targetFrameIntervalMs = 0;
-  private lastFrameReturnedAtMs = 0;
-  private smoothedExternalRafGapMs = 0.5;
-  private consecutiveUncappedFrames = 0;
-  private consecutiveHighBacklogSamples = 0;
-  private lastCpuFrameMs = 8.0;
   private pendingPipelinePrewarm = false;
   private prewarmInFlight = false;
   private deviceLossReport: WebGPUDeviceLossReport | null = null;
@@ -301,9 +288,6 @@ export class WebGPURenderPipeline {
     registerRenderStageOwner(this.scenePass, RENDER_STAGES.sceneMrt);
     this.profiler = new RenderStageProfiler();
     this.profiler.attach(renderer);
-    this.profiler.setGpuResolveLatencyObserver((resolveWallMs) => {
-      this.handleGpuResolveLatencySample(resolveWallMs);
-    });
     this.installDeviceLostObserver();
     this.scenePass.setMRT(
       mrt({
@@ -334,7 +318,6 @@ export class WebGPURenderPipeline {
     }
 
     this.renderPipeline = new RenderPipeline(this.renderer);
-    this.seedGpuCadenceForPolicy(qualityPolicy);
     this.rebuildOutputNode();
   }
 
@@ -459,7 +442,6 @@ export class WebGPURenderPipeline {
       }
     }
     this.atmosphereSystem?.setQualityPolicy(policy);
-    this.seedGpuCadenceForPolicy(policy);
     this.rebuildOutputNode();
     this.requestScenePipelinePrewarm();
   }
@@ -643,14 +625,20 @@ export class WebGPURenderPipeline {
 
     this.aerialPerspectiveNode?.dispose();
     if (this.atmosphereSystem && this.qualityPolicy.post.aerialPerspective) {
+      const moonScatteringEnabled =
+        this.qualityPolicy.post.aerialMoonScattering &&
+        this.atmosphereSystem.getCelestialState().moonHorizonVisibility >
+          AERIAL_MOON_SCATTERING_VISIBILITY_THRESHOLD;
+      this.activeAerialMoonScattering = moonScatteringEnabled;
       this.aerialPerspectiveNode = this.atmosphereSystem.createAerialPerspectiveNode(
         colorNode,
         this.mrtNodes.depthNode.r,
         this.mrtNodes.normalNode.xyz,
-        { includeSky: false },
+        { includeSky: false, moonScattering: moonScatteringEnabled },
       );
       colorNode = this.aerialPerspectiveNode as AerialPerspectiveNode & Node<'vec4'>;
     } else {
+      this.activeAerialMoonScattering = false;
       this.aerialPerspectiveNode = null;
     }
 
@@ -698,7 +686,6 @@ export class WebGPURenderPipeline {
     }
     this.renderer.setSize(width, height, false);
     this.syncScenePassDepthSize();
-    this.seedGpuCadenceForPolicy(this.qualityPolicy);
   }
 
   private syncScenePassDepthSize(): void {
@@ -727,6 +714,16 @@ export class WebGPURenderPipeline {
     if (this.atmosphereSystem) {
       const celestial = this.atmosphereSystem.getCelestialState();
       this.renderer.toneMappingExposure = computeExposureFromEv100(celestial.exposureEv100);
+      if (
+        this.qualityPolicy.post.aerialPerspective &&
+        this.qualityPolicy.post.aerialMoonScattering
+      ) {
+        const needsMoonScattering =
+          celestial.moonHorizonVisibility > AERIAL_MOON_SCATTERING_VISIBILITY_THRESHOLD;
+        if (needsMoonScattering !== this.activeAerialMoonScattering) {
+          this.rebuildOutputNode();
+        }
+      }
     }
     if (this.renderer.getRenderTarget() !== null) {
       this.renderer.setRenderTarget(null);
@@ -741,109 +738,9 @@ export class WebGPURenderPipeline {
     }
   }
 
-  paceCompletedFrame(frameStartedAtMs: number): void {
-    if (this.disposed || this.isDeviceLost()) return;
-    const postWorkNowMs = performance.now();
-    const frameCpuElapsedMs = Math.max(0, postWorkNowMs - frameStartedAtMs);
-    this.lastCpuFrameMs = this.lastCpuFrameMs * 0.8 + frameCpuElapsedMs * 0.2;
-
-    const externalRafGapMs =
-      this.lastFrameReturnedAtMs > 0
-        ? Math.max(0, frameStartedAtMs - this.lastFrameReturnedAtMs)
-        : 0.5;
-    if (externalRafGapMs < 40) {
-      this.smoothedExternalRafGapMs =
-        this.smoothedExternalRafGapMs * 0.75 + externalRafGapMs * 0.25;
-    }
-    if (externalRafGapMs <= EXTERNAL_VSYNC_GAP_THRESHOLD_MS) {
-      this.consecutiveUncappedFrames += 1;
-    } else {
-      this.consecutiveUncappedFrames = 0;
-    }
-
-    if (
-      this.targetFrameIntervalMs > 0 &&
-      this.consecutiveUncappedFrames >= MIN_SUSTAINED_UNCAPPED_FRAMES &&
-      externalRafGapMs <= EXTERNAL_VSYNC_GAP_THRESHOLD_MS &&
-      this.smoothedExternalRafGapMs <= EXTERNAL_VSYNC_GAP_THRESHOLD_MS
-    ) {
-      const targetReturnAtMs =
-        frameStartedAtMs +
-        this.targetFrameIntervalMs -
-        Math.min(1.5, this.smoothedExternalRafGapMs);
-      let spinTimestampMs = performance.now();
-      while (spinTimestampMs < targetReturnAtMs) {
-        spinTimestampMs = performance.now();
-      }
-    }
-    this.lastFrameReturnedAtMs = performance.now();
-  }
-
-  private seedGpuCadenceForPolicy(policy: ResolvedQualityPolicy): void {
-    this.lastFrameReturnedAtMs = 0;
-    this.smoothedExternalRafGapMs = 0.5;
-    this.consecutiveUncappedFrames = 0;
-    this.consecutiveHighBacklogSamples = 0;
-    this.renderer.getDrawingBufferSize(scratchDrawingBufferSize);
-    const totalPixels = scratchDrawingBufferSize.x * scratchDrawingBufferSize.y;
-    if (policy.tier === 'high') {
-      this.targetFrameIntervalMs = totalPixels >= 2_400_000 ? 12.6 : 10.6;
-    } else {
-      this.targetFrameIntervalMs = 0;
-    }
-  }
-
-  private handleGpuResolveLatencySample(resolveWallMs: number): void {
-    if (this.disposed || this.prewarmInFlight || resolveWallMs > MAX_IGNORE_HITCH_RESOLVE_MS) {
-      return;
-    }
-    const isHighTier = this.qualityPolicy.tier === 'high';
-    const highWaterMs = isHighTier
-      ? TARGET_QUEUE_RESOLVE_HIGH_WATER_MS
-      : BALANCED_EMERGENCY_RESOLVE_MS;
-    if (resolveWallMs > highWaterMs) {
-      this.consecutiveHighBacklogSamples += 1;
-      if (
-        !isHighTier &&
-        this.targetFrameIntervalMs <= 0 &&
-        this.consecutiveHighBacklogSamples < 3
-      ) {
-        return;
-      }
-      const backlogDeltaMs = Math.min(1.5, (resolveWallMs - highWaterMs) * 0.1 + 0.3);
-      const minIntervalMs = isHighTier
-        ? MIN_HIGH_TIER_FRAME_INTERVAL_MS
-        : MIN_BALANCED_FRAME_INTERVAL_MS;
-      const baseIntervalMs =
-        this.targetFrameIntervalMs > 0
-          ? this.targetFrameIntervalMs
-          : Math.max(minIntervalMs, this.lastCpuFrameMs + 0.8);
-      this.targetFrameIntervalMs = Math.min(
-        MAX_PACED_FRAME_INTERVAL_MS,
-        baseIntervalMs + backlogDeltaMs,
-      );
-    } else {
-      this.consecutiveHighBacklogSamples = 0;
-      if (resolveWallMs < TARGET_QUEUE_RESOLVE_LOW_WATER_MS && this.targetFrameIntervalMs > 0) {
-        const relaxDeltaMs = Math.min(
-          0.5,
-          (TARGET_QUEUE_RESOLVE_LOW_WATER_MS - resolveWallMs) * 0.05 + 0.15,
-        );
-        const nextIntervalMs = this.targetFrameIntervalMs - relaxDeltaMs;
-        if (isHighTier) {
-          this.targetFrameIntervalMs = Math.max(MIN_HIGH_TIER_FRAME_INTERVAL_MS, nextIntervalMs);
-        } else {
-          this.targetFrameIntervalMs =
-            nextIntervalMs < MIN_BALANCED_FRAME_INTERVAL_MS ? 0 : nextIntervalMs;
-        }
-      }
-    }
-  }
-
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.profiler.setGpuResolveLatencyObserver(null);
     this.deviceLostListeners.clear();
     this.detachDeviceDiagnostics?.();
     this.detachDeviceDiagnostics = null;

@@ -1,3 +1,5 @@
+import type { RenderTarget } from 'three/webgpu';
+
 export interface WebGPUAdapterInfo {
   readonly vendor?: string;
   readonly architecture?: string;
@@ -74,6 +76,7 @@ declare module 'three/addons/csm/CSMShadowNode.js' {
 declare module 'three/addons/tsl/display/SSRNode.js' {
   export default interface SSRNode {
     _textureNode?: ReturnType<SSRNode['getTextureNode']>;
+    _ssrRenderTarget?: RenderTarget;
     _blurRenderTarget?: {
       texture: {
         mipmaps: unknown[];

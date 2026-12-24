@@ -14,6 +14,7 @@ import {
   max,
   min,
   mix,
+  normalize,
   select,
   smoothstep,
   sqrt,
@@ -69,6 +70,7 @@ const NEIGHBOR_OFFSETS_3X3 = [
 ] as const;
 
 const drawingBufferSizeScratch = new Vector2();
+const scratchPreviousViewProjection = new Matrix4();
 let savedRendererState: RendererUtils.RendererState;
 
 function encodePerceptualYCoCg(linearRgb: Node<'vec3'>): Node<'vec3'> {
@@ -193,9 +195,14 @@ export class StabilizedTraaNode extends Node<'vec4'> {
   private readonly resolutionUniform = uniform(new Vector2(1, 1));
   private readonly cameraNearFarUniform = uniform(new Vector2(0.1, 1000));
   private readonly cameraWorldMatrixInverseUniform = uniform(new Matrix4());
+  private readonly currentCameraWorldMatrixUniform = uniform(new Matrix4());
+  private readonly currentCameraProjectionMatrixInverseUniform = uniform(new Matrix4());
   private readonly previousCameraWorldMatrixUniform = uniform(new Matrix4());
   private readonly previousCameraProjectionMatrixInverseUniform = uniform(new Matrix4());
+  private readonly previousViewProjectionMatrixUniform = uniform(new Matrix4());
   private readonly currentCameraWorldMatrix = new Matrix4();
+  private readonly currentCameraWorldMatrixInverse = new Matrix4();
+  private readonly currentCameraProjectionMatrix = new Matrix4();
   private readonly currentCameraProjectionMatrixInverse = new Matrix4();
   private hasPreviousCameraMatrices = false;
   private writeToTargetA = true;
@@ -318,17 +325,33 @@ export class StabilizedTraaNode extends Node<'vec4'> {
       this.previousCameraProjectionMatrixInverseUniform.value.copy(
         this.currentCameraProjectionMatrixInverse,
       );
+      scratchPreviousViewProjection.multiplyMatrices(
+        this.currentCameraProjectionMatrix,
+        this.currentCameraWorldMatrixInverse,
+      );
+      this.previousViewProjectionMatrixUniform.value.copy(scratchPreviousViewProjection);
     } else {
       this.previousCameraWorldMatrixUniform.value.copy(this.camera.matrixWorld);
       this.previousCameraProjectionMatrixInverseUniform.value.copy(
         this.camera.projectionMatrixInverse,
       );
+      scratchPreviousViewProjection.multiplyMatrices(
+        this.camera.projectionMatrix,
+        this.camera.matrixWorldInverse,
+      );
+      this.previousViewProjectionMatrixUniform.value.copy(scratchPreviousViewProjection);
       this.hasPreviousCameraMatrices = true;
     }
 
     this.currentCameraWorldMatrix.copy(this.camera.matrixWorld);
+    this.currentCameraWorldMatrixInverse.copy(this.camera.matrixWorldInverse);
+    this.currentCameraProjectionMatrix.copy(this.camera.projectionMatrix);
     this.currentCameraProjectionMatrixInverse.copy(this.camera.projectionMatrixInverse);
     this.cameraWorldMatrixInverseUniform.value.copy(this.camera.matrixWorldInverse);
+    this.currentCameraWorldMatrixUniform.value.copy(this.camera.matrixWorld);
+    this.currentCameraProjectionMatrixInverseUniform.value.copy(
+      this.camera.projectionMatrixInverse,
+    );
 
     const { beautyTexture, width, height } = this.resolveBeautyTextureAndDimensions(renderer);
     if (!beautyTexture) return undefined;
@@ -420,8 +443,34 @@ export class StabilizedTraaNode extends Node<'vec4'> {
         }
       }
 
+      const centerRawDepth = textureLoad(this.depthNode, ivec2(centerTexel), int(0)).r;
+      const centerDepthNormalized = reversedDepthBuffer
+        ? float(1.0).sub(centerRawDepth)
+        : centerRawDepth;
+      const isSkyBackground = centerDepthNormalized.greaterThanEqual(0.99999);
       const closestVelocityNdc = textureLoad(this.velocityNode, ivec2(closestTexel), int(0)).xy;
-      const offsetUv = closestVelocityNdc.mul(vec2(0.5, -0.5));
+      const geometryOffsetUv = closestVelocityNdc.mul(vec2(0.5, -0.5));
+
+      const skyViewNear = getViewPosition(
+        uvNode,
+        float(0.0),
+        this.currentCameraProjectionMatrixInverseUniform,
+      );
+      const skyViewMid = getViewPosition(
+        uvNode,
+        float(0.5),
+        this.currentCameraProjectionMatrixInverseUniform,
+      );
+      const skyWorldDir = normalize(
+        this.currentCameraWorldMatrixUniform.mul(vec4(skyViewMid.sub(skyViewNear), 0.0)).xyz,
+      );
+      const prevSkyClip = this.previousViewProjectionMatrixUniform.mul(vec4(skyWorldDir, 0.0));
+      const hasValidSkyReprojection = prevSkyClip.w.greaterThan(0.0001);
+      const prevSkyNdc = prevSkyClip.xy.div(max(prevSkyClip.w, float(0.0001)));
+      const prevSkyUv = vec2(prevSkyNdc.x.mul(0.5).add(0.5), float(0.5).sub(prevSkyNdc.y.mul(0.5)));
+      const skyOffsetUv = select(hasValidSkyReprojection, uvNode.sub(prevSkyUv), vec2(0.0));
+
+      const offsetUv = select(isSkyBackground, skyOffsetUv, geometryOffsetUv);
       const historyUv = uvNode.sub(offsetUv);
 
       const clampedHistoryUv = clamp(historyUv, vec2(0.0), vec2(1.0));
@@ -431,6 +480,9 @@ export class StabilizedTraaNode extends Node<'vec4'> {
         maxTexelCoord,
       );
       const rawPreviousDepth = textureLoad(this.previousDepthNode, ivec2(historyTexel), int(0)).r;
+      const previousDepthNormalized = reversedDepthBuffer
+        ? float(1.0).sub(rawPreviousDepth)
+        : rawPreviousDepth;
       const previousViewPosition = getViewPosition(
         clampedHistoryUv,
         rawPreviousDepth,
@@ -459,10 +511,16 @@ export class StabilizedTraaNode extends Node<'vec4'> {
         .all()
         .and(historyUv.lessThanEqual(vec2(1.0)).all());
       const isDepthEdge = farthestDepth.sub(closestDepth).greaterThan(this.edgeDepthDiff);
-      const isDisoccluded = closestDepth
+      const isGeometryDisoccluded = closestDepth
         .sub(reprojectedPreviousDepth)
         .greaterThan(this.depthThreshold);
-      const hasValidHistory = isValidHistoryUv.and(isDepthEdge.or(isDisoccluded.not()));
+      const isSkyDisoccluded = previousDepthNormalized
+        .lessThan(0.99999)
+        .or(hasValidSkyReprojection.not());
+      const isDisoccluded = select(isSkyBackground, isSkyDisoccluded, isGeometryDisoccluded);
+      const hasValidHistory = isValidHistoryUv.and(
+        select(isSkyBackground, isSkyDisoccluded.not(), isDepthEdge.or(isDisoccluded.not())),
+      );
 
       const currentColor = max(textureLoad(this.beautyNode, ivec2(centerTexel), int(0)), vec4(0.0));
       const historyColor = max(historyColorNode.sample(clampedHistoryUv), vec4(0.0));

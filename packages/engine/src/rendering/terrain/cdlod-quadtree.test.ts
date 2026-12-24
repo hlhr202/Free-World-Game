@@ -35,6 +35,7 @@ import {
   CDLOD_PATCH_STRIDE,
   CDLOD_SAMPLES_PER_AXIS,
   CdlodEdgeMaskV1,
+  CdlodMorphLockMask,
   CdlodQuadtreeSelector,
   computeMorphRange,
   evaluateMorphFactor,
@@ -793,5 +794,178 @@ describe('Meadow canopy bake & TerrainSystem', () => {
     const wideMinLod = Math.min(...wideSelection.patches.map((patch) => patch.lodLevel));
     const zoomedMinLod = Math.min(...zoomedSelection.patches.map((patch) => patch.lodLevel));
     expect(zoomedMinLod).toBeLessThanOrEqual(wideMinLod);
+  });
+
+  it('locks morphing on edges and diagonal corners bordering finer patches so shared seam vertices match bit-for-bit', () => {
+    const samples = 769;
+    const quads = samples - 1;
+    const extent = 2560;
+    const origin = -1280;
+    const cellM = extent / quads;
+    const heights = new Float32Array(samples * samples);
+    for (let z = 0; z < samples; z++) {
+      const wz = origin + z * cellM;
+      for (let x = 0; x < samples; x++) {
+        const wx = origin + x * cellM;
+        const roadCut = Math.tanh((wx * 0.45 - wz - 12) / 9) * 16;
+        const ridge = Math.sin(wx * 0.032) * Math.cos(wz * 0.028) * 28;
+        heights[z * samples + x] = roadCut + ridge;
+      }
+    }
+
+    const sampleBilinearStrided = (wx: number, wz: number, stride: number): number => {
+      const gx = (Math.min(1, Math.max(0, (wx - origin) / extent)) * quads) / stride;
+      const gz = (Math.min(1, Math.max(0, (wz - origin) / extent)) * quads) / stride;
+      const bx = Math.floor(gx) * stride;
+      const bz = Math.floor(gz) * stride;
+      const fx = gx - Math.floor(gx);
+      const fz = gz - Math.floor(gz);
+      const read = (ix: number, iz: number): number => {
+        const cx = Math.min(quads, Math.max(0, ix));
+        const cz = Math.min(quads, Math.max(0, iz));
+        return requireAt(heights, cz * samples + cx);
+      };
+      const h00 = read(bx, bz);
+      const h10 = read(bx + stride, bz);
+      const h01 = read(bx, bz + stride);
+      const h11 = read(bx + stride, bz + stride);
+      return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+    };
+
+    const evaluateDisplacedVertex = (
+      patch: {
+        originXZ: readonly [number, number];
+        sizeM: number;
+        lodLevel: number;
+        edgeMask: number;
+        morphLockMask: number;
+        morphStart: number;
+        morphEnd: number;
+      },
+      rawIx: number,
+      rawIz: number,
+      camPos: readonly [number, number, number],
+    ): { x: number; y: number; z: number } => {
+      let ix = rawIx;
+      let iz = rawIz;
+      const stitchX =
+        ((iz === 0 && (patch.edgeMask & CdlodEdgeMaskV1.TOP) !== 0) ||
+          (iz === CDLOD_PATCH_QUADS_PER_AXIS && (patch.edgeMask & CdlodEdgeMaskV1.BOTTOM) !== 0)) &&
+        ix % 2 === 1;
+      const stitchZ =
+        ((ix === CDLOD_PATCH_QUADS_PER_AXIS && (patch.edgeMask & CdlodEdgeMaskV1.RIGHT) !== 0) ||
+          (ix === 0 && (patch.edgeMask & CdlodEdgeMaskV1.LEFT) !== 0)) &&
+        iz % 2 === 1;
+      if (stitchX) ix -= 1;
+      if (stitchZ) iz -= 1;
+
+      const wx = patch.originXZ[0] + (ix / CDLOD_PATCH_QUADS_PER_AXIS) * patch.sizeM;
+      const wz = patch.originXZ[1] + (iz / CDLOD_PATCH_QUADS_PER_AXIS) * patch.sizeM;
+      let fineH: number;
+      let parentH: number;
+      if (patch.lodLevel < -0.5) {
+        fineH = sampleBicubicHeightAndNormalCpu(
+          heights,
+          samples,
+          origin,
+          origin,
+          extent,
+          extent,
+          wx,
+          wz,
+        ).heightM;
+        parentH = patch.lodLevel > -1.5 ? sampleBilinearStrided(wx, wz, 1) : fineH;
+      } else {
+        const coarseS = 2 ** Math.max(patch.lodLevel, 0);
+        fineH = sampleBilinearStrided(wx, wz, coarseS);
+        parentH = sampleBilinearStrided(wx, wz, coarseS * 2);
+      }
+
+      const onTop = iz === 0;
+      const onRight = ix === CDLOD_PATCH_QUADS_PER_AXIS;
+      const onBottom = iz === CDLOD_PATCH_QUADS_PER_AXIS;
+      const onLeft = ix === 0;
+      const lock = patch.morphLockMask;
+      const morphLocked =
+        (onTop && (lock & CdlodMorphLockMask.TOP) !== 0) ||
+        (onRight && (lock & CdlodMorphLockMask.RIGHT) !== 0) ||
+        (onBottom && (lock & CdlodMorphLockMask.BOTTOM) !== 0) ||
+        (onLeft && (lock & CdlodMorphLockMask.LEFT) !== 0) ||
+        (onTop && onLeft && (lock & CdlodMorphLockMask.TOP_LEFT) !== 0) ||
+        (onTop && onRight && (lock & CdlodMorphLockMask.TOP_RIGHT) !== 0) ||
+        (onBottom && onRight && (lock & CdlodMorphLockMask.BOTTOM_RIGHT) !== 0) ||
+        (onBottom && onLeft && (lock & CdlodMorphLockMask.BOTTOM_LEFT) !== 0);
+      const dist = Math.hypot(wx - camPos[0], fineH - camPos[1], wz - camPos[2]);
+      const morph = morphLocked ? 0 : evaluateMorphFactor(dist, patch.morphStart, patch.morphEnd);
+      return { x: wx, y: fineH + (parentH - fineH) * morph, z: wz };
+    };
+
+    const system = new TerrainSystem();
+    system.applyWorkerResponse({
+      heights513: heights,
+      originXzM: [origin, origin],
+      extentM: [extent, extent],
+      resolution: [samples, samples],
+    });
+
+    const camera = new PerspectiveCamera(55, 16 / 9, 0.1, 4000);
+    const camPos: readonly [number, number, number] = [-140, 6, -106];
+    camera.position.set(camPos[0], camPos[1], camPos[2]);
+    camera.lookAt(-220, 4, -146);
+    camera.updateMatrixWorld();
+
+    let observedEdgeLockCount = 0;
+    let observedCornerLockCount = 0;
+
+    for (const tier of ['low', 'balanced', 'high'] as const) {
+      const selection = system.update(camera, resolveQualityPolicy(tier), 1080);
+      expect(selection.diagnostics.coverageHoles).toBe(0);
+
+      const mesh = system.group.children.find(
+        (child): child is Mesh => child instanceof Mesh && child.name === 'cdlod_instanced_terrain',
+      );
+      if (!mesh) {
+        throw new Error('Expected cdlod_instanced_terrain mesh to be mounted.');
+      }
+      const rectAttr = (mesh.geometry as InstancedBufferGeometry).getAttribute('aCdlodRect');
+      const sharedHeights = new Map<string, { minY: number; maxY: number }>();
+
+      for (const [patchIdx, patch] of selection.patches.entries()) {
+        expect(rectAttr.getW(patchIdx)).toBe(patch.morphLockMask);
+        if ((patch.morphLockMask & 0x0f) !== 0) observedEdgeLockCount++;
+        if ((patch.morphLockMask & 0xf0) !== 0) observedCornerLockCount++;
+
+        for (let i = 0; i <= CDLOD_PATCH_QUADS_PER_AXIS; i++) {
+          const borderCoords: ReadonlyArray<readonly [number, number]> = [
+            [i, 0],
+            [i, CDLOD_PATCH_QUADS_PER_AXIS],
+            [0, i],
+            [CDLOD_PATCH_QUADS_PER_AXIS, i],
+          ];
+          for (const [bx, bz] of borderCoords) {
+            const v = evaluateDisplacedVertex(patch, bx, bz, camPos);
+            const key = `${Math.round(v.x * 1000)}:${Math.round(v.z * 1000)}`;
+            const entry = sharedHeights.get(key);
+            if (!entry) {
+              sharedHeights.set(key, { minY: v.y, maxY: v.y });
+            } else {
+              if (v.y < entry.minY) entry.minY = v.y;
+              if (v.y > entry.maxY) entry.maxY = v.y;
+            }
+          }
+        }
+      }
+
+      let maxSeamDeltaM = 0;
+      for (const { minY, maxY } of sharedHeights.values()) {
+        const delta = maxY - minY;
+        if (delta > maxSeamDeltaM) maxSeamDeltaM = delta;
+      }
+      expect(maxSeamDeltaM).toBeLessThan(1e-5);
+    }
+
+    expect(observedEdgeLockCount).toBeGreaterThan(0);
+    expect(observedCornerLockCount).toBeGreaterThan(0);
+    system.dispose();
   });
 });

@@ -7,6 +7,7 @@ import {
 } from '@free-world/shared';
 import type { GameplayDiagnosticsSnapshot, GameplaySession } from '../gameplay/gameplay-session';
 import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
+import type { DustVortexSystem } from '../rendering/atmosphere/dust-vortex-system';
 import type { CloudSystem } from '../rendering/clouds/cloud-system';
 import type { ForestSystem, ForestSystemDiagnostics } from '../rendering/foliage/forest-system';
 import type { GrassSystem, GrassSystemDiagnostics } from '../rendering/foliage/grass-compute';
@@ -208,6 +209,7 @@ export async function hydrateAuthoredDomains(store: DocumentStore): Promise<Auth
 
 export interface RuntimeSyncTargets {
   atmosphere: AtmosphereSystem;
+  dustVortexSystem?: DustVortexSystem | undefined;
   cloudSystem: CloudSystem;
   terrainSystem: TerrainSystem;
   waterSystem?: WaterSystem | undefined;
@@ -315,6 +317,7 @@ export function subscribeRuntimeSync(
         targets.grassSystem.applyVegetationProfile(active);
         targets.sparseFoliageSystem.applyVegetationProfile(active);
         targets.waterSystem?.applyWind(active.wind);
+        targets.dustVortexSystem?.applyWind(active.wind);
         const windRad = (active.wind.directionDegrees * Math.PI) / 180;
         targets.gameplaySession.syncWaterWind(
           Math.cos(windRad),

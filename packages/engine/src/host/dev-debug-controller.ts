@@ -14,6 +14,7 @@ import {
 import { buildLiveDebugSnapshot, type DeferredScreenshotCapturer } from '../core/runtime-sync';
 import type { GameplayDiagnosticsSnapshot, GameplaySession } from '../gameplay/gameplay-session';
 import type { AtmosphereSystem } from '../rendering/atmosphere/atmosphere-system';
+import type { DustVortexSystem } from '../rendering/atmosphere/dust-vortex-system';
 import type { CelestialLightingState } from '../rendering/atmosphere/time-of-day';
 import type { CloudSystem } from '../rendering/clouds/cloud-system';
 import type { ForestSystem } from '../rendering/foliage/forest-system';
@@ -21,7 +22,10 @@ import type { GrassSystem, GrassSystemDiagnostics } from '../rendering/foliage/g
 import type { SparseFoliageSystem } from '../rendering/foliage/sparse-foliage';
 import type { PostProcessingSystem } from '../rendering/post-processing';
 import type { QualityTier, ResolvedQualityPolicy } from '../rendering/quality';
-import type { WebGPUDeviceLossReport } from '../rendering/render-pipeline';
+import {
+  computeExposureFromEv100,
+  type WebGPUDeviceLossReport,
+} from '../rendering/render-pipeline';
 import type { RenderProfileSnapshot } from '../rendering/render-stage-profiler';
 import type { CdlodSelectionResult } from '../rendering/terrain/cdlod-quadtree';
 import type { TerrainSystem } from '../rendering/terrain/terrain-system';
@@ -34,10 +38,12 @@ export function updateWorldRenderSystems(params: {
   policy: ResolvedQualityPolicy;
   dt: number;
   elapsed: number;
+  viewportWidth: number;
   viewportHeight: number;
   foliageFocus: [number, number, number] | null;
   playerPosition?: readonly [number, number, number] | undefined;
   atmosphere: AtmosphereSystem;
+  dustVortexSystem: DustVortexSystem;
   terrainSystem: TerrainSystem;
   waterSystem: WaterSystem;
   cloudSystem: CloudSystem;
@@ -95,7 +101,23 @@ export function updateWorldRenderSystems(params: {
     params.renderer,
     params.foliageFocus,
   );
-  params.postProcessing.update(celestial);
+  const exposureScale = computeExposureFromEv100(celestial.exposureEv100);
+  params.dustVortexSystem.update({
+    camera: params.camera,
+    celestial,
+    exposureScale,
+    elapsedSeconds: params.elapsed,
+    qualityTier: params.policy.tier,
+    focusPosition: params.foliageFocus,
+    sampleGroundHeight: (worldX, worldZ) => params.terrainSystem.sampleHeightAt(worldX, worldZ),
+  });
+  params.postProcessing.update(celestial, {
+    camera: params.camera,
+    horizonVisibility: params.atmosphere.getHorizonOcclusion().visibility,
+    viewportAspect: params.viewportWidth / Math.max(1, params.viewportHeight),
+    elapsedSeconds: params.elapsed,
+    qualityTier: params.policy.tier,
+  });
   return celestial;
 }
 

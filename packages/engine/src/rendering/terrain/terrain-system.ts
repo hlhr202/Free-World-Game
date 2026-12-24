@@ -613,11 +613,12 @@ export class TerrainSystem {
       const r0 = patch.originXZ[0];
       const r1 = patch.originXZ[1];
       const r2 = patch.sizeM;
-      if (rects[o] !== r0 || rects[o + 1] !== r1 || rects[o + 2] !== r2 || rects[o + 3] !== 0) {
+      const r3 = patch.morphLockMask;
+      if (rects[o] !== r0 || rects[o + 1] !== r1 || rects[o + 2] !== r2 || rects[o + 3] !== r3) {
         rects[o] = r0;
         rects[o + 1] = r1;
         rects[o + 2] = r2;
-        rects[o + 3] = 0;
+        rects[o + 3] = r3;
         rectDirty = true;
       }
       const p0 = patch.morphStart;
@@ -652,7 +653,12 @@ export class TerrainSystem {
         this.paramsAttr.addUpdateRange(0, count * 4);
         this.paramsAttr.needsUpdate = true;
       }
-      this.firstPatchRect.set(firstPatch.originXZ[0], firstPatch.originXZ[1], firstPatch.sizeM, 0);
+      this.firstPatchRect.set(
+        firstPatch.originXZ[0],
+        firstPatch.originXZ[1],
+        firstPatch.sizeM,
+        firstPatch.morphLockMask,
+      );
       this.firstPatchParams.set(
         firstPatch.morphStart,
         firstPatch.morphEnd,

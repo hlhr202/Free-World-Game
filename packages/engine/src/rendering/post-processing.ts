@@ -2,7 +2,6 @@ import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import type FXAANode from 'three/addons/tsl/display/FXAANode.js';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
 import type SSGINode from 'three/addons/tsl/display/SSGINode.js';
-import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import type SSRNode from 'three/addons/tsl/display/SSRNode.js';
 import type TextureNode from 'three/src/nodes/accessors/TextureNode.js';
 import {
@@ -40,11 +39,14 @@ import {
   type Node,
   type PerspectiveCamera,
   type RenderPipeline,
+  type Scene,
   type WebGPURenderer,
 } from 'three/webgpu';
 import type { CelestialLightingState } from './atmosphere/time-of-day';
+import { CelestialLensFlare } from './celestial-lens-flare';
+import { GatedMetallicSsrNode } from './metallic-ssr-node';
 import { physicalBloom, type PhysicalBloomNode } from './physical-bloom-node';
-import type { ResolvedQualityPolicy } from './quality';
+import type { QualityTier, ResolvedQualityPolicy } from './quality';
 import { computeExposureFromEv100, type PipelineMrtNodes } from './render-pipeline';
 import { RENDER_STAGES, registerRenderStageOwner } from './render-stage-profiler';
 import { stabilizedTraa, type StabilizedTraaNode } from './stabilized-traa-node';
@@ -72,16 +74,12 @@ const MIDDLE_GRAY_EXPOSURE_LUMA = 0.18;
 const FILMIC_SHADOW_CONTRAST_FLOOR = 0.68;
 const FILMIC_HIGHLIGHT_CONTRAST_CEIL = 1.48;
 
-const HALF_RES_3X3_OFFSETS = [
-  [-1, -1],
-  [0, -1],
-  [1, -1],
-  [-1, 0],
+const HALF_RES_CROSS_OFFSETS = [
   [0, 0],
+  [-1, 0],
   [1, 0],
-  [-1, 1],
+  [0, -1],
   [0, 1],
-  [1, 1],
 ] as const;
 
 function isFiniteNonNegativeRgb(rgbSample: Node<'vec3'>, maxChannelRadiance: number): Node<'bool'> {
@@ -102,6 +100,7 @@ export interface GiSsrAttachmentContext {
   readonly quality: ResolvedQualityPolicy;
   readonly mrt: Pick<PipelineMrtNodes, 'depthNode' | 'normalNode' | 'metalRoughnessNode'>;
   readonly camera: Camera;
+  readonly scene?: Scene | undefined;
 }
 
 export interface PostAaBloomAttachmentContext {
@@ -195,7 +194,8 @@ function denoiseHalfResSsgi(
     let aoSum: Node<'float'> = float(0.0);
     let aoWeightSum: Node<'float'> = float(0.0);
 
-    for (const [offsetX, offsetY] of HALF_RES_3X3_OFFSETS) {
+    for (const [offsetX, offsetY] of HALF_RES_CROSS_OFFSETS) {
+      const isCenter = offsetX === 0 && offsetY === 0;
       const tapTexel = nearestTexel.add(vec2(offsetX, offsetY));
       const sampleUv = clamp(tapTexel.add(vec2(0.5)).div(halfResSize), vec2(0.001), vec2(0.999));
       const texelDelta = abs(tapTexel.sub(halfCoord));
@@ -206,16 +206,18 @@ function denoiseHalfResSsgi(
         smoothstep(0.0, HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS, texelDelta.y),
       );
       const spatialWeight = spatialWeightX.mul(spatialWeightY);
-      const { isForeground, weight: bilateralWeight } = computeHalfResBilateralTapWeight({
-        sampleUv,
-        spatialWeight,
-        centerLinearDepthMeters,
-        centerNormal,
-        depthTexture,
-        normalTexture,
-        cameraNearNode,
-        cameraFarNode,
-      });
+      const { isForeground, weight: bilateralWeight } = isCenter
+        ? { isForeground: isBackgroundDepth(centerRawDepth).not(), weight: spatialWeight }
+        : computeHalfResBilateralTapWeight({
+            sampleUv,
+            spatialWeight,
+            centerLinearDepthMeters,
+            centerNormal,
+            depthTexture,
+            normalTexture,
+            cameraNearNode,
+            cameraFarNode,
+          });
 
       const rawSampleGi = rawGiTexture.sample(sampleUv).rgb;
       const sampleGiValid = isForeground
@@ -288,7 +290,8 @@ function denoiseHalfResAo(
     let aoSum: Node<'float'> = float(0.0);
     let aoWeightSum: Node<'float'> = float(0.0);
 
-    for (const [offsetX, offsetY] of HALF_RES_3X3_OFFSETS) {
+    for (const [offsetX, offsetY] of HALF_RES_CROSS_OFFSETS) {
+      const isCenter = offsetX === 0 && offsetY === 0;
       const tapTexel = nearestTexel.add(vec2(offsetX, offsetY));
       const sampleUv = clamp(tapTexel.add(vec2(0.5)).div(halfResSize), vec2(0.001), vec2(0.999));
       const texelDelta = abs(tapTexel.sub(halfCoord));
@@ -299,16 +302,18 @@ function denoiseHalfResAo(
         smoothstep(0.0, HALF_RES_BILATERAL_KERNEL_RADIUS_TEXELS, texelDelta.y),
       );
       const spatialWeight = spatialWeightX.mul(spatialWeightY);
-      const { weight: bilateralWeight } = computeHalfResBilateralTapWeight({
-        sampleUv,
-        spatialWeight,
-        centerLinearDepthMeters,
-        centerNormal,
-        depthTexture,
-        normalTexture,
-        cameraNearNode,
-        cameraFarNode,
-      });
+      const { weight: bilateralWeight } = isCenter
+        ? { weight: spatialWeight }
+        : computeHalfResBilateralTapWeight({
+            sampleUv,
+            spatialWeight,
+            centerLinearDepthMeters,
+            centerNormal,
+            depthTexture,
+            normalTexture,
+            cameraNearNode,
+            cameraFarNode,
+          });
 
       const rawSampleAo = clamp(rawAoTexture.sample(sampleUv).r, 0.0, 1.0);
       aoSum = aoSum.add(rawSampleAo.mul(bilateralWeight));
@@ -329,12 +334,30 @@ export class PostProcessingSystem {
   private readonly uGoldenFactor = uniform(0.0);
   private readonly uGradingParams = uniform(new Vector4(0.0, 0.0, 1.0, 1.0));
   private readonly uSsrMaxRoughness = uniform(0.45);
+  private readonly lensFlare = new CelestialLensFlare();
+  private cloudColorNode: TextureNode | null = null;
+  private postOverlayFactory: ((depthNode: TextureNode, camera: Camera) => Node<'vec4'>) | null =
+    null;
 
   private activeSsgiNode: SSGINode | null = null;
   private activeSsrNode: SSRNode | null = null;
   private activeTraaNode: StabilizedTraaNode | null = null;
   private activeBloomNode: PhysicalBloomNode | null = null;
   private disposed = false;
+
+  setCloudColorNode(cloudColorNode: TextureNode | null): void {
+    this.cloudColorNode = cloudColorNode;
+  }
+
+  setPostOverlayFactory(
+    factory: ((depthNode: TextureNode, camera: Camera) => Node<'vec4'>) | null,
+  ): void {
+    this.postOverlayFactory = factory;
+  }
+
+  getLensFlare(): CelestialLensFlare {
+    return this.lensFlare;
+  }
 
   getActiveBloomNode(): PhysicalBloomNode | null {
     return this.activeBloomNode;
@@ -352,7 +375,7 @@ export class PostProcessingSystem {
     this.disposeGiSsrNodes();
     if (this.disposed) return colorNode;
 
-    const { quality, mrt, camera } = ctx;
+    const { quality, mrt, camera, scene } = ctx;
     const hasGi = quality.gi.mode !== 'none';
     const hasSsr = quality.ssr.enabled;
     if (!hasGi && !hasSsr) return colorNode;
@@ -420,13 +443,20 @@ export class PostProcessingSystem {
         pixelRoughness.greaterThan(this.uSsrMaxRoughness).discard();
         return pixelRoughness;
       })();
-      const ssrPass = ssr(colorNode, mrt.depthNode, texture<'vec3'>(mrt.normalNode), {
-        stochastic: quality.ssr.stochastic,
-        metalnessNode: mrt.metalRoughnessNode.r,
-        roughnessNode,
-        reflectNonMetals: false,
-        camera,
-      });
+      const ssrPass = new GatedMetallicSsrNode(
+        colorNode,
+        mrt.depthNode,
+        texture<'vec3'>(mrt.normalNode),
+        {
+          stochastic: quality.ssr.stochastic,
+          metalnessNode: mrt.metalRoughnessNode.r,
+          roughnessNode,
+          reflectNonMetals: false,
+          camera,
+          scene: scene ?? null,
+          readMaxRoughness: () => this.uSsrMaxRoughness.value,
+        },
+      );
       ssrPass.resolutionScale = quality.ssr.resolutionScale;
       ssrPass.quality.value = quality.tier === 'high' ? 0.55 : 0.42;
       ssrPass.maxDistance.value = 24;
@@ -593,17 +623,30 @@ export class PostProcessingSystem {
       vec3(0.0),
       saturation(contrastedRgb.mul(goldenHighlightTint), saturationAmount),
     );
-    current = vec4(gradedRgb, current.a);
+    current = this.lensFlare.createOverlayNode(
+      vec4(gradedRgb, current.a),
+      mrt.depthNode,
+      this.cloudColorNode,
+    );
 
     const displayOut = renderOutput(current, renderer.toneMapping, renderer.outputColorSpace);
 
+    let finalNode: Node<'vec4'> = displayOut;
     if (quality.post.antiAliasing === 'fxaa' || quality.post.antiAliasing === 'traa') {
       const fxaaPass = fxaa(displayOut) as FXAANode & Node<'vec4'>;
       registerRenderStageOwner(fxaaPass, RENDER_STAGES.finalOutput);
-      return fxaaPass;
+      finalNode = fxaaPass;
     }
 
-    return displayOut;
+    if (this.postOverlayFactory) {
+      const overlayNode = this.postOverlayFactory(mrt.depthNode, camera);
+      const blendedRgb = finalNode.rgb
+        .mul(float(1.0).sub(clamp(overlayNode.a, 0.0, 1.0)))
+        .add(overlayNode.rgb);
+      return vec4(blendedRgb, finalNode.a);
+    }
+
+    return finalNode;
   };
 
   update(
@@ -614,13 +657,29 @@ export class PostProcessingSystem {
       | 'gradingTemperature'
       | 'gradingTint'
       | 'gradingSaturation'
+      | 'sunDirection'
       | 'sunElevationDeg'
       | 'sunHorizonVisibility'
+      | 'illuminanceMultiplier'
+      | 'solarTint'
+      | 'moonDirection'
+      | 'moonHorizonVisibility'
+      | 'moonPhase'
+      | 'moonTint'
+      | 'finalMoonIlluminanceLux'
     >,
+    flareContext?: {
+      readonly camera: Camera;
+      readonly horizonVisibility: number;
+      readonly viewportAspect: number;
+      readonly elapsedSeconds: number;
+      readonly qualityTier: QualityTier;
+    },
   ): void {
     if (this.disposed) return;
+    const exposureScale = computeExposureFromEv100(celestial.exposureEv100);
     this.uBloomStrength.value = Math.max(0, celestial.bloomIntensity);
-    this.uExposure.value = computeExposureFromEv100(celestial.exposureEv100);
+    this.uExposure.value = exposureScale;
     const lowSun = Math.max(0, Math.min(1, (24 - celestial.sunElevationDeg) / 15));
     const warmGrade = Math.max(0, Math.min(1, celestial.gradingTemperature / 0.36));
     this.uGoldenFactor.value = lowSun * warmGrade * celestial.sunHorizonVisibility;
@@ -630,6 +689,17 @@ export class PostProcessingSystem {
       celestial.gradingSaturation,
       1.0,
     );
+    if (flareContext) {
+      this.lensFlare.update({
+        camera: flareContext.camera,
+        celestial,
+        horizonVisibility: flareContext.horizonVisibility,
+        viewportAspect: flareContext.viewportAspect,
+        exposureScale,
+        elapsedSeconds: flareContext.elapsedSeconds,
+        qualityTier: flareContext.qualityTier,
+      });
+    }
   }
 
   private disposeGiSsrNodes(): void {

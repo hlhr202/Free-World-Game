@@ -189,6 +189,12 @@ export const RENDER_STAGES = {
     category: 'post',
     order: 290,
   },
+  dustVortex: {
+    id: 'render.dust-vortex',
+    label: '尘埃涡旋微粒叠加',
+    category: 'post',
+    order: 295,
+  },
   unclassifiedCompute: {
     id: 'compute.unclassified',
     label: '未归类 Compute 阶段',

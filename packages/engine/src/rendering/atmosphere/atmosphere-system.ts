@@ -10,6 +10,7 @@ import {
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import * as tsl from 'three/tsl';
 import {
+  Box3,
   Color,
   DirectionalLight,
   HemisphereLight,
@@ -17,6 +18,7 @@ import {
   Matrix4,
   PCFShadowMap,
   Vector3,
+  Vector4,
   type Camera,
   type DirectionalLightShadow,
   type EventDispatcher,
@@ -26,6 +28,7 @@ import {
   type ShadowBaseNode,
   type WebGPURenderer,
 } from 'three/webgpu';
+import { CSMFrustum } from 'three/addons/csm/CSMFrustum.js';
 import { DEFAULT_ENVIRONMENT_CATALOG } from '@free-world/shared';
 import type { EnvironmentCatalog, SkyProfile, TimeOfDayProfile } from '@free-world/shared';
 import type { ResolvedQualityPolicy } from '../quality';
@@ -63,8 +66,47 @@ const CELESTIAL_LIGHT_DISTANCE_M = 24.0;
 const SKY_SUN_DISK_INTENSITY = 0.24;
 const BLUE_SKY_START_ELEVATION_DEG = 17;
 const BLUE_SKY_FULL_ELEVATION_DEG = 42;
+const SOLAR_HALO_INNER_EXPONENT = 720.0;
+const SOLAR_HALO_INNER_WEIGHT = 0.92;
+const SOLAR_HALO_MID_EXPONENT = 74.0;
+const SOLAR_HALO_MID_WEIGHT = 0.21;
+const SOLAR_HALO_OUTER_EXPONENT = 13.0;
+const SOLAR_HALO_OUTER_WEIGHT = 0.048;
+const SOLAR_HALO_LOW_SUN_START_DEG = 26.0;
+const SOLAR_HALO_LOW_SUN_SPAN_DEG = 20.0;
+const SOLAR_HALO_BASE_STRENGTH = 0.78;
+const SOLAR_HALO_GOLDEN_BONUS = 0.36;
+const LUNAR_HALO_INNER_EXPONENT = 560.0;
+const LUNAR_HALO_INNER_WEIGHT = 0.13;
+const LUNAR_HALO_OUTER_EXPONENT = 48.0;
+const LUNAR_HALO_OUTER_WEIGHT = 0.024;
+const LUNAR_HALO_BASE_STRENGTH = 0.48;
 const SKY_ENV_REBAKE_DISTANCE_THRESHOLD_M = 1_000_000;
 const SKY_ENV_REBAKE_ANGULAR_THRESHOLD_DEG = 3.0;
+const CSM_SUN_ACTIVE_INTENSITY_MIN = 0.0001;
+const CSM_SUN_ROTATION_COS_THRESHOLD = 0.999995;
+const CSM_FAR_CASCADE_REFRESH_INTERVAL_FRAMES = [1, 1, 4, 8] as const;
+const CSM_FAR_CASCADE_REFRESH_PHASE_OFFSET = [0, 0, 0, 2] as const;
+const CSM_FAR_CASCADE_MOVE_TEXEL_THRESHOLD = 6.0;
+const CSM_FAR_CASCADE_TURN_COS_THRESHOLD = 0.999;
+
+const scratchCsmLightDir = new Vector3();
+const scratchCsmLightOrient = new Matrix4();
+const scratchCsmLightOrientInv = new Matrix4();
+const scratchCsmCamToLight = new Matrix4();
+const scratchCsmFrustum = new CSMFrustum();
+const scratchCsmBounds = new Box3();
+const scratchCsmCenter = new Vector3();
+const scratchCsmCamForward = new Vector3();
+const scratchCsmUp = new Vector3(0, 1, 0);
+
+interface CascadeCacheEntry {
+  dirty: boolean;
+  lastUpdatedFrame: number;
+  readonly lastCameraPosition: Vector3;
+  readonly lastCameraForward: Vector3;
+  readonly lastSunDirection: Vector3;
+}
 
 function stabilizeSkyNodeCacheKey(skyNode: SkyNode): void {
   const cacheableSkyNode = skyNode as SkyNode & {
@@ -77,13 +119,37 @@ function stabilizeSkyNodeCacheKey(skyNode: SkyNode): void {
 
 class WorldLockedCsmShadowNode extends CSMShadowNode {
   pcssFilterNode: ShadowFilterFnNode | null = null;
+  private readonly cascadeCache: CascadeCacheEntry[] = [];
+  private updateFrameCounter = 0;
+
+  private ensureCascadeCacheEntries(): void {
+    while (this.cascadeCache.length < this.lights.length) {
+      this.cascadeCache.push({
+        dirty: true,
+        lastUpdatedFrame: -1000,
+        lastCameraPosition: new Vector3(),
+        lastCameraForward: new Vector3(0, 0, -1),
+        lastSunDirection: new Vector3(0, -1, 0),
+      });
+    }
+  }
+
+  invalidateCachedCascades(): void {
+    for (const entry of this.cascadeCache) {
+      entry.dirty = true;
+    }
+  }
 
   override updateFrustums(): void {
     super.updateFrustums();
+    this.ensureCascadeCacheEntries();
+    this.invalidateCachedCascades();
     const depthSpanM = Math.max(100, SHADOW_CAMERA_FAR_M - SHADOW_CAMERA_NEAR_M);
     this.lights.forEach((light, cascadeIndex) => {
       if (light.shadow) {
         light.shadow.camera.layers.mask = cascadeShadowLayerMask(cascadeIndex);
+        light.shadow.autoUpdate = false;
+        light.shadow.needsUpdate = true;
         if (this.pcssFilterNode) {
           (light.shadow as WebGPUDirectionalShadow).filterNode = this.pcssFilterNode;
         }
@@ -129,6 +195,105 @@ class WorldLockedCsmShadowNode extends CSMShadowNode {
       cascadeLight.shadow.bias = Math.min(SHADOW_DEPTH_BIAS, -(texelSizeM * 1.45) / depthSpanM);
       cascadeLight.shadow.normalBias = Math.max(SHADOW_NORMAL_BIAS, texelSizeM * 0.85);
     }
+  }
+
+  override updateBefore(): boolean | undefined {
+    const primaryLight = this.light as DirectionalLight;
+    const parent = primaryLight.parent;
+    const camera = this.camera;
+    if (!parent || !camera) return undefined;
+
+    this.ensureCascadeCacheEntries();
+    for (let i = 0; i < this.lights.length; i++) {
+      const cascadeLight = this.lights[i];
+      if (cascadeLight && cascadeLight.parent === null) {
+        parent.add(cascadeLight.target);
+        parent.add(cascadeLight);
+      }
+    }
+
+    if (!primaryLight.castShadow || primaryLight.intensity <= CSM_SUN_ACTIVE_INTENSITY_MIN) {
+      for (let i = 0; i < this.lights.length; i++) {
+        const cascadeShadow = this.lights[i]?.shadow;
+        if (cascadeShadow) {
+          cascadeShadow.autoUpdate = false;
+          cascadeShadow.needsUpdate = false;
+        }
+      }
+      return undefined;
+    }
+
+    this.updateFrameCounter += 1;
+    scratchCsmLightDir.subVectors(primaryLight.target.position, primaryLight.position).normalize();
+    scratchCsmLightOrient.lookAt(primaryLight.position, primaryLight.target.position, scratchCsmUp);
+    scratchCsmLightOrientInv.copy(scratchCsmLightOrient).invert();
+    camera.getWorldDirection(scratchCsmCamForward);
+
+    for (let i = 0; i < this.frustums.length; i++) {
+      const cascadeLight = this.lights[i];
+      const cascadeFrustum = this.frustums[i];
+      const cacheEntry = this.cascadeCache[i];
+      if (!cascadeLight?.shadow || !cascadeFrustum || !cacheEntry) continue;
+
+      const cascadeShadow = cascadeLight.shadow;
+      const shadowCam = cascadeShadow.camera;
+      const texelWidth = (shadowCam.right - shadowCam.left) / cascadeShadow.mapSize.width;
+      const texelHeight = (shadowCam.top - shadowCam.bottom) / cascadeShadow.mapSize.height;
+
+      const interval = CSM_FAR_CASCADE_REFRESH_INTERVAL_FRAMES[i] ?? 8;
+      const phaseOffset = CSM_FAR_CASCADE_REFRESH_PHASE_OFFSET[i] ?? 0;
+      const isNearCascade = interval <= 1;
+      const sunMoved =
+        cacheEntry.lastSunDirection.dot(scratchCsmLightDir) < CSM_SUN_ROTATION_COS_THRESHOLD;
+      const camMoveDist = cacheEntry.lastCameraPosition.distanceTo(camera.position);
+      const camMovedFar =
+        camMoveDist > Math.max(texelWidth, texelHeight) * CSM_FAR_CASCADE_MOVE_TEXEL_THRESHOLD;
+      const camTurned =
+        cacheEntry.lastCameraForward.dot(scratchCsmCamForward) < CSM_FAR_CASCADE_TURN_COS_THRESHOLD;
+      const periodicDue =
+        this.updateFrameCounter - cacheEntry.lastUpdatedFrame >= interval &&
+        (this.updateFrameCounter + phaseOffset) % interval === 0;
+
+      const shouldRefresh =
+        isNearCascade || cacheEntry.dirty || sunMoved || camMovedFar || camTurned || periodicDue;
+
+      cascadeShadow.autoUpdate = false;
+      if (!shouldRefresh) {
+        cascadeShadow.needsUpdate = false;
+        continue;
+      }
+
+      scratchCsmCamToLight.multiplyMatrices(scratchCsmLightOrientInv, camera.matrixWorld);
+      cascadeFrustum.toSpace(scratchCsmCamToLight, scratchCsmFrustum);
+      const nearVerts = scratchCsmFrustum.vertices.near;
+      const farVerts = scratchCsmFrustum.vertices.far;
+      scratchCsmBounds.makeEmpty();
+      for (let j = 0; j < 4; j++) {
+        const nearV = nearVerts[j];
+        const farV = farVerts[j];
+        if (nearV) scratchCsmBounds.expandByPoint(nearV);
+        if (farV) scratchCsmBounds.expandByPoint(farV);
+      }
+
+      scratchCsmBounds.getCenter(scratchCsmCenter);
+      scratchCsmCenter.z = scratchCsmBounds.max.z + this.lightMargin;
+      scratchCsmCenter.x = Math.floor(scratchCsmCenter.x / texelWidth) * texelWidth;
+      scratchCsmCenter.y = Math.floor(scratchCsmCenter.y / texelHeight) * texelHeight;
+      scratchCsmCenter.applyMatrix4(scratchCsmLightOrient);
+
+      cascadeLight.position.copy(scratchCsmCenter);
+      cascadeLight.target.position.copy(scratchCsmCenter).add(scratchCsmLightDir);
+      cascadeLight.updateMatrixWorld();
+      cascadeLight.target.updateMatrixWorld();
+
+      cascadeShadow.needsUpdate = true;
+      cacheEntry.dirty = false;
+      cacheEntry.lastUpdatedFrame = this.updateFrameCounter;
+      cacheEntry.lastCameraPosition.copy(camera.position);
+      cacheEntry.lastCameraForward.copy(scratchCsmCamForward);
+      cacheEntry.lastSunDirection.copy(scratchCsmLightDir);
+    }
+    return undefined;
   }
 }
 
@@ -203,6 +368,12 @@ export class AtmosphereSystem {
   private skyProfile: SkyProfile;
   private readonly uSunBaseColor = tsl.uniform(new Vector3(1, 1, 1));
   private readonly uBlueSkyStrength = tsl.uniform(0);
+  private readonly uSunDirectionWorld = tsl.uniform(new Vector3(0.534, 0.802, 0.267).normalize());
+  private readonly uSolarHaloTintStrength = tsl.uniform(new Vector4(1.0, 0.95, 0.86, 0.0));
+  private readonly uMoonDirectionWorld = tsl.uniform(
+    new Vector3(0.0, Math.SQRT1_2, -Math.SQRT1_2).normalize(),
+  );
+  private readonly uLunarHaloTintStrength = tsl.uniform(new Vector4(0.72, 0.84, 1.0, 0.0));
   private readonly sunCloudColorNode = new SunCloudColorNode(this.uSunBaseColor);
   private skyBackgroundNode: SkyNode | null = null;
   private skyBackgroundAssignedNode: Node<'vec3'> | null = null;
@@ -292,7 +463,40 @@ export class AtmosphereSystem {
     this.skyBackgroundNode = skyBg;
     const sky = tsl.context(skyBg as SkyNode & Node<'vec3'>, { getUV: null });
     const blueExcess = tsl.max(sky.b.sub(sky.r), 0).mul(this.uBlueSkyStrength);
-    this.skyBackgroundAssignedNode = sky.add(tsl.vec3(0, 0.065, 0.48).mul(blueExcess));
+    const skyViewDirectionWorld = tsl.positionWorldDirection.normalize();
+    const sunAlignmentCosine = tsl.max(
+      tsl.dot(skyViewDirectionWorld, this.uSunDirectionWorld),
+      tsl.float(0.0),
+    );
+    const solarInnerCorona = tsl
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO_INNER_EXPONENT))
+      .mul(SOLAR_HALO_INNER_WEIGHT);
+    const solarMidAureole = tsl
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO_MID_EXPONENT))
+      .mul(SOLAR_HALO_MID_WEIGHT);
+    const solarOuterVeil = tsl
+      .pow(sunAlignmentCosine, tsl.float(SOLAR_HALO_OUTER_EXPONENT))
+      .mul(SOLAR_HALO_OUTER_WEIGHT);
+    const solarHaloRadiance = this.uSolarHaloTintStrength.xyz
+      .mul(solarInnerCorona.add(solarMidAureole).add(solarOuterVeil))
+      .mul(this.uSolarHaloTintStrength.w);
+    const moonAlignmentCosine = tsl.max(
+      tsl.dot(skyViewDirectionWorld, this.uMoonDirectionWorld),
+      tsl.float(0.0),
+    );
+    const lunarInnerCorona = tsl
+      .pow(moonAlignmentCosine, tsl.float(LUNAR_HALO_INNER_EXPONENT))
+      .mul(LUNAR_HALO_INNER_WEIGHT);
+    const lunarOuterAureole = tsl
+      .pow(moonAlignmentCosine, tsl.float(LUNAR_HALO_OUTER_EXPONENT))
+      .mul(LUNAR_HALO_OUTER_WEIGHT);
+    const lunarHaloRadiance = this.uLunarHaloTintStrength.xyz
+      .mul(lunarInnerCorona.add(lunarOuterAureole))
+      .mul(this.uLunarHaloTintStrength.w);
+    this.skyBackgroundAssignedNode = sky
+      .add(tsl.vec3(0, 0.065, 0.48).mul(blueExcess))
+      .add(solarHaloRadiance)
+      .add(lunarHaloRadiance);
     this.scene.backgroundNode = this.skyBackgroundAssignedNode;
 
     this.rebuildCsmShadowNode();
@@ -557,6 +761,29 @@ export class AtmosphereSystem {
     this.uBlueSkyStrength.value = applySmoothStep(
       (state.sunElevationDeg - BLUE_SKY_START_ELEVATION_DEG) /
         (BLUE_SKY_FULL_ELEVATION_DEG - BLUE_SKY_START_ELEVATION_DEG),
+    );
+    this.uSunDirectionWorld.value.copy(sunDir).normalize();
+    const lowSunWarmth = applySmoothStep(
+      (SOLAR_HALO_LOW_SUN_START_DEG - state.sunElevationDeg) / SOLAR_HALO_LOW_SUN_SPAN_DEG,
+    );
+    const solarHaloStrength =
+      state.sunHorizonVisibility *
+      Math.min(1.0, Math.max(0.0, state.illuminanceMultiplier)) *
+      (SOLAR_HALO_BASE_STRENGTH + SOLAR_HALO_GOLDEN_BONUS * lowSunWarmth);
+    const haloTintR = state.solarTint[0] * (1.0 + lowSunWarmth * 0.08);
+    const haloTintG = state.solarTint[1] * (0.95 - lowSunWarmth * 0.08);
+    const haloTintB = state.solarTint[2] * (0.85 - lowSunWarmth * 0.25);
+    this.uSolarHaloTintStrength.value.set(haloTintR, haloTintG, haloTintB, solarHaloStrength);
+
+    this.uMoonDirectionWorld.value.copy(moonDir).normalize();
+    const nightWeight = Math.max(0.0, 1.0 - state.sunHorizonVisibility * 0.88);
+    const lunarHaloStrength =
+      state.moonHorizonVisibility * state.moonPhase * nightWeight * LUNAR_HALO_BASE_STRENGTH;
+    this.uLunarHaloTintStrength.value.set(
+      state.moonTint[0],
+      state.moonTint[1],
+      state.moonTint[2],
+      lunarHaloStrength,
     );
     (this.atmosphereContext.sunDirectionECEF.value as Vector3)
       .set(sunDir.x, -sunDir.z, sunDir.y)

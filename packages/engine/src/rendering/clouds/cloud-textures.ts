@@ -10,11 +10,11 @@ import {
   UnsignedByteType,
   Vector4,
   type Node,
-  type RenderTarget,
 } from 'three/webgpu';
 import {
   If,
   abs,
+  ceil,
   clamp,
   dot,
   exp,
@@ -27,6 +27,7 @@ import {
   ivec2,
   length,
   max,
+  min,
   mix,
   normalize,
   outputStruct,
@@ -37,6 +38,7 @@ import {
   texture,
   texture3D,
   textureLoad,
+  uint,
   uniform,
   uv,
   vec2,
@@ -203,30 +205,36 @@ export function evalCloudSelfShadowTSL(
   return mix(float(1.0), exp(optD.mul(-0.55)), clamp(u.coverageDensityTypeShadow.w, 0.0, 1.0));
 }
 
+const SPARSE_2X2_TAPS = [
+  [0, 0],
+  [1, 0],
+  [0, 1],
+  [1, 1],
+] as const;
+
 export function buildCloudTemporalMaterial(
   u: CloudRaymarchUniforms,
-  raymarchTarget: RenderTarget,
+  curColorTex: TextureNode,
+  curMetaTex: TextureNode,
   histColorTex: TextureNode,
   histMetaTex: TextureNode,
-  velocityNode: TextureNode | Node<'vec2'> | null,
 ): NodeMaterial {
   const mat = new NodeMaterial();
   mat.name = 'CloudTemporalResolve';
   const colorOut = property('vec4');
   const metaOut = property('vec4');
-  const curColorTex = texture<'vec4'>(raymarchTarget.textures[0]);
-  const curMetaTex = texture<'vec4'>(raymarchTarget.textures[1]);
-  const velocityTex = velocityNode ? unwrapCloudSampleableTextureNode(velocityNode) : null;
 
   const temporalFn = Fn(() => {
     const uvNode = uv();
-    const maxPixF = u.targetSize.xy.sub(1.0);
+    const maxPixF = max(u.targetSize.xy.sub(1.0), vec2(0.0));
     const centerPixF = clamp(floor(uvNode.mul(u.targetSize.xy)), vec2(0.0), maxPixF);
     const centerPix = ivec2(centerPixF);
-    const cCol = textureLoad(curColorTex, centerPix, int(0));
-    const cMeta = textureLoad(curMetaTex, centerPix, int(0));
+    const cCol = vec4(0).toVar();
+    const cMeta = vec4(1000.0, 0, 0, 0).toVar();
     const m1 = vec4(0).toVar();
     const m2 = vec4(0).toVar();
+    const minCol = vec4(1e6).toVar();
+    const maxCol = vec4(0).toVar();
     const nCount = float(0).toVar();
     const accumCol = vec4(0).toVar();
     const accumDepth = float(0).toVar();
@@ -234,38 +242,92 @@ export function buildCloudTemporalMaterial(
     const accumConf = float(0).toVar();
     const accumW = float(0).toVar();
 
-    for (const [ox, oy] of NEIGHBORS_3X3) {
-      const isCenterTap = ox === 0 && oy === 0;
-      const np = isCenterTap
-        ? centerPix
-        : ivec2(clamp(centerPixF.add(vec2(ox, oy)), vec2(0.0), maxPixF));
-      const nMeta = isCenterTap ? cMeta : textureLoad(curMetaTex, np, int(0));
-      If(nMeta.z.greaterThan(0.5), () => {
-        const nCol = isCenterTap ? cCol : textureLoad(curColorTex, np, int(0));
-        m1.addAssign(nCol);
-        m2.addAssign(nCol.mul(nCol));
-        nCount.addAssign(1.0);
-        const w = float(isCenterTap ? 4.0 : ox === 0 || oy === 0 ? 2.0 : 1.0);
-        accumCol.addAssign(nCol.mul(w));
-        If(nMeta.r.greaterThan(0.0).and(nMeta.r.lessThan(500.0)), () => {
-          accumDepth.addAssign(nMeta.r.mul(w));
-          depthW.addAssign(w);
+    const sparseMode = u.temporalParams.z.greaterThan(0.5);
+
+    If(sparseMode, () => {
+      const sparseSize = ceil(u.targetSize.xy.mul(0.5));
+      const maxSparsePix = max(sparseSize.sub(1.0), vec2(0.0));
+      const phaseUint = uint(u.temporalJitter.w);
+      const phaseOffset = vec2(
+        float(phaseUint.bitAnd(uint(1))),
+        float(phaseUint.div(uint(2)).bitAnd(uint(1))),
+      );
+      const centerMod = centerPixF.mod(2.0);
+      const isCenterActive = abs(centerMod.x.sub(phaseOffset.x))
+        .lessThan(0.25)
+        .and(abs(centerMod.y.sub(phaseOffset.y)).lessThan(0.25));
+      const baseSparse = floor(centerPixF.sub(phaseOffset).mul(0.5));
+
+      for (const [ox, oy] of SPARSE_2X2_TAPS) {
+        const tapSparseF = clamp(baseSparse.add(vec2(ox, oy)), vec2(0.0), maxSparsePix);
+        const sp = ivec2(tapSparseF);
+        const nMeta = textureLoad(curMetaTex, sp, int(0));
+        If(nMeta.z.greaterThan(0.5), () => {
+          const nCol = textureLoad(curColorTex, sp, int(0));
+          if (ox === 0 && oy === 0) {
+            If(isCenterActive, () => {
+              cCol.assign(nCol);
+              cMeta.assign(nMeta);
+            });
+          }
+          m1.addAssign(nCol);
+          m2.addAssign(nCol.mul(nCol));
+          minCol.assign(min(minCol, nCol));
+          maxCol.assign(max(maxCol, nCol));
+          nCount.addAssign(1.0);
+          const tapFull = tapSparseF.mul(2.0).add(phaseOffset);
+          const distL1 = abs(tapFull.x.sub(centerPixF.x)).add(abs(tapFull.y.sub(centerPixF.y)));
+          const w = float(1.0).div(float(1.0).add(distL1));
+          accumCol.addAssign(nCol.mul(w));
+          If(nMeta.r.greaterThan(0.0).and(nMeta.r.lessThan(500.0)), () => {
+            accumDepth.addAssign(nMeta.r.mul(w));
+            depthW.addAssign(w);
+          });
+          accumConf.addAssign(nMeta.g.mul(w));
+          accumW.addAssign(w);
         });
-        accumConf.addAssign(nMeta.g.mul(w));
-        accumW.addAssign(w);
-      });
-    }
+      }
+    }).Else(() => {
+      cCol.assign(textureLoad(curColorTex, centerPix, int(0)));
+      cMeta.assign(textureLoad(curMetaTex, centerPix, int(0)));
+      for (const [ox, oy] of NEIGHBORS_3X3) {
+        const isCenterTap = ox === 0 && oy === 0;
+        const np = isCenterTap
+          ? centerPix
+          : ivec2(clamp(centerPixF.add(vec2(ox, oy)), vec2(0.0), maxPixF));
+        const nMeta = isCenterTap ? cMeta : textureLoad(curMetaTex, np, int(0));
+        If(nMeta.z.greaterThan(0.5), () => {
+          const nCol = isCenterTap ? cCol : textureLoad(curColorTex, np, int(0));
+          m1.addAssign(nCol);
+          m2.addAssign(nCol.mul(nCol));
+          minCol.assign(min(minCol, nCol));
+          maxCol.assign(max(maxCol, nCol));
+          nCount.addAssign(1.0);
+          const w = float(isCenterTap ? 4.0 : ox === 0 || oy === 0 ? 2.0 : 1.0);
+          accumCol.addAssign(nCol.mul(w));
+          If(nMeta.r.greaterThan(0.0).and(nMeta.r.lessThan(500.0)), () => {
+            accumDepth.addAssign(nMeta.r.mul(w));
+            depthW.addAssign(w);
+          });
+          accumConf.addAssign(nMeta.g.mul(w));
+          accumW.addAssign(w);
+        });
+      }
+    });
 
     const hasAccum = accumW.greaterThan(0.001);
+    const safeMinCol = select(hasAccum, minCol, vec4(0.0));
+    const safeMaxCol = select(hasAccum, maxCol, vec4(0.0));
     const invN = float(1.0).div(max(nCount, 1.0));
     const meanCol = m1.mul(invN);
     const sigmaCol = sqrt(max(m2.mul(invN).sub(meanCol.mul(meanCol)), vec4(0.0)));
     const slack = vec4(0.015).mul(clamp(meanCol.a.mul(25.0), 0.0, 1.0));
-    const boxMin = max(vec4(0.0), meanCol.sub(sigmaCol.mul(1.75)).sub(slack));
-    const boxMax = meanCol.add(sigmaCol.mul(1.75)).add(slack);
+    const boxMin = max(vec4(0.0), min(meanCol.sub(sigmaCol.mul(1.75)).sub(slack), safeMinCol));
+    const boxMax = max(meanCol.add(sigmaCol.mul(1.75)).add(slack), safeMaxCol);
+    const centerActive = cMeta.z.greaterThan(0.5);
     const currentCol = select(
-      cMeta.z.greaterThan(0.5),
-      mix(cCol, accumCol.div(max(accumW, 0.001)), float(0.22)),
+      centerActive,
+      cCol,
       select(hasAccum, accumCol.div(accumW), vec4(0)),
     ).toVar();
     const centerHasDepth = cMeta.z
@@ -284,13 +346,12 @@ export function buildCloudTemporalMaterial(
       select(hasAccum, accumConf.div(accumW), float(0)),
     );
     const resolvedCol = currentCol.toVar();
+    const resolvedDepthKm = currentDepthKm.toVar();
+    const resolvedConf = currentConf.toVar();
+    const currentOccluded = select(centerActive, cMeta.w, float(0.0)).toVar();
 
     If(
-      u.temporalParams.x
-        .greaterThan(0.5)
-        .and(u.temporalParams.y.greaterThan(0.0))
-        .and(hasAccum)
-        .and(m1.a.greaterThan(0.0001)),
+      u.temporalParams.x.greaterThan(0.5).and(u.temporalParams.y.greaterThan(0.0)).and(hasAccum),
       () => {
         const viewNearPt = getViewPosition(uvNode, float(0.0), u.viewFromClip);
         const viewMidPt = getViewPosition(uvNode, float(0.5), u.viewFromClip);
@@ -303,37 +364,66 @@ export function buildCloudTemporalMaterial(
         const prevClip = u.prevClipFromWorld.mul(vec4(worldPos, 1.0));
         If(prevClip.w.greaterThan(0.0001), () => {
           const ndc = prevClip.xy.div(prevClip.w);
-          const clipUV = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
-          const velFallback = velocityTex
-            ? uvNode.sub(velocityTex.sample(uvNode).xy.mul(vec2(0.5, -0.5)))
-            : clipUV;
-          const histUV = select(hasValidDepth, clipUV, velFallback);
+          const histUV = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
           If(histUV.greaterThanEqual(0.0).all().and(histUV.lessThanEqual(1.0).all()), () => {
-            const hCol = histColorTex.sample(histUV);
-            const hMeta = histMetaTex.sample(histUV);
-            const guard = max(currentDepthKm.mul(0.1), 0.35);
-            If(
-              abs(hMeta.r.sub(currentDepthKm)).lessThanEqual(guard).or(hasValidDepth.not()),
-              () => {
-                const clipped = clamp(hCol, boxMin, boxMax);
-                const alphaAgree = float(1.0).sub(
-                  clamp(abs(currentCol.a.sub(clipped.a)).mul(2.0), 0.0, 1.0),
-                );
-                const weight = clamp(
-                  u.temporalParams.y.mul(max(hMeta.g, 0.25)).mul(alphaAgree),
-                  0.0,
-                  0.95,
-                );
-                resolvedCol.assign(mix(currentCol, clipped, weight));
-              },
+            const histPix = ivec2(clamp(floor(histUV.mul(u.targetSize.xy)), vec2(0.0), maxPixF));
+            const hMeta = textureLoad(histMetaTex, histPix, int(0));
+            const histDeltaTexels = abs(histUV.sub(uvNode)).mul(u.targetSize.xy);
+            const isStationaryHist = histDeltaTexels.x
+              .lessThan(0.06)
+              .and(histDeltaTexels.y.lessThan(0.06));
+            const hCol = select(
+              isStationaryHist,
+              textureLoad(histColorTex, histPix, int(0)),
+              histColorTex.sample(histUV),
             );
+            const histHasDepth = hMeta.r.greaterThan(0.0).and(hMeta.r.lessThan(500.0));
+            const histWasOccluded = hMeta.w.greaterThan(0.5);
+            const nowOccluded = currentOccluded.greaterThan(0.5);
+            const foregroundDisoccluded = histWasOccluded.and(nowOccluded.not());
+
+            If(sparseMode, () => {
+              If(foregroundDisoccluded.not(), () => {
+                If(centerActive, () => {
+                  const blendWeight = clamp(u.temporalParams.y, 0.0, 0.92);
+                  resolvedCol.assign(mix(cCol, hCol, blendWeight));
+                  If(hasValidDepth.not().and(histHasDepth), () => {
+                    resolvedDepthKm.assign(hMeta.r);
+                  });
+                }).Else(() => {
+                  resolvedCol.assign(hCol);
+                  If(histHasDepth, () => {
+                    resolvedDepthKm.assign(hMeta.r);
+                    resolvedConf.assign(hMeta.g);
+                  });
+                  currentOccluded.assign(hMeta.w);
+                });
+              });
+            }).Else(() => {
+              const guard = max(currentDepthKm.mul(0.2), 0.75);
+              const depthMatches = abs(hMeta.r.sub(currentDepthKm))
+                .lessThanEqual(guard)
+                .or(hasValidDepth.not())
+                .or(histHasDepth.not());
+              If(depthMatches.and(foregroundDisoccluded.not()), () => {
+                const panSlack = vec4(0.035);
+                const activeMin = max(vec4(0.0), min(boxMin, cCol).sub(panSlack));
+                const activeMax = max(boxMax, cCol).add(panSlack);
+                const clipped = clamp(hCol, activeMin, activeMax);
+                const alphaAgree = float(1.0).sub(
+                  clamp(abs(cCol.a.sub(clipped.a)).mul(0.5), 0.0, 0.55),
+                );
+                const activeWeight = clamp(u.temporalParams.y.mul(alphaAgree), 0.0, 0.9);
+                resolvedCol.assign(mix(cCol, clipped, activeWeight));
+              });
+            });
           });
         });
       },
     );
 
     colorOut.assign(resolvedCol);
-    metaOut.assign(vec4(currentDepthKm, currentConf, 1.0, 0.0));
+    metaOut.assign(vec4(resolvedDepthKm, resolvedConf, 1.0, currentOccluded));
     return vec4(0);
   });
 

@@ -18,8 +18,10 @@ import {
   NodeMaterial,
   NodeUpdateType,
   QuadMesh,
+  RGBFormat,
   RenderTarget,
   RendererUtils,
+  UnsignedInt101111Type,
   Vector2,
   type NodeBuilder,
   type NodeFrame,
@@ -161,6 +163,20 @@ export class PhysicalBloomNode extends Node<'vec4'> {
   }
 
   override setup(builder: NodeBuilder): Node {
+    const renderer = builder.renderer as WebGPURenderer & {
+      hasFeature?: (feature: string) => boolean;
+    };
+    if (renderer.hasFeature?.('rg11b10ufloat-renderable')) {
+      for (const target of this.downTargets) {
+        target.texture.type = UnsignedInt101111Type;
+        target.texture.format = RGBFormat;
+      }
+      for (const target of this.upTargets) {
+        target.texture.type = UnsignedInt101111Type;
+        target.texture.format = RGBFormat;
+      }
+    }
+
     const sharedCtx = context((builder as ExtendedNodeBuilder).getSharedContext());
 
     if (!this.materialsBuilt) {

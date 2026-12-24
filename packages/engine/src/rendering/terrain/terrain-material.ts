@@ -251,11 +251,29 @@ export function createTerrainMaterial(
       parentH.assign(sampleH(baseXZ, coarseS.mul(2.0)));
     });
     const dist = vec3(baseXZ.x, fineH, baseXZ.y).distance(uCameraPos);
-    const morph = clamp(
+    const lockMask = int(tsl.floor(cdlodRect.w.add(0.5)));
+    const onTop = iz.lessThan(0.5);
+    const onRight = ix.greaterThan(31.5);
+    const onBottom = iz.greaterThan(31.5);
+    const onLeft = ix.lessThan(0.5);
+    const lockEdge = onTop
+      .and(lockMask.bitAnd(int(1)).notEqual(int(0)))
+      .or(onRight.and(lockMask.bitAnd(int(2)).notEqual(int(0))))
+      .or(onBottom.and(lockMask.bitAnd(int(4)).notEqual(int(0))))
+      .or(onLeft.and(lockMask.bitAnd(int(8)).notEqual(int(0))));
+    const lockCorner = onTop
+      .and(onLeft)
+      .and(lockMask.bitAnd(int(16)).notEqual(int(0)))
+      .or(onTop.and(onRight).and(lockMask.bitAnd(int(32)).notEqual(int(0))))
+      .or(onBottom.and(onRight).and(lockMask.bitAnd(int(64)).notEqual(int(0))))
+      .or(onBottom.and(onLeft).and(lockMask.bitAnd(int(128)).notEqual(int(0))));
+    const morphLocked = lockEdge.or(lockCorner);
+    const rawMorph = clamp(
       dist.sub(cdlodParams.x).div(max(cdlodParams.y.sub(cdlodParams.x), 0.001)),
       0.0,
       1.0,
     ).mul(uGeomorphEnabled);
+    const morph = select(morphLocked, float(0.0), rawMorph);
     vMacro.assign(sampleMacro(baseXZ));
     vGeomN.assign(safeNorm(sampleNormalMacro(baseXZ).xyz.mul(2.0).sub(1.0), vec3(0, 1, 0)));
     return vec3(baseXZ.x, mix(fineH, parentH, morph), baseXZ.y);
